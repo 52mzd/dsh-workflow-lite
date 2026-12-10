@@ -12,14 +12,6 @@ import type { NodeData } from '../../shared/types.ts'
 import type { GraphLoadResponse } from '../../shared/wire/graph.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
 import {
-  assertGraphShape,
-  deriveDocument,
-  resolveSteps,
-  withDerivedSettings,
-} from '../../sources/specrune/graph.ts'
-import { readTriggeredSteps } from '../../sources/specrune/steps.ts'
-import { followEntry } from '../../sources/specrune/tasks.ts'
-import {
   derivedSettingsPath,
   readDerivedSettings,
   saveDerivedSettings,
@@ -183,7 +175,7 @@ export async function dispatchGraph(
         if (await deps.graphs.isReadonly(name)) {
           const saved = await saveLayout(deps.dataDir(), name, layoutOf(parsed.document))
           if (!saved.ok) return failFrom(saved.error)
-          // 没有这份设置文件时 `deriveDocument` 用派生默认值；写下去之后每次 derive 都合并它。
+          // 没有这份设置文件时来源用默认设置；写下去之后每次算图都合并它。
           try {
             await saveDerivedSettings(deps.dataDir(), name, parsed.document.settings)
           } catch (error) {

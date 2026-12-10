@@ -10,7 +10,6 @@ import { readSessionAgent } from '../../shared/sessionChoice.ts'
 import type { LineFilter } from '../../shared/types.ts'
 import { RUN_STAT_MAX, type RunLinesRequest } from '../../shared/wire/run.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
-import { resetRestoreThrottle as resetDerivedRestoreThrottle } from '../../sources/specrune/restore.ts'
 import {
   readDerivedDir,
   readDerivedFile,
@@ -367,9 +366,4 @@ export async function dispatchRun(
       throw new Error(`unknown endpoint ${String(exhaustive)}`)
     }
   }
-}
-
-/** 测试用：清掉恢复节流时间戳（恢复已搬到来源侧，这里保留导出以免测试改两处）。 */
-export function resetRestoreThrottle(): void {
-  resetDerivedRestoreThrottle()
 }
