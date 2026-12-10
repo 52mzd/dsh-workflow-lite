@@ -53,9 +53,10 @@ describe('读写连线与连接点', () => {
       step: 'read',
       file: 'out',
     })
+    // 资源在步骤**右边**：读线从卡片左侧的出点 `outLeft`（source 型）出去，不再是右边缘 `out`。
     expect(routeFileLink('read', step, { x: 400, y: -150, w: 188, h: 56 })).toEqual({
       step: 'readTop',
-      file: 'out',
+      file: 'outLeft',
     })
   })
 
@@ -112,7 +113,7 @@ describe('流程线、走廊与直角绕卡', () => {
       const t = i / 100
       const u = 1 - t
       const x = u ** 3 * sx! + 3 * u * u * t * c1x! + 3 * u * t * t * c2x! + t ** 3 * tx!
-      const y = u ** 3 * sy! + 3 * u * u * t * sy! + 3 * u * t * t * ty! + t ** 3 * ty!
+      const y = u ** 3 * sy! + 3 * u * u * t * c1y! + 3 * u * t * t * c2y! + t ** 3 * ty!
       if (y > 118) expect(x).toBeGreaterThanOrEqual(264)
     }
 
@@ -361,5 +362,37 @@ describe('routedPath 端头对齐', () => {
     expect(before[1]).toBe(400)
     expect(before[0]).toBeLessThan(last[0])
     expect(points.filter(([x]) => x === 280).length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('读线的 outLeft 只用于资源卡（ask 边仍用 out）', () => {
+  it('输入卡在步骤右边：ask 边用 out（输入卡没有 outLeft 句柄）', async () => {
+    const { buildRoutes } = await import('../../src/client/ui/canvas/flow/buildRoutes.ts')
+    const { INPUT_TYPE } = await import('../../src/shared/types.ts')
+    const doc = {
+      nodes: [
+        {
+          id: '1.0',
+          type: 'wfNode',
+          position: { x: 80, y: 80 },
+          data: { label: '步骤', prompt: '' },
+        },
+        {
+          id: 'ask-1',
+          type: INPUT_TYPE,
+          position: { x: 520, y: 80 },
+          data: { question: '问一句?' },
+        },
+      ],
+      edges: [{ id: 'e-ask', source: 'ask-1', target: '1.0' }],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    } as never
+    const sizes = new Map<string, { width: number; height: number }>([
+      ['1.0', { width: 190, height: 62 }],
+      ['ask-1', { width: 240, height: 120 }],
+    ])
+    const routes = buildRoutes({ doc, dragging: {}, sized: 1, sizes, routeBase: { current: null } })
+    // 输入卡在右侧，但 `ask` 边不能走 `outLeft`（输入卡没这个句柄）→ 必须是 `out`。
+    expect(routes.handles.get('e-ask')?.source).toBe('out')
   })
 })

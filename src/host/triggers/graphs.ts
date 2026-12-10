@@ -8,10 +8,12 @@
  */
 
 import { stat } from 'node:fs/promises'
+import type { ReadonlyGraph } from '../../shared/graphSource.ts'
 import { isTrigger } from '../../shared/model.ts'
 import { resolveSessionChoice } from '../../shared/sessionChoice.ts'
 import { type TriggerSettings, triggerName } from '../../shared/trigger.ts'
 import type { SessionChoice, TriggerData } from '../../shared/types.ts'
+import { createFileSource } from '../sources/files.ts'
 import { mapLimited, READ_AHEAD } from '../store/concurrency.ts'
 import { fileStamp, workflowFile } from '../store/paths.ts'
 import type { Outcome } from '../store/repoResult.ts'
@@ -107,7 +109,28 @@ export function groupHttpHooks(
   return groups
 }
 
-export function createTriggerGraphs(repository: Repository): TriggerGraphs {
+/**
+ * 触发卡片读图的入口。
+ *
+ * 图从**注册表**拿（与画布、计划、实例同一条路）；**只读来源的图没有触发卡片**，直接当「没有」。
+ * 变更标识由来源给（文件图来源给整图哈希），核心不再 `stat` 图文件。
+ */
+export function createTriggerGraphs(
+  repository: Repository,
+  /**
+   * 图来源注册表：触发卡片也从这里读图（**不再自己 `stat` 图文件**）。
+   *
+   * 不给就用内置的文件图来源（单测、工具路径用它）；装配时由 `index.ts` 传注册表，
+   * 这样三条路（画布 / 触发 / 计划）读的是同一张图。
+   */
+  graphOf?: (name: string) => Promise<ReadonlyGraph | undefined>,
+): TriggerGraphs {
+  const readGraph =
+    graphOf ??
+    createFileSource(
+      () => repository,
+      () => repository.dataDir,
+    ).graphOf
   const idOf = (name: string) => repository.workflowByName(name)?.id
   const nameOf = (id: string) => repository.workflowById(id)?.name
   const cache = new Map<string, { stamp: string; workflowId: string; value: WorkflowTriggers }>()
@@ -115,28 +138,34 @@ export function createTriggerGraphs(repository: Repository): TriggerGraphs {
     idOf,
     nameOf,
     async read(workflow) {
-      let stamp: string
+      // **先取身份再读图**：读图可能触发仓储的 remove + create（竞态测试就是这个场景），
+      // 读完再取会拿到新身份，把「身份被换掉」误判成「没有这张图」。
+      const workflowId = idOf(workflow)
+      // 图从**来源**拿：只读来源的图没有触发卡片（它本来也不会有），文件图的图由内置来源读。
+      let declared: ReadonlyGraph | undefined
       try {
-        stamp = fileStamp(await stat(workflowFile(repository.dataDir, workflow)))
+        declared = await readGraph(workflow)
       } catch {
+        declared = undefined
+      }
+      if (declared === undefined || declared.readonly) {
         cache.delete(workflow)
         return { kind: 'missing' }
       }
-      const workflowId = idOf(workflow)
+      const stamp = declared.version ?? ''
       if (workflowId === undefined) return { kind: 'broken', reason: '无法确定工作流的唯一 ID' }
       const cached = cache.get(workflow)
-      if (cached?.stamp === stamp && cached.workflowId === workflowId) return cached.value
-      const load = await repository.load(workflow)
-      if (!load.exists) return { kind: 'missing' }
+      if (cached !== undefined && cached.stamp === stamp && cached.workflowId === workflowId) {
+        return cached.value
+      }
+      const load = { name: declared.key, document: declared.document }
       let value: WorkflowTriggers
-      if (!load.loadable || load.document === null) {
-        value = { kind: 'broken', reason: '工作流有保存级问题，读不出来' }
-      } else {
-        if (load.document.workflowId !== workflowId) {
+      {
+        if (declared.document.workflowId !== workflowId) {
           return { kind: 'broken', reason: '读取期间工作流的身份已改变' }
         }
-        const blocking = load.problems.filter((problem) => problem.level === 'compile')
-        const settings = load.document.settings
+        const blocking = (declared.problems ?? []).filter((problem) => problem.level === 'compile')
+        const settings = declared.document.settings
         const runState = settings?.runState === true
         const workflowChoice = resolveSessionChoice(undefined, settings)
         const team = settings?.mode === 'team'

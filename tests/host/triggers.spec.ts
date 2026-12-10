@@ -69,6 +69,9 @@ const validate = (document: WorkflowDocument, workflow: string) =>
   reportProblems(validateDocument(document, { workflowName: workflow, maxNodes: 200 }))
 
 const sessions: SessionPort = {
+  // 画布「暂停 / 继续」用到的两个（上游的触发侧测试不覆盖它们，mock 里给最简实现）。
+  stop: async () => {},
+  running: async () => false,
   unavailable: () => unavailable,
   open: async (input) => {
     if (openError !== null) throw new Error(openError)

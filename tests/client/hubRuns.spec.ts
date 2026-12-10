@@ -114,6 +114,11 @@ describe('hubRuns', () => {
     expect(runBucket(broken)).toBe('failed')
     expect(runBucket(loose)).toBe('untracked')
     expect(runBucket(run({ statePath: 's', status: 'pending' }))).toBe('running')
+    // 派生实例：记状态但没有状态文件 → 不能落「不记进度」（P0-1）。
+    expect(runBucket(run({ tracked: true, status: 'running' }))).toBe('running')
+    expect(runBucket(run({ tracked: true, status: 'done' }))).toBe('done')
+    // 老 summary 没带 tracked：按有没有状态文件兼容。
+    expect(runBucket(run({ statePath: 's', status: 'done' }))).toBe('done')
   })
 
   it('runListSpec 排序（updatedAt 优先于 createdAt、按名字）与筛选计数', () => {

@@ -24,7 +24,7 @@ import { useWorkflow, type Workflow } from '../../app/useWorkflow.ts'
 import { useWorkflowTriggerMarks } from '../../app/useWorkflowTriggerMarks.ts'
 import type { NS, T } from '../../i18n.ts'
 import { isDirty } from '../../model/editor.ts'
-import { starterGraph } from '../../model/library.ts'
+import { STARTERS } from '../../model/library.ts'
 import type { WorkflowLiteRpc } from '../../rpc.ts'
 import { type AddRequest, Canvas } from '../canvas/Canvas.tsx'
 import { ZoomDock } from '../chrome/Dock.tsx'
@@ -157,7 +157,7 @@ function Shell(props: {
   const [covered, cover] = useCoverCount()
   /** 这个会话上次在这个 tab 里看的（进来时接着看，见 sessionPick.ts）。 */
   const [pick] = useState(() => readSessionPick(props.session))
-  const wf = useWorkflow(props.rpc, t, pick?.workflow)
+  const wf = useWorkflow(props.rpc, t, pick?.workflow, props.session)
   const { state, analysis } = wf
   const runs = useRuns(props.rpc, props.session)
   const triggerMarks = useWorkflowTriggerMarks(props.rpc)
@@ -631,8 +631,10 @@ function Shell(props: {
                               canvasSession.uncover(rootRef.current)
                               modeSwitch.onEditSettled()
                             }}
-                            onStarter={() => {
-                              wf.edit({ type: 'addGraph', ...starterGraph(t) })
+                            onStarter={(id: string) => {
+                              const example = STARTERS.find((entry) => entry.id === id)
+                              if (example === undefined) return
+                              wf.edit({ type: 'addGraph', ...example.build(t) })
                               fitSoon()
                             }}
                             focusFile={focusFile}

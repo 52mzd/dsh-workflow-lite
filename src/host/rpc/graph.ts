@@ -6,14 +6,20 @@
 
 import { isStepColor } from '../../shared/appearance.ts'
 import type { MemoryVersionEntry } from '../../shared/memoryLib.ts'
-import { normalizeDocument, readNodeData as readDataFields } from '../../shared/model.ts'
+import { isStep, normalizeDocument, readNodeData as readDataFields } from '../../shared/model.ts'
 import { memoryRefs } from '../../shared/presets.ts'
 import type { NodeData } from '../../shared/types.ts'
 import type { GraphLoadResponse } from '../../shared/wire/graph.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
+import {
+  derivedSettingsPath,
+  readDerivedSettings,
+  saveDerivedSettings,
+} from '../store/derivedSettings.ts'
+import { applyLayout, layoutOf, readLayout, saveLayout } from '../store/layouts.ts'
 import { hasMemory } from '../store/memories.ts'
 import { saveMemoryVersion } from '../store/memoryVersions.ts'
-import { problemsToWarnings } from '../store/repoResult.ts'
+import { mapWriteFailure, problemsToWarnings } from '../store/repoResult.ts'
 import type { LoadResult } from '../store/repoWorkflows.ts'
 import {
   asRecord,
@@ -60,6 +66,33 @@ async function saveWorkflowMemories(
   return results
 }
 
+/**
+ * 派生图实例所属会话的 agent 在不在跑；没有实例、会话不在、宿主没有会话服务都算「不知道」
+ * （`undefined`：界面据此把暂停 / 继续都禁用，不误点）。
+ */
+/** 会话的工作目录（派生图列表的兜底工作区）；读不到回 `undefined`。 */
+async function sessionCwd(deps: RpcDeps, session: string | undefined): Promise<string | undefined> {
+  if (session === undefined) return undefined
+  try {
+    const snapshot = await deps.sessionQuery?.()?.readSession(session)
+    const cwd = (snapshot as { session?: { cwd?: unknown } } | undefined)?.session?.cwd
+    return typeof cwd === 'string' && cwd !== '' ? cwd : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 这张图是只读来源的图时，给它一句**统一口径**的拒绝理由。
+ *
+ * 文案不写死具体来源：`label` 由来源自己给，核心只说「只读来源」。
+ * 只用于错误路径，所以可以为此多读一次图（`labelOf`）。
+ */
+async function readonlyReason(deps: RpcDeps, workflow: string): Promise<string> {
+  const label = await deps.graphs.labelOf(workflow)
+  return label === undefined ? '这是只读来源的图' : `这是只读来源的图（${label}）`
+}
+
 export async function dispatchGraph(
   deps: RpcDeps,
   endpoint: Extract<WorkflowLiteEndpoint, `graph/${string}`>,
@@ -67,13 +100,50 @@ export async function dispatchGraph(
 ): Promise<RpcResult<unknown>> {
   switch (endpoint) {
     case 'graph/list': {
+      const input = asRecord(payload)
+      const session = optionalString(input, 'session')
+      // 调用方带了 cwd 就别再读会话（DSH 的 readSession 全量 5500 事件，R1-5）。
+      const cwd = optionalString(input, 'cwd') ?? (await sessionCwd(deps, session))
       const list = await deps.repository.list()
-      return ok({ ...list, tagColors: await deps.repository.tagColors(), limits: deps.limits() })
+      // 外部来源的条目**追加**在文件图后面；重名以文件图为准（文件图来源排第一，先注册的先认领）。
+      const declared = await deps.graphs.list({
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(session === undefined ? {} : { session }),
+      })
+      const known = new Set(list.workflows.map((entry) => entry.name))
+      const extra = declared.filter((entry) => !known.has(entry.name))
+      return ok({
+        ...list,
+        workflows: [...list.workflows, ...extra],
+        tagColors: await deps.repository.tagColors(),
+        limits: deps.limits(),
+      })
     }
 
     case 'graph/load': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')
+      const session = optionalString(input, 'session')
+      // 先问来源：只读来源的图是现场算出来的，没有图文件可读。
+      const declared = await deps.graphs.graphOf(name, {
+        ...(session === undefined ? {} : { session }),
+      })
+      if (declared !== undefined && declared.readonly) {
+        // 布局（用户摆的位置与视口）单独存盘；没有就按来源算的默认位置。
+        const layout = await readLayout(deps.dataDir(), name)
+        const document =
+          layout === null ? declared.document : applyLayout(declared.document, layout)
+        return ok({
+          name,
+          document,
+          hash: '',
+          problems: [],
+          warnings: declared.warnings ?? [],
+          source: declared.sourceId,
+          sourceLabel: declared.sourceLabel,
+          readonly: true,
+        })
+      }
       const load: LoadResult = await deps.repository.load(name)
       if (!load.exists) return fail('not_found', `图 ${name} 不存在`)
       const response: GraphLoadResponse = {
@@ -98,6 +168,23 @@ export async function dispatchGraph(
           `提交的文档形状不合法：${parsed.problems.map((problem) => problem.message).join('；')}`,
         )
       }
+      // 派生图的内容只读（防线①），但**位置、视口与工作流设置是用户数据**：布局写进
+      // `layouts/<图名>.json`、设置写进 `derived-settings/<图名>.json`，整图仍不落盘。
+      // 文件图先走原路径：只有盘上没这张时才去认派生图，文件图的保存不为跟随功能付扫描成本。
+      if (!(await deps.repository.load(name)).exists) {
+        if (await deps.graphs.isReadonly(name)) {
+          const saved = await saveLayout(deps.dataDir(), name, layoutOf(parsed.document))
+          if (!saved.ok) return failFrom(saved.error)
+          // 没有这份设置文件时来源用默认设置；写下去之后每次算图都合并它。
+          try {
+            await saveDerivedSettings(deps.dataDir(), name, parsed.document.settings)
+          } catch (error) {
+            const failure = mapWriteFailure(error, derivedSettingsPath(deps.dataDir(), name))
+            return failFrom(failure.error)
+          }
+          return ok({ hash: '', warnings: [], conflictIds: [] })
+        }
+      }
       const baseHash = optionalString(input, 'baseHash') ?? null
       // 「保留我的」只在画布（人在场、看过冲突清单）时有意义；工具写路径不传，也就拿不到。
       const force = input.force === true
@@ -115,6 +202,9 @@ export async function dispatchGraph(
     case 'graph/create': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('conflict', `${await readonlyReason(deps, name)}，换一个名字`)
+      }
       const outcome = await deps.repository.create(name)
       if (!outcome.ok) return failFrom(outcome.error)
       // 撞名加序号时，实际生成的名字在 changed 里。
@@ -126,6 +216,13 @@ export async function dispatchGraph(
       const input = asRecord(payload)
       const name = requireString(input, 'name')
       const to = requireString(input, 'to')
+      // 只读来源的图名由来源决定：改了下一轮又变回去，所以源是只读来源也挡住。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，图名由来源决定，不能改名`)
+      }
+      if (await deps.graphs.isReadonly(to)) {
+        return fail('conflict', `${await readonlyReason(deps, to)}，换一个名字`)
+      }
       const outcome = await deps.repository.rename(name, to)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok({ name: to, warnings: outcome.result.warnings })
@@ -134,6 +231,12 @@ export async function dispatchGraph(
     case 'graph/delete': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')
+      // 只读来源没有图文件可删（防线①）；布局是另一份用户数据，不跟着删。
+      if (!(await deps.repository.load(name)).exists) {
+        if (await deps.graphs.isReadonly(name)) {
+          return fail('blocked', `${await readonlyReason(deps, name)}，没有可删的文件`)
+        }
+      }
       const outcome = await deps.repository.remove(name)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok({ warnings: outcome.result.warnings })
@@ -142,7 +245,12 @@ export async function dispatchGraph(
     case 'graph/tags': {
       const input = asRecord(payload)
       if (!Array.isArray(input.tags)) return fail('invalid_args', 'tags 要是一组字符串')
-      const outcome = await deps.repository.setTags(requireString(input, 'name'), input.tags)
+      const name = requireString(input, 'name')
+      // 标签存在 tags.json 里、按图名归属：派生图没有图文件，不给它挂孤儿标签。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，不能打标签`)
+      }
+      const outcome = await deps.repository.setTags(name, input.tags)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok({ tags: outcome.result })
     }
@@ -173,7 +281,10 @@ export async function dispatchGraph(
 
     case 'graph/versions': {
       const input = asRecord(payload)
-      const outcome = await deps.repository.listVersions(requireString(input, 'name'))
+      const name = requireString(input, 'name')
+      // 派生图没有版本；右栏打开它时给空表，不报「不存在」。
+      if (await deps.graphs.isReadonly(name)) return ok({ versions: [] })
+      const outcome = await deps.repository.listVersions(name)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok({ versions: outcome.result })
     }
@@ -181,6 +292,11 @@ export async function dispatchGraph(
     case 'graph/versionSave': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')
+      // 派生图的内容实时生成、没有图文件：版本（回滚）对它没有意义。挡在存之前，
+      // 不然读盘会报成误导性的「图 X 不存在」。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
+      }
       const note = typeof input.note === 'string' ? input.note : ''
       const outcome = await deps.repository.saveVersion(name, note)
       if (input.memories !== true) {
@@ -198,47 +314,53 @@ export async function dispatchGraph(
 
     case 'graph/versionLoad': {
       const input = asRecord(payload)
-      const outcome = await deps.repository.readVersion(
-        requireString(input, 'name'),
-        requireVersion(input),
-      )
+      const name = requireString(input, 'name')
+      // 同上：派生图没有版本可读，别让读盘报成「图不存在」。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
+      }
+      const outcome = await deps.repository.readVersion(name, requireVersion(input))
       if (!outcome.ok) return failFrom(outcome.error)
       return ok({ version: outcome.result.entry, document: outcome.result.document })
     }
 
     case 'graph/versionRestore': {
       const input = asRecord(payload)
+      const name = requireString(input, 'name')
+      // 派生图没有版本可恢复（同 versionLoad：别让读盘报成「图不存在」）。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
+      }
       const switches = input.switches
       if (switches !== undefined && switches !== 'keep' && switches !== 'off') {
         throw new Error('switches must be keep or off')
       }
-      const outcome = await deps.repository.restoreVersion(
-        requireString(input, 'name'),
-        requireVersion(input),
-        switches,
-      )
+      const outcome = await deps.repository.restoreVersion(name, requireVersion(input), switches)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
 
     case 'graph/versionNote': {
       const input = asRecord(payload)
+      const name = requireString(input, 'name')
+      // 同上：派生图没有版本说明可写。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
+      }
       const note = typeof input.note === 'string' ? input.note : ''
-      const outcome = await deps.repository.noteVersion(
-        requireString(input, 'name'),
-        requireVersion(input),
-        note,
-      )
+      const outcome = await deps.repository.noteVersion(name, requireVersion(input), note)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok({ version: outcome.result })
     }
 
     case 'graph/versionDelete': {
       const input = asRecord(payload)
-      const outcome = await deps.repository.deleteVersion(
-        requireString(input, 'name'),
-        requireVersion(input),
-      )
+      const name = requireString(input, 'name')
+      // 同上：派生图没有版本可删。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
+      }
+      const outcome = await deps.repository.deleteVersion(name, requireVersion(input))
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }

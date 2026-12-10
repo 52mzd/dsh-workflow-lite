@@ -6,7 +6,9 @@
  * - 一个步骤做完之后，它该交给的下游（无条件线、条件等于它这一轮判定的线）在那之后还没有动静，
  *   它就是**最后执行**的步骤之一，那些下游就是**接下来**的步骤（回边 = 循环回去，再做一轮）；
  * - 失败的步骤一直算最后执行（等重做或叫停）；
- * - 都接上了（下游在跑，或走到了头）时，最后执行 = 最近做完的那一步（同一次调用写下的几步一起算）。
+ * - 都接上了（下游在跑，或走到了头）时，最后执行 = 最近做完的那一步；同一次调用写下的几步
+ *   只算**链尾**（没有下游也在这一批里的那一步）——恢复实例时一次调用会写下全部步骤，
+ *   全算「最后执行」会让每张卡都挂标。
  *
  * 另外两种「接下来」：从没开始过的入口步骤，和被改回 `pending` 的步骤（它前面的都完成了才轮到）。
  *
@@ -196,11 +198,19 @@ export function runCursor(
       undefined,
     )
     if (latest !== undefined) {
-      // 同一次调用写下的几步（流水里同一时刻）一起算。
+      // 同一次调用写下的几步（流水里同一时刻）一起算——但**只算链尾**：一次调用常写下一串
+      // 连续的步骤（恢复实例时甚至会一次性把全部步骤标 done，时刻全相同），全都算「最后执行」
+      // 会让每张卡都挂上这个标（实测事故）。
       const at = state.log[touched(latest)]?.at
-      last = finished
-        .filter((id) => id === latest || (at !== undefined && state.log[touched(id)]?.at === at))
-        .sort(order)
+      const sameTime = new Set(
+        finished.filter(
+          (id) => id === latest || (at !== undefined && state.log[touched(id)]?.at === at),
+        ),
+      )
+      const tails = [...sameTime].filter(
+        (id) => !(analysis.successors.get(id) ?? []).some((next) => sameTime.has(next)),
+      )
+      last = (tails.length > 0 ? tails : [...sameTime]).sort(order)
     }
   }
 

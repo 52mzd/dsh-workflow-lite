@@ -18,6 +18,7 @@ import { readdir } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { zipSync } from 'fflate'
 import { normalize } from 'pathe'
+import type { ReadonlyGraph } from '../../shared/graphSource.ts'
 import type { McpCatalog } from '../../shared/mcp/catalog.ts'
 import type { MemoryMeta } from '../../shared/memoryLib.ts'
 import { isResource } from '../../shared/model.ts'
@@ -89,6 +90,8 @@ export interface PackDeps {
   catalog?: () => Promise<HostAgentsResponse>
   /** 这台 DSH 配的 MCP 服务（导入时看包里用到的在不在）；没给就不查。 */
   mcp?: () => McpCatalog
+  /** 图来源注册表的取图入口（导入时看触发卡片占用的地址）；没给就不查占用。 */
+  graphOf?: (name: string) => Promise<ReadonlyGraph | undefined>
   now?: () => number
 }
 

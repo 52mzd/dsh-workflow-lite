@@ -73,13 +73,29 @@ export interface Appearance {
 }
 
 /** 内置步骤的样子（id 去掉 `-2` 这类序号后按它猜）。 */
-const KIND_LOOK: Readonly<Record<string, Appearance>> = {
+/** 内置的六种步骤外观；`pickTemplateAppearance` 只避开这几种的配色（不含下面任务流的预设）。 */
+const BUILTIN_LOOK: Readonly<Record<string, Appearance>> = {
   scan: { icon: 'scan', color: 'blue' },
   plan: { icon: 'plan', color: 'violet' },
   implement: { icon: 'implement', color: 'green' },
   review: { icon: 'review', color: 'amber' },
   fix: { icon: 'fix', color: 'coral' },
   report: { icon: 'report', color: 'teal' },
+}
+
+const KIND_LOOK: Readonly<Record<string, Appearance>> = {
+  ...BUILTIN_LOOK,
+  // 任务流步骤映射到的预设（派生图用；见适配器 `graph.ts` 的步骤预设表）。
+  'create-task': { icon: 'clipboard', color: 'blue' },
+  explore: { icon: 'checklist', color: 'blue' },
+  research: { icon: 'book', color: 'violet' },
+  context: { icon: 'layers', color: 'green' },
+  activate: { icon: 'rocket', color: 'amber' },
+  criteria: { icon: 'checklist', color: 'teal' },
+  rollback: { icon: 'branch', color: 'pink' },
+  retrospective: { icon: 'bug', color: 'slate' },
+  'spec-update': { icon: 'book', color: 'violet' },
+  commit: { icon: 'package', color: 'olive' },
 }
 
 const BLANK_LOOK: Appearance = { icon: 'blank', color: 'slate' }
@@ -149,7 +165,7 @@ export function pickTemplateAppearance(
   templates: readonly { name: string; icon?: string; color?: string }[],
 ): Appearance {
   const looks = [
-    ...Object.values(KIND_LOOK),
+    ...Object.values(BUILTIN_LOOK),
     ...templates
       .filter((entry) => entry.icon !== undefined || entry.color !== undefined)
       .map((entry) => appearanceOf(entry.name, entry)),

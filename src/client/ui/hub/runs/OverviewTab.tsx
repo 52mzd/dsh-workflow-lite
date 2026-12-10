@@ -16,9 +16,15 @@ import { findNode } from '../../../../shared/model.ts'
 import type { RunCursor } from '../../../../shared/runCursor.ts'
 import type { InstanceSummary, InstanceView, NodeStatus } from '../../../../shared/runState.ts'
 import { useNow } from '../../../app/useNow.ts'
-import type { T } from '../../../i18n.ts'
+import type { LocaleKey, T } from '../../../i18n.ts'
 import { nodeTitle } from '../../../model/nodeName.ts'
-import { runSpans, type SpanStatus, type StepSpan, spanTicks } from '../../../model/runSpans.ts'
+import {
+  ganttSpan,
+  runSpans,
+  type SpanStatus,
+  type StepSpan,
+  spanTicks,
+} from '../../../model/runSpans.ts'
 import { type StepLine, stepCounts } from '../../../model/runSteps.ts'
 import { clockTime, durationText, shortTime } from '../../../model/time.ts'
 import { RUN_TEXT } from '../../faces/runFace.ts'
@@ -31,6 +37,17 @@ import css from './overviewTab.module.css'
 import { STEP_ICON } from './runFace.ts'
 import { StateProblem } from './StateProblem.tsx'
 import { StepBody, StepMeta } from './StepFacts.tsx'
+
+/**
+ * 一步没有时间段时写什么：**按步骤状态说**，和左边的图标一致（req 8）——done 的步骤不能写
+ * 「还没开始」。派生实例的状态是插件直接写进 `nodes` 的，没有流水时只能靠状态本身。
+ */
+export function emptyStepText(status: NodeStatus): LocaleKey {
+  if (status === 'pending') return 'hub.runNotStarted'
+  // 步骤的 done 写「已完成」（prd 验收 8 的措辞），与实例级 `run.status.done`（「完成」）分开。
+  if (status === 'done') return 'hub.runStepDone'
+  return RUN_TEXT[status]
+}
 
 /** 横轴的段按什么颜色档（`data-run-status`）：停下的是灰的。 */
 const SPAN_TONE: Record<SpanStatus, NodeStatus> = {
@@ -108,8 +125,11 @@ function Progress(props: {
   if (steps.length > rows) setRows(steps.length)
   const state = view.state
   if (state === null) return null
-  const spans = runSpans(state, props.item.createdAt, now)
-  const span = Math.max(1, spans.end - spans.start)
+  // 恢复的历史快照（`restored`）：状态里的 `running` 是当时的样子，横轴不拉到「现在」。
+  const spans = runSpans(state, props.item.createdAt, now, {
+    finishedOnly: props.item.restored === true,
+  })
+  const span = ganttSpan(spans.start, spans.end)
   /** 某个时刻在横轴上的位置（百分比）。 */
   const pct = (at: number): number => ((at - spans.start) / span) * 100
   const label = (at: number): string => (span >= 86_400_000 ? shortTime(at) : clockTime(at))
@@ -258,7 +278,7 @@ function GanttRow(props: {
           data-toggled={emptyToggled ? '' : undefined}
           aria-hidden={empty ? undefined : true}
         >
-          <SwapText text={t(step.status === 'skipped' ? 'run.status.skipped' : 'hub.runNotYet')} />
+          <SwapText text={t(emptyStepText(step.status))} />
         </span>
       </span>
     </div>

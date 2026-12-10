@@ -26,7 +26,7 @@ import { resolveHubPick } from '../../../model/hubPick.ts'
 import { matchesWords, searchWords } from '../../../model/search.ts'
 import { arrangeTriggers, TRIGGER_VIEW, type TriggerListView } from '../../../model/triggerList.ts'
 import { presentTriggerSource, sourceText } from '../../../model/triggerText.ts'
-import type { WorkflowLiteRpc } from '../../../rpc.ts'
+import { type WorkflowLiteRpc, withSession } from '../../../rpc.ts'
 import { cx } from '../../kit/cx.ts'
 import { Icon } from '../../kit/Icon.tsx'
 import ui from '../../kit/ui.module.css'
@@ -77,7 +77,8 @@ export function HubTriggers(props: {
   )
   // 从「全部记录」进来直接看时间线。
   const [tab, setTab] = useState<DetailTab>(props.start === undefined ? 'overview' : 'timeline')
-  const catalog = useCatalog(rpc, active)
+  const pickRevision = useRef(0)
+  const catalog = useCatalog(rpc, props.session, active)
   const list = hubData.list
 
   const visible = useMemo(() => {
@@ -266,21 +267,23 @@ export function HubTriggers(props: {
 /** 全部工作流（接续触发选上游用）；`reload` 在改了某个工作流的设置之后重读。 */
 function useCatalog(
   rpc: WorkflowLiteRpc,
+  session: string | undefined,
   active: boolean,
 ): { list: GraphListResponse | null; reload(): void } {
   const [list, setList] = useState<GraphListResponse | null>(() => hubCache(rpc).workflows)
   const reload = useCallback(() => {
-    void rpc.call('graph/list', {}).then(
+    void rpc.call('graph/list', withSession({}, session)).then(
       (result) => {
         const merged = putHubSnapshot(rpc, 'workflows', result)
         setList((previous) => (previous === merged ? previous : merged))
       },
       () => {},
     )
-  }, [rpc])
+  }, [rpc, session])
   useEffect(() => {
     if (!active) return
     reload()
   }, [reload, active])
+
   return { list, reload }
 }

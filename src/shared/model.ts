@@ -15,7 +15,7 @@
 import { isStepColor, isStepIcon } from './appearance.ts'
 import { COORD_DECIMALS } from './limits.ts'
 import { isWorkflowId } from './naming.ts'
-import { normalizeRoot, WORKSPACE_ROOT } from './outputPaths.ts'
+import { normalizeRoot } from './outputPaths.ts'
 import { memoryPath, upgradeWorkflowPath } from './pathVars.ts'
 import {
   readExecutorChoice,
@@ -93,7 +93,7 @@ const INPUT_KEYS = [
   'other',
 ] as const
 /** 资源节点的 data 键序与一项的键序。 */
-const RESOURCE_KEYS = ['label', 'description', 'color', 'items', 'preset', 'view'] as const
+const RESOURCE_KEYS = ['label', 'description', 'color', 'items', 'preset', 'view', 'final'] as const
 const ITEM_KEYS = ['kind', 'value', 'note'] as const
 /** 展示设置的键序。 */
 const VIEW_KEYS = [
@@ -165,13 +165,15 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-function readPoint(raw: unknown): { x: number; y: number } | null {
+/** 读一个坐标（有限数值、按 {@link COORD_DECIMALS} 归一）；形状不对回 `null`。 */
+export function readPoint(raw: unknown): { x: number; y: number } | null {
   if (!isPlainObject(raw)) return null
   if (!isFiniteNumber(raw.x) || !isFiniteNumber(raw.y)) return null
   return { x: normalizeCoord(raw.x), y: normalizeCoord(raw.y) }
 }
 
-function readViewport(raw: unknown): Viewport | null {
+/** 读一个视口（坐标有限、`zoom > 0`）；形状不对回 `null`。派生图布局也用它。 */
+export function readViewport(raw: unknown): Viewport | null {
   if (!isPlainObject(raw)) return null
   if (!isFiniteNumber(raw.x) || !isFiniteNumber(raw.y) || !isFiniteNumber(raw.zoom)) return null
   if (raw.zoom <= 0) return null
@@ -278,9 +280,9 @@ export function readSettings(raw: unknown): WorkflowSettings | undefined {
   if (!isPlainObject(raw)) return undefined
   const settings: WorkflowSettings = {}
   // 空串 = 没配（用默认根目录）；`.` = 明确写在工作区根，原样留着。
-  if (typeof raw.outputRoot === 'string' && raw.outputRoot.trim() !== '') {
-    settings.outputRoot = normalizeRoot(raw.outputRoot) ?? WORKSPACE_ROOT
-  }
+  // 这里决定的是**写盘**的写法，所以 `normalizeRoot` 走保留 `.` 的那一支。
+  const root = typeof raw.outputRoot === 'string' ? normalizeRoot(raw.outputRoot, true) : undefined
+  if (root !== undefined) settings.outputRoot = root
   const mode = EXECUTION_MODES.find((candidate) => candidate === raw.mode)
   if (mode !== undefined && mode !== 'auto') settings.mode = mode
   const reuse = REUSE_POLICIES.find((candidate) => candidate === raw.reuse)
@@ -414,6 +416,8 @@ export function readResourceData(raw: unknown): ResourceData {
   }
   const view = readView(raw.view)
   if (view !== undefined) data.view = view
+  // 终态只在开着时写盘：读进来只认 `true`，别的都当没标。
+  if (raw.final === true) data.final = true
   const preset = readPreset(raw.preset)
   if (preset !== undefined) {
     data.preset = preset
