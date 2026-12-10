@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 线格式：`follow/*`（跟随 SpecRune 任务的派生图的暂停 / 继续）。
+ * dsh-workflow-lite — 线格式：`follow/*`（只读来源的图的暂停 / 继续）。
  *
  * @module @xiaoso/dsh-workflow-lite/shared/wire/follow
  */

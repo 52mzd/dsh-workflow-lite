@@ -82,7 +82,7 @@ export interface EditorState {
   name: string | null
   doc: WorkflowDocument | null
   /**
-   * 派生图（跟随 SpecRune 任务）：**内容**只读，编辑动作一律忽略、不写整图；
+   * 只读来源的图：**内容**只读，编辑动作一律忽略、不写整图；
    * 但用户摆的节点位置是用户数据，仍可改（host 只把布局存进 `layouts/<图名>.json`）。
    */
   readOnly: boolean

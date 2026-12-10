@@ -833,8 +833,16 @@ export interface WorkflowEntry {
   runState?: true
   /** 本机给它打的标签（有才给；存在 `tags.json`，不在工作流文件里，见 `shared/tags.ts`）。 */
   tags?: string[]
-  /** 图的来源：缺省 = 磁盘上的文件图；`'specrune'` = 跟随任务现场生成的派生图。 */
-  source?: 'specrune'
+  /** 图的来源身份（`GraphSource.id`）：缺省 = 磁盘上的文件图。 */
+  source?: string
+  /** 来源的展示名（界面上「跟随 XXX」那种文案用它；文件图没有）。 */
+  sourceLabel?: string
+  /**
+   * 这张图来自只读来源：内容不可改、不能执行（只留摆位与设置）。
+   *
+   * 界面的「跟随」标、只读判断、分组都看它，**不再看具体来源的名字**。
+   */
+  readonly?: true
   /** 派生图来自哪个工作区（列表分组用；文件图没有）。 */
   workspace?: string
   /** 派生图对应任务的原始状态（`task.json` 的 `status`，如 `in_progress` / `completed`）。 */

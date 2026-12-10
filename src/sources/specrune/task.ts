@@ -18,11 +18,11 @@
 
 import { realpathSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
-import { readProjection, saveProjection } from '../../host/projections.ts'
 import type { DerivedRuns } from '../../host/runs/derived.ts'
 import type { NodePatch, StatePatch } from '../../host/runs/runProgress.ts'
 import { readDerivedSettings } from '../../host/store/derivedSettings.ts'
 import type { WorkflowDocument } from '../../shared/types.ts'
+import { readProjection, saveProjection } from './cache.ts'
 import {
   deriveDocument,
   markActiveStep,

@@ -711,7 +711,7 @@ export interface InstanceSummary {
   /** 没有 = 不记运行状态（见 `InstanceRecord.statePath`）。 */
   statePath?: string
   /**
-   * 这个实例记不记运行状态。派生实例（跟随 SpecRune 任务、只在内存里）**记状态但没有状态文件**，
+   * 这个实例记不记运行状态。派生实例（只读来源、只在内存里）**记状态但没有状态文件**，
    * 客户端必须看它、不能看 `statePath` 有没有（P0-1）。
    */
   tracked?: boolean

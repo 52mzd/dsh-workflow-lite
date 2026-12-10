@@ -42,6 +42,8 @@ import { createNotify } from './host/runs/notice.ts'
 import { RunService } from './host/runs/service.ts'
 import { registerRunStateSkill } from './host/runs/skill.ts'
 import { createSkillViewer } from './host/skillView.ts'
+import { createFileSource } from './host/sources/files.ts'
+import { GRAPH_SOURCE_SERVICE, GraphRegistry } from './host/sources/registry.ts'
 import { DATABASE_FILE, PluginDatabase } from './host/store/database.ts'
 import { upgradeWorkflowIdentity } from './host/store/migrations/workflowIdentity.ts'
 import { memoryMetaFile } from './host/store/paths.ts'
@@ -55,8 +57,10 @@ import { TriggerService } from './host/triggers/service.ts'
 import { createSessionPort } from './host/triggers/sessions.ts'
 import { TriggerStore } from './host/triggers/store.ts'
 import { pluginVersion } from './host/version.ts'
+import type { GraphSource } from './shared/graphSource.ts'
 import type { WorkflowDocument } from './shared/types.ts'
 import { validateDocument } from './shared/validate.ts'
+import { createSpecruneSource } from './sources/specrune/index.ts'
 import type { SessionQueryLike } from './sources/specrune/steps.ts'
 import { registerSpecruneFollow } from './sources/specrune/task.ts'
 import { createFollowPort } from './sources/specrune/tasks.ts'
@@ -135,6 +139,17 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
   })
   // 派生实例只在内存里：不写图副本、不写状态文件、不占 index.current。
   const derived = new DerivedRuns()
+  // 图来源注册表：核心只经它取图 / 取实例 / 判只读。先注册内置的文件图来源
+  //（先注册的优先：同一图名文件图先认领），再由下面的 SpecRune 适配器接上外部来源。
+  const graphs = new GraphRegistry()
+  graphs.register(createFileSource(() => repository, dataDir))
+  ctx.effect(() => {
+    // 对外提供扩展点：外部来源按这个服务名注册（`ctx.provide` 在 effect 里，插件卸载时自动撤）。
+    ctx.provide(GRAPH_SOURCE_SERVICE, {
+      register: (source: GraphSource) => graphs.register(source),
+    })
+    return () => {}
+  }, 'workflow-lite: readonly-graph-source')
   const sessionQuery = (): SessionQueryLike | undefined =>
     ctx.get('sessionQuery' as never) as SessionQueryLike | undefined
 
@@ -145,14 +160,14 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
   const triggers = new TriggerService({
     dataDir,
     store: triggerStore,
-    graphs: createTriggerGraphs(stored),
+    graphs: createTriggerGraphs(stored, (name) => graphs.graphOf(name)),
     sessions,
     listen: () => ({ host: config.triggerHost.get(), port: config.triggerPort.get() }),
     defaultShell: () => config.triggerShell.get(),
     outputLines: () => config.triggerOutputLines.get(),
     runs,
     lock: new OwnerLock({ database }),
-    isFollow: async (name) => (await follow.index()).byName.has(name),
+    isFollow: async (name) => graphs.isReadonly(name),
     warn: (message) => ctx.logger.warn(`[workflow-lite] ${message}`),
   })
   ctx.effect(() => triggers.start(), 'workflow-lite: triggers')
@@ -292,11 +307,10 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
         saveDebounceMs: config.saveDebounceMs.get(),
       }),
       runs,
-      derived,
+      graphs,
       triggers,
       sessions,
       executors: executorSupport,
-      follow,
       sessionQuery,
       skills: skillViewer,
       mcp: mcpServers,

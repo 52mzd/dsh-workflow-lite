@@ -151,6 +151,8 @@ describe('listFollowTasks', () => {
     expect(entry).toMatchObject({
       name: '条目',
       source: 'specrune',
+      sourceLabel: 'SpecRune 任务',
+      readonly: true,
       workspace: root,
       runState: true,
       nodeCount: 0,

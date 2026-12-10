@@ -101,7 +101,7 @@ export const zh = {
   'launch.running': '运行中',
   'launch.noBridge': '这里连不上会话，执行不了',
   'launch.noSession': '先打开一个会话再执行',
-  'launch.followOnly': '这是跟随 SpecRune 任务的图，只读；请在对话里继续任务',
+  'launch.followOnly': '这是只读来源的图，只读；请在对话里继续',
   'launch.conflict': '先处理顶部的冲突再执行',
   'launch.fixFirst': '先修好检查里的错误再执行',
   'launch.unsaved': '图还没存好',
@@ -209,8 +209,7 @@ export const en: Record<keyof typeof zh, string> = {
   'launch.running': 'Running',
   'launch.noBridge': 'Sessions are not reachable from here',
   'launch.noSession': 'Open a session first',
-  'launch.followOnly':
-    'This workflow follows a SpecRune task and is read-only; continue in the conversation',
+  'launch.followOnly': 'This workflow comes from a read-only source; continue in the conversation',
   'launch.conflict': 'Resolve the conflict at the top first',
   'launch.fixFirst': 'Fix the errors in the check first',
   'launch.unsaved': 'The graph is not saved yet',

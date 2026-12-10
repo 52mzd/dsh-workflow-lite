@@ -10,11 +10,7 @@ import { readSessionAgent } from '../../shared/sessionChoice.ts'
 import type { LineFilter } from '../../shared/types.ts'
 import { RUN_STAT_MAX, type RunLinesRequest } from '../../shared/wire/run.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
-import { deriveDocument, resolveSteps } from '../../sources/specrune/graph.ts'
-import { readTriggeredSteps } from '../../sources/specrune/steps.ts'
-import { ensureDerived, followPatch } from '../../sources/specrune/task.ts'
-import type { FollowIndex } from '../../sources/specrune/tasks.ts'
-import { listProjectionSlugs, projectionSlug, readProjection } from '../projections.ts'
+import { resetRestoreThrottle as resetDerivedRestoreThrottle } from '../../sources/specrune/restore.ts'
 import {
   readDerivedDir,
   readDerivedFile,
@@ -103,12 +99,10 @@ export async function dispatchRun(
       const input = asRecord(payload)
       const session = optionalString(input, 'session')
       const all = input.all === true || session === undefined
-      // 派生实例只在内存：重启后是空的。有投影的任务先建回来（fast path 命中 → 不读会话），
-      // 否则「运行实例」页要等某个任务被 ensure 才出现一行（用户反馈）。
-      await restoreDerived(deps, session)
+      // 来源的实例与磁盘实例并列（来源自己负责「重启后从投影建回来」）。
       const instances = [
         ...(await deps.runs.list(session, all)),
-        ...deps.derived.list(session, all),
+        ...(await deps.graphs.instances(session, all)),
       ]
       const current = session === undefined ? undefined : await deps.runs.currentOf(session)
       return ok({ instances, ...(current === undefined ? {} : { current }) })
@@ -117,9 +111,9 @@ export async function dispatchRun(
     case 'run/load': {
       const input = asRecord(payload)
       const id = requireString(input, 'id')
-      // 派生实例只在内存里：先查它，再走磁盘上的实例。
-      const derived = deps.derived.view(id)
-      if (derived !== undefined) return ok(derived)
+      // 先问来源（它的实例只在内存里），再走磁盘上的实例。
+      const declared = deps.graphs.instance(id)
+      if (declared !== undefined) return ok(declared)
       const since = typeof input.since === 'number' ? input.since : undefined
       const outcome = await deps.runs.view(id, optionalString(input, 'session'), since)
       if (!outcome.ok) return failFrom(outcome.error)
@@ -139,9 +133,9 @@ export async function dispatchRun(
     case 'run/save': {
       const input = asRecord(payload)
       const id = requireString(input, 'id')
-      // 派生实例只读：没有文件可写，也不接受画布上的状态改动。
-      if (deps.derived.has(id)) {
-        return fail('blocked', '这是跟随 SpecRune 任务的派生实例，只读；进度由任务推进')
+      // 只读来源的实例只读：没有文件可写，也不接受画布上的状态改动。
+      if (deps.graphs.instance(id) !== undefined) {
+        return fail('blocked', '这是只读来源的实例，只读；进度由来源推进')
       }
       if (!Array.isArray(input.edits)) throw new Error('edits must be an array')
       const edits = input.edits.map(readEdit)
@@ -178,11 +172,8 @@ export async function dispatchRun(
     case 'run/delete': {
       const input = asRecord(payload)
       const id = requireString(input, 'id')
-      // 派生实例只在内存里：删掉即可（下一轮 ensure 会按任务重建），没有文件要删（P1-5）。
-      if (deps.derived.has(id)) {
-        deps.derived.removeById(id)
-        return ok({ warnings: [] })
-      }
+      // 来源的实例只在内存里：删掉即可（下一轮重新算会建回来），没有文件要删（P1-5）。
+      if (deps.graphs.removeInstance(id)) return ok({ warnings: [] })
       const outcome = await deps.runs.remove(id, input.withState === true)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
@@ -210,11 +201,8 @@ export async function dispatchRun(
       const load = await deps.repository.load(workflow)
       if (!load.exists) {
         // 派生图不可执行（防线③）：执行会新建会话、重新开任务，正是要防的事。
-        if ((await deps.follow.index()).byName.has(workflow)) {
-          return fail(
-            'blocked',
-            `图 ${workflow} 是跟随 SpecRune 任务的派生图，不能执行；请在对话里继续任务`,
-          )
+        if (await deps.graphs.isReadonly(workflow)) {
+          return fail('blocked', `图 ${workflow} 是只读来源的图，不能执行；请在对话里继续任务`)
         }
         return failFrom({ code: 'not_found', message: `图 ${workflow} 不存在` })
       }
@@ -241,7 +229,7 @@ export async function dispatchRun(
       const input = asRecord(payload)
       const id = requireString(input, 'id')
       const target = runFileTarget(input, 'run/file')
-      const source = deps.derived.sourceOf(id)
+      const source = deps.graphs.instanceSourceOf(id)
       // 派生实例只在内存里，`RunService` 看不到它：用同一套路径规则直接读。
       const outcome =
         source === undefined
@@ -278,7 +266,7 @@ export async function dispatchRun(
         ...(owed === undefined ? {} : { owed }),
         ...(filter === undefined ? {} : { filter }),
       }
-      const source = deps.derived.sourceOf(id)
+      const source = deps.graphs.instanceSourceOf(id)
       const outcome =
         source === undefined
           ? await deps.runs.lines(id, target, request)
@@ -292,7 +280,7 @@ export async function dispatchRun(
       const id = requireString(input, 'id')
       const src = optionalString(input, 'src')
       const target = runFileTarget(input, 'run/image')
-      const source = deps.derived.sourceOf(id)
+      const source = deps.graphs.instanceSourceOf(id)
       const outcome =
         source === undefined
           ? await deps.runs.image(id, target, src)
@@ -314,7 +302,7 @@ export async function dispatchRun(
         return { node, item }
       })
       // 派生实例的展示卡也问「在不在」：内存实例直接 stat，不去磁盘实例里找。
-      const source = deps.derived.sourceOf(id)
+      const source = deps.graphs.instanceSourceOf(id)
       if (source !== undefined) return ok(await readDerivedStat(source, targets))
       const outcome = await deps.runs.stat(id, targets)
       if (!outcome.ok) return failFrom(outcome.error)
@@ -342,43 +330,18 @@ export async function dispatchRun(
         const target = asRecord(raw)
         return { node: requireString(target, 'node'), value: requireString(target, 'value') }
       })
-      // 派生图只在内存里，`RunService` 的磁盘实例里找不到：模板视图的「上次执行」用它自己的实例。
-      const derived = deps.derived.sourceOfWorkflow(workflow)
-      if (derived !== undefined) {
-        return ok(await readDerivedLatest(derived.source, derived.id, targets))
+      // 只读来源的图：实例只在内存里，`RunService` 的磁盘实例里找不到。
+      const known = deps.graphs.instanceIdOf(workflow)
+      if (known !== undefined) {
+        const source = deps.graphs.instanceSourceOf(known)
+        if (source !== undefined) return ok(await readDerivedLatest(source, known, targets))
       }
-      // 模板视图可能在任何会话都没跟随这个任务时打开（工作流中心直接开图）：现场建一个内存实例，
-      // 让「上次执行」和随后的 `run/file` 都有东西可读。图内容仍不落盘。
-      const task = (await deps.follow.index()).byName.get(workflow)
-      if (task !== undefined) {
-        // 与跟随任务走同一个入口（P1-2）：viewer 现场建实例，不写 owner 会话（P1-3）。
-        const ensured = await ensureDerived(deps, task.fact, session, { owner: false })
-        const steps =
-          ensured?.steps ??
-          resolveSteps({
-            defs: task.steps,
-            phase: task.fact.phase,
-            projection: null,
-            fresh: [],
-            taskDir: task.fact.taskDir,
-          })
-        const document = ensured?.document ?? deriveDocument({ task: task.fact, steps })
-        const instance = deps.derived.ensure({
-          workflow: task.name,
-          document,
-          // 打开图的会话就是它的归属：`follow/control` 的暂停按 `sessionOf` 停会话，
-          // 无主实例会回退到请求里的 session（R13）——这里直接记上，行为就对了。
-          ...(session === undefined ? {} : { session }),
-          cwd: task.fact.repoRoot,
-        })
-        // 没有会话（`ensureDerived` 只画 phase 第一步）：按 phase 落一次初始进度。
-        if (ensured === null) {
-          const patch = followPatch({ ...task, steps }, task.fact, null, true)
-          if (patch !== null) deps.derived.apply(task.name, patch)
-        }
-        return ok(
-          await readDerivedLatest({ document, cwd: task.fact.repoRoot }, instance.id, targets),
-        )
+      // 模板视图可能在任何会话都没跟随这张图时打开（工作流中心直接开图）：让来源现场补一个实例，
+      // 让「上次执行」和随后的 `run/file` 都有东西可读。
+      const ensured = await deps.graphs.ensureInstance(workflow, session)
+      if (ensured !== undefined) {
+        const source = deps.graphs.instanceSourceOf(ensured)
+        if (source !== undefined) return ok(await readDerivedLatest(source, ensured, targets))
       }
       return ok(await deps.runs.latest(workflow, targets))
     }
@@ -390,7 +353,7 @@ export async function dispatchRun(
       const sub = optionalString(input, 'sub')
       const item = typeof input.item === 'number' && Number.isInteger(input.item) ? input.item : 0
       const request = { node, item, ...(sub === undefined ? {} : { sub }) }
-      const source = deps.derived.sourceOf(id)
+      const source = deps.graphs.instanceSourceOf(id)
       const outcome =
         source === undefined
           ? await deps.runs.dir(id, request)
@@ -406,114 +369,7 @@ export async function dispatchRun(
   }
 }
 
-/**
- * 按投影把派生实例建回来（`run/list` 用）：**按投影的 `steps` 推状态、按当前 `taskDir` 重建图**——
- * 不写投影、不认领会话。
- *
- * - 步骤集合：旧投影（无 `version`，标 `stale`）的 `steps` 可能是「用打开列表的会话现场生成」的
- *   （`cursor.seq: 0`），会缺步骤——先用**当前会话**重算一次（`requireScoped` 认得出本任务才用），
- *   拿到步骤就以重算的为准（连事件时间 `at` 一起）；认不出才退回投影的 `steps`（R1/R4）。
- * - 不认领：`owner: true` 的 `claimSession` 会让「暂停」停掉打开列表的用户会话（R2）。
- * - 新旧文件名都试：归档任务的旧投影用 basename 命名，只按新 slug 匹配会全部跳过（R6）。
- */
-/** 恢复节流：`run/list` 会被 UI 频繁调用，别每次都扫 489 个任务（宿主 CPU 会飙）。 */
-const RESTORE_INTERVAL_MS = 30_000
-let restoredAt = 0
-
-/** 测试用：清掉节流时间戳（否则同一进程里的第二个用例不会恢复）。 */
+/** 测试用：清掉恢复节流时间戳（恢复已搬到来源侧，这里保留导出以免测试改两处）。 */
 export function resetRestoreThrottle(): void {
-  restoredAt = 0
-}
-
-async function restoreDerived(deps: RpcDeps, session: string | undefined): Promise<void> {
-  if (session === undefined) return
-  const now = Date.now()
-  if (now - restoredAt < RESTORE_INTERVAL_MS) return
-  restoredAt = now
-  const slugs = await listProjectionSlugs(deps.dataDir())
-  if (slugs.size === 0) return
-  let index: FollowIndex
-  try {
-    index = await deps.follow.index()
-  } catch {
-    return
-  }
-  for (const task of index.tasks) {
-    if (deps.derived.documentOf(task.name) !== undefined) continue
-    const ref = task.fact.taskRef
-    const legacy = ref.split('/').at(-1) ?? ref
-    if (!slugs.has(projectionSlug(ref)) && !slugs.has(legacy)) continue
-    try {
-      const projection = await readProjection(deps.dataDir(), ref)
-      if (projection === null) continue
-      // 投影文件名不含工作区身份：同名任务（如各工作区的 `00-bootstrap-guidelines`）会共用一份。
-      // 用投影里记的 `repoRoot` 校验，别把别的工作区的图恢复成这个任务的实例（R5）。
-      if (projection.task.repoRoot !== task.fact.repoRoot) continue
-      // **重新生成图结构**（不是直接用投影的 `document`）：任务归档后 `taskDir` 变了，
-      // 投影里记的还是归档前的路径（`.specrune/tasks/x/prd.md`），点资源卡读不到文件
-      // （用户看到的「半天加载不出来」）。`deriveDocument` 是纯函数（只查文件存在、不读会话），
-      // 资源路径按**当前 taskDir** 算。
-      //
-      // stale 投影的 `steps` 可能是「用打开图的会话现场生成」的（`cursor.seq: 0`），会缺步骤：
-      // 先用**当前会话**重算一次（`requireScoped` 认得出本任务才返回，认不出回空，不把别的
-      // 任务的步骤串进来）；拿到步骤就以重算的为准（`shownSteps` 连事件时间一起带上），
-      // 拿不到才退回投影的 `steps`（旧格式投影的 `steps` 可能被清空、或与图对不上）。
-      // 会话来源：**优先投影记录的 owner 会话**。打开列表的人可能在另一个会话里，
-      // 那个会话没有这个任务的历史，用它重算会得空、退回旧 steps（1.1 永远补不回）。
-      const source = projection.session ?? session
-      const triggered =
-        projection.stale === true && source !== undefined
-          ? await readTriggeredSteps(deps.sessionQuery?.(), source, task.fact.taskDir, {
-              // 只看主会话（不为几十个子代理会话再读一遍）；且**只信本任务的记录**。
-              skipChildren: true,
-              requireScoped: true,
-            })
-          : []
-      // 步骤集合统一走 `resolveSteps`（并集 + 按定义展示 + 产物证据兜底 + 按定义排序）。
-      const resolved = resolveSteps({
-        defs: task.steps,
-        phase: task.fact.phase,
-        projection,
-        fresh: triggered,
-        taskDir: task.fact.taskDir,
-      })
-      const document = deriveDocument({ task: task.fact, steps: resolved })
-      deps.derived.ensure({
-        workflow: task.name,
-        document,
-        // 归属用**投影记录的 owner 会话**：`follow/control` 的暂停按 `sessionOf` 停会话，
-        // 设成「打开列表的会话」会让暂停停错人（R2）。旧投影没有 `session` 就**不设**——
-        // 无主实例在列表里不过滤，`restored` 让暂停 / 继续直接拒绝（别去停打开列表的会话）。
-        ...(projection.session === undefined ? {} : { session: projection.session }),
-        cwd: task.fact.repoRoot,
-        // 只有「没有 owner 会话」的旧投影才标 restored（暂停 / 继续无意义）；
-        // 新投影记了 owner，暂停该停它——标成 restored 会把暂停目标丢掉（R12）。
-        ...(projection.session === undefined ? { restored: true as const } : {}),
-      })
-      // 有步骤就按它推状态。恢复传 `inferred: false`：按任务 `phase` 推（进行中的任务有
-      // `running`，`finish` 走 followPatch 第一分支全 `done`），不把全部步骤标 done。
-      //
-      // 步骤集合：重算成功（`triggered` 非空）用重算的——`shownSteps` 已按 id 带上事件时间 `at`；
-      // 认不出这个任务才用投影的 `steps`。旧投影的 `steps` 只有 id / via、**缺 `at`**，
-      // 拿不到时间时 `followPatch` 的 `timesOf` 会退到 `now`、实例变成 `startedAt === finishedAt`
-      // （甘特条零宽、耗时 0 秒）——所以下面用投影的 `savedAt` 兜底。
-      // 不写投影：重算结果与补的时间只进内存实例（owner-only 写入约束不变）。
-      let steps = resolved
-      // 拿不到事件时间（会话里认不出这个任务，比如别的会话跑的）：用**投影自己记的写入时刻**兜底，
-      // 别回退 `now`——否则实例的「建立/更新」显示成「打开 app 的时刻」，像刚跑过一样。
-      if (steps.every((step) => step.at === undefined)) {
-        const saved = Date.parse(projection.savedAt)
-        const fallback = Number.isNaN(saved) ? projection.cursor.time : saved
-        if (Number.isFinite(fallback) && fallback > 0) {
-          steps = steps.map((step) => ({ ...step, at: fallback }))
-        }
-      }
-      if (steps.length > 0) {
-        const patch = followPatch({ steps }, task.fact, null, false)
-        if (patch !== null) deps.derived.apply(task.name, patch)
-      }
-    } catch {
-      // 任务已删 / 投影读不出：跳过它，别让整个列表失败。
-    }
-  }
+  resetDerivedRestoreThrottle()
 }

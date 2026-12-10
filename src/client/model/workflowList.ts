@@ -76,7 +76,7 @@ export function timeBucket(updatedAt: number, now: number): TimeBucket {
 /** 按触发分的两组。 */
 export type TriggerBucket = 'with' | 'without'
 
-/** 按来源分的两组：我的工作流（文件图）/ 跟随任务（SpecRune 派生图）。 */
+/** 按来源分的两组：我的工作流（文件图）/ 跟随来源（只读来源现场生成的图）。 */
 export type SourceBucket = 'mine' | 'follow'
 
 const tagsOf = (entry: WorkflowEntry): readonly string[] => entry.tags ?? []
@@ -107,7 +107,7 @@ export function workflowListSpec(
     },
     sort: { recent: byRecent, name: byName },
     keys: {
-      source: (entry) => [entry.source === 'specrune' ? 'follow' : 'mine'],
+      source: (entry) => [entry.readonly === true ? 'follow' : 'mine'],
       tag: (entry) => (tagsOf(entry).length === 0 ? [NO_TAG] : tagsOf(entry)),
       trigger: (entry) => [(entry.triggers ?? 0) > 0 ? 'with' : 'without'],
       updated: (entry) => [updatedBucket(entry.updatedAt, now)],

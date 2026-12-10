@@ -19,7 +19,6 @@ import {
 } from '../../sources/specrune/graph.ts'
 import { readTriggeredSteps } from '../../sources/specrune/steps.ts'
 import { followEntry } from '../../sources/specrune/tasks.ts'
-import { readProjection } from '../projections.ts'
 import {
   derivedSettingsPath,
   readDerivedSettings,
@@ -91,14 +90,15 @@ async function sessionCwd(deps: RpcDeps, session: string | undefined): Promise<s
   }
 }
 
-async function sessionRunning(deps: RpcDeps, workflow: string): Promise<boolean | undefined> {
-  const session = deps.derived.sessionOf(workflow)
-  if (session === undefined) return undefined
-  try {
-    return await deps.sessions.running(session)
-  } catch {
-    return undefined
-  }
+/**
+ * 这张图是只读来源的图时，给它一句**统一口径**的拒绝理由。
+ *
+ * 文案不写死具体来源：`label` 由来源自己给，核心只说「只读来源」。
+ * 只用于错误路径，所以可以为此多读一次图（`labelOf`）。
+ */
+async function readonlyReason(deps: RpcDeps, workflow: string): Promise<string> {
+  const label = await deps.graphs.labelOf(workflow)
+  return label === undefined ? '这是只读来源的图' : `这是只读来源的图（${label}）`
 }
 
 export async function dispatchGraph(
@@ -113,42 +113,16 @@ export async function dispatchGraph(
       // 调用方带了 cwd 就别再读会话（DSH 的 readSession 全量 5500 事件，R1-5）。
       const cwd = optionalString(input, 'cwd') ?? (await sessionCwd(deps, session))
       const list = await deps.repository.list()
-      // 派生图是**追加**，不是替换：文件图的代码路径一行不改。
-      // `workspaceRegistry` 缺失/为空时用调用方会话的 cwd 兜底——否则派生图列表整页空。
-      const follow = await deps.follow.index(
-        list.workflows.map((entry) => entry.name),
-        cwd,
-      )
-      // 派生图的步数按**实际画出来的图**给（有实例用实例的图，否则只画有证据的步骤），
-      // 不用 workflow.md 的步骤总数——否则列表显示 14 步、打开只有 4 步（R1-2）。
-      // 列表步数：有实例用实例图；没有实例时按 phase 回退（不逐任务读会话）。
-      // 475 个历史任务每个 `readTriggeredSteps` 要解析一遍会话（5500 事件），串行也要十几秒，
-      // 客户端 RPC 等不到（2026-12-03 `catalog=null`）；精确步数在打开图建实例后给出。
-      // running 只对有实例的任务读（少数，快）。
-      const derived = await Promise.all(
-        follow.tasks.map(async (task) => {
-          const document = deps.derived.documentOf(task.name)
-          // 无实例时读投影的图（R1-3：与打开图一致，不逐任务读会话）；没投影才 phase 回退。
-          const projection =
-            document === undefined && deps.dataDir !== undefined
-              ? await readProjection(deps.dataDir(), task.fact.taskRef)
-              : null
-          const nodeCount =
-            document?.nodes.filter(isStep).length ??
-            projection?.document.nodes.filter(isStep).length ??
-            resolveSteps({
-              defs: task.steps,
-              phase: task.fact.phase,
-              projection: null,
-              fresh: [],
-              taskDir: task.fact.taskDir,
-            }).length
-          return followEntry(task, nodeCount, await sessionRunning(deps, task.name))
-        }),
-      )
+      // 外部来源的条目**追加**在文件图后面；重名以文件图为准（文件图来源排第一，先注册的先认领）。
+      const declared = await deps.graphs.list({
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(session === undefined ? {} : { session }),
+      })
+      const known = new Set(list.workflows.map((entry) => entry.name))
+      const extra = declared.filter((entry) => !known.has(entry.name))
       return ok({
         ...list,
-        workflows: [...list.workflows, ...derived],
+        workflows: [...list.workflows, ...extra],
         tagColors: await deps.repository.tagColors(),
         limits: deps.limits(),
       })
@@ -158,90 +132,28 @@ export async function dispatchGraph(
       const input = asRecord(payload)
       const name = requireString(input, 'name')
       const session = optionalString(input, 'session')
-      const load: LoadResult = await deps.repository.load(name)
-      if (!load.exists) {
-        // 派生图：现场生成，不读任何图文件、不写整图（布局单独存在 `layouts/`）。
-        const follow = await deps.follow.index()
-        const task = follow.byName.get(name)
-        if (task === undefined) return fail('not_found', `图 ${name} 不存在`)
-        // 打开图优先用**实例 document**（`ensure` 最新算好的图，内存），其次投影缓存（秒开）。
-        // 投影的 `document` 与格式版本无关：版本不符（`stale`）时图本身仍完整，可直接显示。
-        // 都没有（从没被跟随过的任务）→ 现场读**打开会话**生成。
-        // **不写投影**：投影只由 owner 的 `ensure` 写（带 `session`，重算时用得上）。viewer 写投影
-        // 会覆盖 owner 的历史记录——跨会话打开归档任务时，打开会话里可能根本没有这个任务的事件
-        //（甚至只有别的任务的），写下去就是永久污染（R1-1）。
-        const instanceDoc = deps.derived.documentOf(name)
-        const projection = await readProjection(deps.dataDir(), task.fact.taskRef)
-        // 用户改过的设置存在 `derived-settings/`：实例 / 投影里的 `settings` 是生成那一刻的，
-        // 可能比用户现在的值旧，读出来按现值再盖一次。
-        const settings = await readDerivedSettings(deps.dataDir(), name)
-        // 投影里的图可能是在任务归档**之前**生成的（资源路径还是活跃目录，文件已经搬走）：
-        // 用投影的 `steps` 按**当前** `taskDir` 重新生成结构，别把旧路径固化成图。
-        let generated = instanceDoc
-        if (generated === undefined && projection !== null) {
-          // stale 投影的 `steps` 可能是「用打开图的会话现场生成」的（`cursor.seq: 0`），会缺步骤：
-          // 先重算一次（`requireScoped` 认得出本任务才返回，认不出回空，不把别的任务的步骤串进来）。
-          // **优先用投影记录的 owner 会话**：打开图的人可能在另一个会话里，那个会话没有这个任务的
-          // 历史记录，用它会重算出空（退回旧 steps，1.1 永远补不回来）。
-          const source = projection.session ?? session
-          const fresh =
-            projection.stale === true && source !== undefined
-              ? await readTriggeredSteps(deps.sessionQuery?.(), source, task.fact.taskDir, {
-                  skipChildren: true,
-                  requireScoped: true,
-                })
-              : []
-          // 步骤集合统一走 `resolveSteps`（并集 + 按定义展示 + 产物证据兜底）。
-          generated = deriveDocument({
-            task: task.fact,
-            steps: resolveSteps({
-              defs: task.steps,
-              phase: task.fact.phase,
-              projection,
-              fresh,
-              taskDir: task.fact.taskDir,
-            }),
-          })
-        }
-        if (generated === undefined) {
-          const triggered =
-            session === undefined
-              ? []
-              : await readTriggeredSteps(deps.sessionQuery?.(), session, task.fact.taskDir, {
-                  skipChildren: true,
-                })
-          generated = deriveDocument({
-            task: task.fact,
-            steps: resolveSteps({
-              defs: task.steps,
-              phase: task.fact.phase,
-              projection: null,
-              fresh: triggered,
-              taskDir: task.fact.taskDir,
-            }),
-            settings,
-          })
-        }
-        // 布局（用户摆的位置与视口）单独存盘；没有就按生成时的默认位置。
+      // 先问来源：只读来源的图是现场算出来的，没有图文件可读。
+      const declared = await deps.graphs.graphOf(name, {
+        ...(session === undefined ? {} : { session }),
+      })
+      if (declared !== undefined && declared.readonly) {
+        // 布局（用户摆的位置与视口）单独存盘；没有就按来源算的默认位置。
         const layout = await readLayout(deps.dataDir(), name)
-        const merged = withDerivedSettings(generated, settings)
-        const document = layout === null ? merged : applyLayout(merged, layout)
-        // 图完整性自检：步骤顺序单调、非单步图无孤立节点。
-        // 级别用 `hint`（与 `stray_entry` 一致）：派生图是自动生成的，用户改不了；这些是给模型/排查用的提示。
-        const warnings = assertGraphShape(document, task.steps).map((message) => ({
-          level: 'hint' as const,
-          code: 'derived_shape' as const,
-          message,
-        }))
+        const document =
+          layout === null ? declared.document : applyLayout(declared.document, layout)
         return ok({
           name,
           document,
           hash: '',
           problems: [],
-          warnings,
-          source: 'specrune',
+          warnings: declared.warnings ?? [],
+          source: declared.sourceId,
+          sourceLabel: declared.sourceLabel,
+          readonly: true,
         })
       }
+      const load: LoadResult = await deps.repository.load(name)
+      if (!load.exists) return fail('not_found', `图 ${name} 不存在`)
       const response: GraphLoadResponse = {
         name: load.name,
         // 保存级破损时给空壳文档——画布据此进只读错误态；原文一并回给模型/用户去修。
@@ -268,7 +180,7 @@ export async function dispatchGraph(
       // `layouts/<图名>.json`、设置写进 `derived-settings/<图名>.json`，整图仍不落盘。
       // 文件图先走原路径：只有盘上没这张时才去认派生图，文件图的保存不为跟随功能付扫描成本。
       if (!(await deps.repository.load(name)).exists) {
-        if ((await deps.follow.index()).byName.has(name)) {
+        if (await deps.graphs.isReadonly(name)) {
           const saved = await saveLayout(deps.dataDir(), name, layoutOf(parsed.document))
           if (!saved.ok) return failFrom(saved.error)
           // 没有这份设置文件时 `deriveDocument` 用派生默认值；写下去之后每次 derive 都合并它。
@@ -298,8 +210,8 @@ export async function dispatchGraph(
     case 'graph/create': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('conflict', `图 ${name} 是跟随 SpecRune 任务的派生图，换一个名字`)
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('conflict', `${await readonlyReason(deps, name)}，换一个名字`)
       }
       const outcome = await deps.repository.create(name)
       if (!outcome.ok) return failFrom(outcome.error)
@@ -312,11 +224,12 @@ export async function dispatchGraph(
       const input = asRecord(payload)
       const name = requireString(input, 'name')
       const to = requireString(input, 'to')
-      const byName = (await deps.follow.index()).byName
-      // 派生图的名字由任务标题决定：改了下一轮扫描又变回去，所以源是派生图也挡住。
-      if (byName.has(name)) return fail('blocked', '派生图名由任务标题决定，不能改名')
-      if (byName.has(to)) {
-        return fail('conflict', `图 ${to} 是跟随 SpecRune 任务的派生图，换一个名字`)
+      // 只读来源的图名由来源决定：改了下一轮又变回去，所以源是只读来源也挡住。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，图名由来源决定，不能改名`)
+      }
+      if (await deps.graphs.isReadonly(to)) {
+        return fail('conflict', `${await readonlyReason(deps, to)}，换一个名字`)
       }
       const outcome = await deps.repository.rename(name, to)
       if (!outcome.ok) return failFrom(outcome.error)
@@ -326,10 +239,10 @@ export async function dispatchGraph(
     case 'graph/delete': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')
-      // 派生图没有图文件可删（防线①）；布局是另一份用户数据，不跟着删。
+      // 只读来源没有图文件可删（防线①）；布局是另一份用户数据，不跟着删。
       if (!(await deps.repository.load(name)).exists) {
-        if ((await deps.follow.index()).byName.has(name)) {
-          return fail('blocked', `图 ${name} 是跟随 SpecRune 任务的派生图，没有可删的文件`)
+        if (await deps.graphs.isReadonly(name)) {
+          return fail('blocked', `${await readonlyReason(deps, name)}，没有可删的文件`)
         }
       }
       const outcome = await deps.repository.remove(name)
@@ -342,8 +255,8 @@ export async function dispatchGraph(
       if (!Array.isArray(input.tags)) return fail('invalid_args', 'tags 要是一组字符串')
       const name = requireString(input, 'name')
       // 标签存在 tags.json 里、按图名归属：派生图没有图文件，不给它挂孤儿标签。
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('blocked', '跟随 SpecRune 任务的派生图不能打标签')
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，不能打标签`)
       }
       const outcome = await deps.repository.setTags(name, input.tags)
       if (!outcome.ok) return failFrom(outcome.error)
@@ -378,7 +291,7 @@ export async function dispatchGraph(
       const input = asRecord(payload)
       const name = requireString(input, 'name')
       // 派生图没有版本；右栏打开它时给空表，不报「不存在」。
-      if ((await deps.follow.index()).byName.has(name)) return ok({ versions: [] })
+      if (await deps.graphs.isReadonly(name)) return ok({ versions: [] })
       const outcome = await deps.repository.listVersions(name)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok({ versions: outcome.result })
@@ -389,8 +302,8 @@ export async function dispatchGraph(
       const name = requireString(input, 'name')
       // 派生图的内容实时生成、没有图文件：版本（回滚）对它没有意义。挡在存之前，
       // 不然读盘会报成误导性的「图 X 不存在」。
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('blocked', '跟随 SpecRune 任务的派生图实时生成，不存版本')
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
       }
       const note = typeof input.note === 'string' ? input.note : ''
       const outcome = await deps.repository.saveVersion(name, note)
@@ -411,8 +324,8 @@ export async function dispatchGraph(
       const input = asRecord(payload)
       const name = requireString(input, 'name')
       // 同上：派生图没有版本可读，别让读盘报成「图不存在」。
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('blocked', '跟随 SpecRune 任务的派生图实时生成，不存版本')
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
       }
       const outcome = await deps.repository.readVersion(name, requireVersion(input))
       if (!outcome.ok) return failFrom(outcome.error)
@@ -423,8 +336,8 @@ export async function dispatchGraph(
       const input = asRecord(payload)
       const name = requireString(input, 'name')
       // 派生图没有版本可恢复（同 versionLoad：别让读盘报成「图不存在」）。
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('blocked', '跟随 SpecRune 任务的派生图实时生成，不存版本')
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
       }
       const switches = input.switches
       if (switches !== undefined && switches !== 'keep' && switches !== 'off') {
@@ -439,8 +352,8 @@ export async function dispatchGraph(
       const input = asRecord(payload)
       const name = requireString(input, 'name')
       // 同上：派生图没有版本说明可写。
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('blocked', '跟随 SpecRune 任务的派生图实时生成，不存版本')
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
       }
       const note = typeof input.note === 'string' ? input.note : ''
       const outcome = await deps.repository.noteVersion(name, requireVersion(input), note)
@@ -452,8 +365,8 @@ export async function dispatchGraph(
       const input = asRecord(payload)
       const name = requireString(input, 'name')
       // 同上：派生图没有版本可删。
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('blocked', '跟随 SpecRune 任务的派生图实时生成，不存版本')
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', `${await readonlyReason(deps, name)}，实时生成、不存版本`)
       }
       const outcome = await deps.repository.deleteVersion(name, requireVersion(input))
       if (!outcome.ok) return failFrom(outcome.error)

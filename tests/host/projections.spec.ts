@@ -6,6 +6,13 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dispatchGraph } from '../../src/host/rpc/graph.ts'
+import { DerivedRuns } from '../../src/host/runs/derived.ts'
+import { createFileSource } from '../../src/host/sources/files.ts'
+import { GraphRegistry } from '../../src/host/sources/registry.ts'
+import { createRepository } from '../../src/host/store/repository.ts'
+import { isStep } from '../../src/shared/model.ts'
+import type { WorkflowDocument } from '../../src/shared/types.ts'
 import {
   listProjectionSlugs,
   PROJECTION_VERSION,
@@ -14,13 +21,9 @@ import {
   readProjection,
   SIGNALS_REV,
   saveProjection,
-} from '../../src/host/projections.ts'
-import { dispatchGraph } from '../../src/host/rpc/graph.ts'
-import { DerivedRuns } from '../../src/host/runs/derived.ts'
-import { createRepository } from '../../src/host/store/repository.ts'
-import { isStep } from '../../src/shared/model.ts'
-import type { WorkflowDocument } from '../../src/shared/types.ts'
+} from '../../src/sources/specrune/cache.ts'
 import { deriveDocument } from '../../src/sources/specrune/graph.ts'
+import { createSpecruneSource } from '../../src/sources/specrune/index.ts'
 import { ensureDerived } from '../../src/sources/specrune/task.ts'
 import type { FollowTask } from '../../src/sources/specrune/tasks.ts'
 
@@ -83,19 +86,34 @@ const projection = () => {
   }
 }
 
-const makeDeps = (readSession: () => Promise<unknown>) => ({
-  repository,
-  dataDir: () => dataDir,
-  limits: () => ({ maxNodes: 200, saveDebounceMs: 400 }),
-  runs: {} as never,
-  derived: new DerivedRuns(),
-  triggers: {} as never,
-  sessions: {} as never,
-  follow: { index: async () => index },
-  sessionQuery: () => ({ readSession: vi.fn(readSession) }),
-  config: {} as never,
-  pack: {} as never,
-})
+const makeDeps = (readSession: () => Promise<unknown>) => {
+  const derived = new DerivedRuns()
+  const follow = { index: async () => index }
+  const sessionQuery = () => ({ readSession: vi.fn(readSession) })
+  // 核心只经注册表取图：这里把内置文件图来源与 SpecRune 来源都挂上（与装配时一致）。
+  const graphs = new GraphRegistry()
+  graphs.register(
+    createFileSource(
+      () => repository,
+      () => dataDir,
+    ),
+  )
+  graphs.register(createSpecruneSource({ follow, derived, dataDir: () => dataDir, sessionQuery }))
+  return {
+    repository,
+    dataDir: () => dataDir,
+    limits: () => ({ maxNodes: 200, saveDebounceMs: 400 }),
+    runs: {} as never,
+    graphs,
+    derived,
+    triggers: {} as never,
+    sessions: {} as never,
+    follow,
+    sessionQuery,
+    config: {} as never,
+    pack: {} as never,
+  }
+}
 
 describe('projections', () => {
   it('slug 用完整 taskRef 归一：归档与活跃同名不冲突（需求 2）', () => {

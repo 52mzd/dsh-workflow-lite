@@ -79,9 +79,7 @@ export function useLaunch({ props, t, wf, runs, openRun, seenCurrent }: LaunchIn
   const followEntry =
     state.name === null
       ? undefined
-      : wf.catalog?.workflows.find(
-          (entry) => entry.name === state.name && entry.source === 'specrune',
-        )
+      : wf.catalog?.workflows.find((entry) => entry.name === state.name && entry.readonly === true)
   const followOnly = followEntry !== undefined
   const launchBlocked = launchBlockedReason({
     bridge: props.sessions?.available() === true,

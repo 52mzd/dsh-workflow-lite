@@ -51,8 +51,11 @@ export interface TaskFact {
   stale: boolean
 }
 
-/** 派生图的图名。 */
+/** 派生图的来源身份（`GraphSource.id`，也是线格式里的 `source` 字段）。 */
 export const FOLLOW_SOURCE = 'specrune' as const
+
+/** 派生图来源的展示名（界面上「跟随 SpecRune 任务」那种文案用它）。 */
+export const SPECRUNE_SOURCE_LABEL = 'SpecRune 任务'
 
 /** 任务目录里会被做成资源节点的产物（按这个顺序）与它们的中文名。 */
 const ARTIFACTS = [

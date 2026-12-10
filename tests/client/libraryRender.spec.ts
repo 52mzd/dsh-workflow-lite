@@ -30,27 +30,27 @@ function presetIds(pattern: RegExp): string[] {
   return [...html.matchAll(pattern)].map((match) => match[1] as string)
 }
 
-// 「常用步骤」条目的 testId 是 `wl-lib-preset-<id>`；SpecRune 节是 `wl-lib-preset-specrune-<id>`，
+// 「常用步骤」条目的 testId 是 `wl-lib-preset-<id>`；任务流节是 `wl-lib-preset-tasks-<id>`，
 // 前者用负向前瞻排除掉后者。
-const commonIds = presetIds(/data-testid="wl-lib-preset-(?!specrune-)([^"]+)"/g)
-const specruneIds = presetIds(/data-testid="wl-lib-preset-specrune-([^"]+)"/g)
+const commonIds = presetIds(/data-testid="wl-lib-preset-(?!tasks-)([^"]+)"/g)
+const tasksIds = presetIds(/data-testid="wl-lib-preset-tasks-([^"]+)"/g)
 
 describe('步骤库渲染', () => {
-  it('两节标题与计数：常用步骤 5、SpecRune 步骤 14', () => {
+  it('两节标题与计数：常用步骤 5、任务流步骤 14', () => {
     expect(html).toContain('>lib.builtin<')
-    expect(html).toContain('>lib.specrune<')
+    expect(html).toContain('>lib.tasks<')
     expect(html).toContain('data-testid="wl-lib-section-builtin-count">5<')
-    expect(html).toContain('data-testid="wl-lib-section-specrune-count">14<')
+    expect(html).toContain('data-testid="wl-lib-section-tasks-count">14<')
   })
 
-  it('常用步骤只渲染 common 组，SpecRune 步骤渲染 specrune 组', () => {
+  it('常用步骤只渲染 common 组，任务流步骤渲染 tasks 组', () => {
     expect(commonIds).toEqual([...PRESET_GROUPS.common])
-    expect(specruneIds).toEqual([...PRESET_GROUPS.specrune])
+    expect(tasksIds).toEqual([...PRESET_GROUPS.tasks])
   })
 
-  it('explore（需求探索）只出现在 SpecRune 步骤节', () => {
+  it('explore（需求探索）只出现在任务流步骤节', () => {
     expect(commonIds).not.toContain('explore')
-    expect(specruneIds).toContain('explore')
+    expect(tasksIds).toContain('explore')
     expect(html).toContain('>preset.explore.label<')
   })
 })

@@ -1,15 +1,16 @@
 /**
- * dsh-workflow-lite — `follow/*`：派生图的暂停 / 继续。
+ * dsh-workflow-lite — `follow/*`：只读来源的图的暂停 / 继续。
  *
- * 派生图不能执行（四道防线），但用户可以停掉正在跑的那一轮、再发一句「继续」。
- * 两个动作都落在这张图所属的会话上：暂停 = `agent.cancel({ kind: 'user' })`，
- * 继续 = 发一条用户消息（消息里带任务与步骤，上下文被压缩后也知道停在哪）。
+ * 只读图不能执行（四道防线），但用户可以停掉正在跑的那一轮、再发一句「继续」。
+ * 两个动作都落在这张图所属的**实例**上：暂停 = `agent.cancel({ kind: 'user' })`，
+ * 继续 = 发一条用户消息（正文由来源补上自己的进度，核心不解析任务）。
+ *
+ * 核心只做通用流程：归属会话、已完成判定、停 / 发。具体「进行到第几步」由来源说。
  *
  * @module @xiaoso/dsh-workflow-lite/host/rpc/follow
  */
 
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
-import { readCurrentStep } from '../../sources/specrune/steps.ts'
 import {
   asRecord,
   fail,
@@ -37,25 +38,26 @@ export async function dispatchFollow(
       }
       const workflow = requireString(input, 'workflow')
       const requested = optionalString(input, 'session')
-      const index = await deps.follow.index()
-      const task = index.byName.get(workflow)
-      if (task === undefined) {
-        return fail('not_found', `图 ${workflow} 不是跟随 SpecRune 任务的派生图`)
+      // 只读来源的图才归这个端点管；文件图回 not_found（与以前一致）。
+      if (!(await deps.graphs.isReadonly(workflow))) {
+        return fail('not_found', `图 ${workflow} 不是只读来源的图`)
       }
-      // 任务已完成 / 已归档：派生图只是回顾，暂停 / 继续都没有意义（继续会把完成的任务再跑一轮）。
-      if (task.fact.status === 'completed' || task.fact.phase === 'finish') {
-        return fail('blocked', '任务已完成/已归档，无需继续')
+      // 来源那一侧的工作已完成 / 已归档：只是回顾，暂停 / 继续都没有意义
+      //（继续会把完成的工作再跑一轮）。**按图名判**：没有实例的图也要挡住。
+      if (await deps.graphs.workflowClosedOf(workflow)) {
+        return fail('blocked', '这项工作已完成/已归档，无需继续')
       }
-      // 从投影恢复的历史实例没有正在跟随的会话：暂停 / 继续会停到「打开列表的那个会话」上（事故）。
-      if (deps.derived.restoredOf(workflow)) {
+      const id = deps.graphs.instanceIdOf(workflow)
+      // 从历史恢复的实例没有正在跟随的会话：暂停 / 继续会停到「打开列表的那个会话」上（事故）。
+      if (id !== undefined && deps.graphs.instanceRestoredOf(id)) {
         return fail('blocked', '这是从历史恢复的实例，没有正在跟随的会话')
       }
-      // 派生实例记得自己属于哪个会话：用户在别的会话里打开工作流中心，也停 / 继续对的那个。
-      // 请求里的 session 只作没有实例时的回退（客户端没有当前会话时也可以点）。
-      // 从投影恢复的实例（`restored`）上面已经挡掉了——它们没有正在跟随的会话。
-      const session = deps.derived.sessionOf(workflow) ?? requested
+      // 实例记得自己属于哪个会话：用户在别的会话里打开工作流中心，也停 / 继续对的那个。
+      // 没有实例（还没被打开过）或实例没记会话时，用请求里带的会话兜底。
+      const session =
+        (id === undefined ? undefined : deps.graphs.instanceSessionOf(id)) ?? requested
       if (session === undefined) {
-        return fail('blocked', '这个派生图还没有跟随的会话；先在对话里继续任务')
+        return fail('blocked', '这个实例还没有跟随的会话；先在对话里继续')
       }
       if (action === 'pause') {
         try {
@@ -65,14 +67,10 @@ export async function dispatchFollow(
         }
         return ok({ action, message: '已暂停' })
       }
-      const step = await readCurrentStep(deps.sessionQuery?.(), session, task.fact.taskDir)
-      const title = step === null ? undefined : task.steps.find((entry) => entry.id === step)?.title
+      const hint = await deps.graphs.hintOf(workflow, session)
       // 以 user 来源发进会话；正文末尾注明来源（DSH 的 MessageSource 是封闭的已知 kind，
       // 不新增自定义来源——模型看到的是正文，不是 source 元数据）。
-      const text =
-        step === null
-          ? `继续。当前任务 ${task.fact.taskRef}。（来自工作流画布）`
-          : `继续。当前任务 ${task.fact.taskRef}，进行到步骤 ${step}（${title ?? ''}）。（来自工作流画布）`
+      const text = hint === undefined ? '继续。（来自工作流画布）' : `${hint}（来自工作流画布）`
       try {
         await deps.sessions.send(session, text)
       } catch (error) {

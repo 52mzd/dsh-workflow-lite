@@ -168,6 +168,8 @@ function packDeps(deps: RpcDeps): PackDeps {
     ...(deps.pack.validate === undefined ? {} : { validate: deps.pack.validate }),
     ...(deps.pack.mcp === undefined ? {} : { mcp: deps.pack.mcp }),
     catalog: () => deps.sessions.catalog(),
+    // 导入时检查触发卡片占用的地址：图从注册表读（与画布 / 触发器同一条路）。
+    graphOf: (name) => deps.graphs.graphOf(name),
   }
 }
 
@@ -180,9 +182,9 @@ export async function dispatchPack(
     case 'pack/scan': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')
-      // 派生图的内容实时生成、没有版本：挡在挑版本之前，别让 readVersion 报成「图不存在」。
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('blocked', '派生图不能导出为包')
+      // 只读来源的图内容实时生成、没有版本：挡在挑版本之前，别让 readVersion 报成「图不存在」。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', '只读来源的图不能导出为包')
       }
       const outcome = await scanPack(packDeps(deps), {
         name,
@@ -196,9 +198,9 @@ export async function dispatchPack(
     case 'pack/export': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')
-      // 同上：派生图没有版本，导出不成包。
-      if ((await deps.follow.index()).byName.has(name)) {
-        return fail('blocked', '派生图不能导出为包')
+      // 同上：只读来源的图没有版本，导出不成包。
+      if (await deps.graphs.isReadonly(name)) {
+        return fail('blocked', '只读来源的图不能导出为包')
       }
       const pack = input.pack ?? []
       if (!Array.isArray(pack) || !pack.every((key) => typeof key === 'string')) {

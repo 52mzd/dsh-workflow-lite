@@ -160,7 +160,7 @@ export interface TriggerServiceDeps {
   now?: () => number
   /** 谁负责触发（插件数据库里的一行）；测试里给假的进程号、假的存活判断。 */
   lock: OwnerLock
-  /** 这个名字是不是跟随 SpecRune 任务的派生图（派生图不可执行，防线④）。 */
+  /** 这个图名是不是只读来源的图（只读来源不可执行，防线④）。 */
   isFollow?: (name: string) => Promise<boolean>
   /** 测试里换掉（不真的跑命令、开端口；拿到事件口自己喂）。 */
   runtime?: (events: RuntimeEvents) => LiveRuntime

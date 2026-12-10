@@ -3,7 +3,7 @@
  *
  * 哪张都能直接看、存、切版本，打标签、改名（点标题或标题后的铅笔）、删除（标题栏末尾，确认卡浮在按钮旁）
  * 也都在右栏，不用先在编辑页打开它；要编辑就点「打开」。左栏只是列表（{@link WorkflowList}）。
- * 跟随 SpecRune 任务的派生图没有图文件：右栏只给只读的名字、一行说明和「打开」。
+ * 只读来源的图没有图文件：右栏只给只读的名字、一行说明和「打开」。
  *
  * 左栏按视图选项分组（默认按标签，一个标签都还没有时不分组）、排序、筛选，另可按标签筛（多选）。
  * 标签是本机的整理用法（存在主机的 tags.json，见 shared/tags.ts）：打上、去掉、改名、删除、换颜色都立即生效，
@@ -558,7 +558,7 @@ export function HubWorkflows(props: {
 /**
  * 右栏：选中那张的标题（点名字或铅笔改名）、标签、版本，外加导出、删除、打开。
  *
- * 跟随 SpecRune 任务的派生图（`entry.source === 'specrune'`）没有图文件：内容由任务事实与会话事件
+ * 只读来源的图（`entry.readonly === true`）没有图文件：内容由来源自己算（任务事实与会话事件）
  * 实时生成，版本 / 标签 / 改名 / 删除 / 导出都是文件图专属的操作。这里只给只读的名字、一行说明
  * 和「打开」，别的都不渲染；文件图照旧。
  */
@@ -586,7 +586,7 @@ export function WorkflowDetail(props: {
 }): React.JSX.Element {
   const { t, entry } = props
   // 派生图的身份在 `source` 上（`followEntry` 给的），不靠名字猜。
-  const derived = entry.source === 'specrune'
+  const derived = entry.readonly === true
   // 换了一张：几样数字换了长短，后面那几样滑过去。
   const factRow = useRowSlide()
   return (

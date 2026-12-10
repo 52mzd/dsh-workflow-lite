@@ -36,8 +36,8 @@ import { type FireDetail, newFireId, type TriggerStore } from './store.ts'
 /** 跳过时记的原因：上一次触发发起的执行还没结束（卡片据此提示「视为已结束」）。 */
 export const SKIP_UNFINISHED = '上次执行未结束（运行状态尚未改为结束）'
 
-/** 跳过时记的原因：派生图不可执行（防线④——触发器走 `SessionPort.send`，不经 `run/start`）。 */
-export const SKIP_FOLLOW = '这是跟随 SpecRune 任务的派生图，触发器不投递'
+/** 跳过时记的原因：只读来源的图不可执行（防线④——触发器走 `SessionPort.send`，不经 `run/start`）。 */
+export const SKIP_FOLLOW = '这是只读来源的图，触发器不投递'
 
 export interface FireInput {
   workflow: string
@@ -76,7 +76,7 @@ export class Launcher {
   private readonly sessions: SessionPort
   private readonly store: TriggerStore
   private readonly ends: RunEnds
-  /** 这个名字是不是跟随 SpecRune 任务的派生图（服务不在时不拦）。 */
+  /** 这个图名是不是只读来源的图（来源不在时不拦）。 */
   private readonly isFollow: ((name: string) => Promise<boolean>) | undefined
 
   constructor(
@@ -92,9 +92,9 @@ export class Launcher {
   }
 
   /**
-   * 派生图不投递。查询失败按「不是」处理（fail-open）：跟随扫描内部大多已 catch，
-   * 这里再抛说明是环境问题；把普通触发器一起挡住比漏一次派生图更糟——派生图本来也
-   * 没有触发卡片（`graph/create` / `rename` 不让文件图撞派生图名）。取舍写在桥规范里。
+   * 只读来源的图不投递。查询失败按「不是」处理（fail-open）：来源内部大多已 catch，
+   * 这里再抛说明是环境问题；把普通触发器一起挡住比漏投更糟——只读来源本来也
+   * 没有触发卡片（`graph/create` / `rename` 不让文件图撞只读来源的图名）。取舍写在桥规范里。
    */
   private async followed(name: string): Promise<boolean> {
     if (this.isFollow === undefined) return false

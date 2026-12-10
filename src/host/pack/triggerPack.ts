@@ -11,6 +11,7 @@
  * @module @xiaoso/dsh-workflow-lite/host/pack/triggerPack
  */
 
+import type { ReadonlyGraph } from '../../shared/graphSource.ts'
 import { isTrigger } from '../../shared/model.ts'
 import {
   type PackImportTrigger,
@@ -171,11 +172,13 @@ export async function previewTriggers(
   exists: (path: string) => Promise<boolean>,
   catalog: () => Promise<HostAgentsResponse | undefined>,
   repository: Repository,
+  /** 图来源注册表的取图入口（与画布 / 触发器同一条路）；不给就用内置的文件图来源。 */
+  graphOf?: (name: string) => Promise<ReadonlyGraph | undefined>,
 ): Promise<PackTriggerPreview | null> {
   const nodes = document.nodes.filter(isTrigger)
   if (nodes.length === 0) return null
-  const hooks = await occupiedHttpHooks(repository, nodes)
-  const graphs = createTriggerGraphs(repository)
+  const hooks = await occupiedHttpHooks(repository, nodes, graphOf)
+  const graphs = createTriggerGraphs(repository, graphOf)
   let host: Promise<HostAgentsResponse | undefined> | undefined
   const cards: PackImportTrigger[] = []
   for (const node of nodes) {
@@ -207,11 +210,13 @@ type HookOwners = ReadonlyMap<string, readonly string[]>
 export async function occupiedHttpHooks(
   repository: Repository,
   nodes: readonly TriggerNode[],
+  /** 图来源注册表的取图入口；不给就用内置的文件图来源。 */
+  graphOf?: (name: string) => Promise<ReadonlyGraph | undefined>,
 ): Promise<HookOwners> {
   if (!nodes.some(({ data }) => data.source.kind === 'http' && data.source.hook !== undefined)) {
     return new Map()
   }
-  const groups = groupHttpHooks(await enabledTriggerCards(createTriggerGraphs(repository)))
+  const groups = groupHttpHooks(await enabledTriggerCards(createTriggerGraphs(repository, graphOf)))
   return new Map(
     [...groups].map(([hook, group]) => [hook, [...new Set(group.map(({ workflow }) => workflow))]]),
   )

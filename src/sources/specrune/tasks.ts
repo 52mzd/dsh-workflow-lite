@@ -16,7 +16,7 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkflowEntry } from '../../shared/types.ts'
-import { FOLLOW_SOURCE, type TaskFact, workflowNameFor } from './graph.ts'
+import { FOLLOW_SOURCE, SPECRUNE_SOURCE_LABEL, type TaskFact, workflowNameFor } from './graph.ts'
 import { readWorkflowSteps, type WorkflowStep } from './steps.ts'
 
 /** 一个被跟随的任务：图名 + 任务事实 + 步骤表。 */
@@ -297,6 +297,8 @@ export function followEntry(
     updatedAt: task.updatedAt,
     runState: true,
     source: FOLLOW_SOURCE,
+    sourceLabel: SPECRUNE_SOURCE_LABEL,
+    readonly: true,
     workspace: task.workspace,
     status: task.fact.status,
     ...(running === undefined ? {} : { running }),

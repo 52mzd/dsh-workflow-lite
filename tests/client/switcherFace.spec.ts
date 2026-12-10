@@ -10,6 +10,8 @@ const entry = {
   updatedAt: Date.now() - 60_000,
   runState: true,
   source: 'specrune',
+  sourceLabel: 'SpecRune 任务',
+  readonly: true,
 } as never
 
 describe('workflowFace', () => {

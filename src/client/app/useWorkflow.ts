@@ -490,7 +490,7 @@ export function useWorkflow(
           doc: loaded.document,
           baseHash: loaded.hash,
           problems: loaded.problems,
-          readOnly: loaded.source === 'specrune',
+          readOnly: loaded.readonly === true,
         })
       })
       .catch(fail)

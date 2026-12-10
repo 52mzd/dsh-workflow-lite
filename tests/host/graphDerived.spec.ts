@@ -11,12 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { displayTargets } from '../../src/client/app/useDisplayStats.ts'
 import { runSpans } from '../../src/client/model/runSpans.ts'
 import { compileWorkflow } from '../../src/host/plan.ts'
-import {
-  PROJECTION_VERSION,
-  readProjection,
-  SIGNALS_REV,
-  saveProjection,
-} from '../../src/host/projections.ts'
 import { dispatchFollow } from '../../src/host/rpc/follow.ts'
 import { dispatchGraph } from '../../src/host/rpc/graph.ts'
 import { dispatchPack } from '../../src/host/rpc/pack.ts'
@@ -25,6 +19,8 @@ import { dispatchRun, resetRestoreThrottle } from '../../src/host/rpc/run.ts'
 import type { RpcDeps } from '../../src/host/rpc/shared.ts'
 import { DerivedRuns, derivedId } from '../../src/host/runs/derived.ts'
 import { RunService } from '../../src/host/runs/service.ts'
+import { createFileSource } from '../../src/host/sources/files.ts'
+import { GraphRegistry } from '../../src/host/sources/registry.ts'
 import { readDerivedSettings, saveDerivedSettings } from '../../src/host/store/derivedSettings.ts'
 import {
   createRepository,
@@ -44,7 +40,14 @@ import { runCursor } from '../../src/shared/runCursor.ts'
 import { takenEdges } from '../../src/shared/runState.ts'
 import type { WorkflowDocument, WorkflowSettings } from '../../src/shared/types.ts'
 import { validateDocument } from '../../src/shared/validate.ts'
+import {
+  PROJECTION_VERSION,
+  readProjection,
+  SIGNALS_REV,
+  saveProjection,
+} from '../../src/sources/specrune/cache.ts'
 import { deriveDocument } from '../../src/sources/specrune/graph.ts'
+import { createSpecruneSource } from '../../src/sources/specrune/index.ts'
 import { clearSessionCache } from '../../src/sources/specrune/steps.ts'
 import { ensureDerived, followPatch } from '../../src/sources/specrune/task.ts'
 import type { FollowIndex, FollowTask } from '../../src/sources/specrune/tasks.ts'
@@ -98,7 +101,15 @@ const makeDeps = (
       return runningNow
     },
   }
-  return {
+  // 核心只经注册表取图：按装配时的顺序挂上内置文件图来源与 SpecRune 来源。
+  const graphs = new GraphRegistry()
+  graphs.register(
+    createFileSource(
+      () => repository,
+      () => dataDir,
+    ),
+  )
+  const base = {
     repository,
     dataDir: () => dataDir,
     limits: () => ({ maxNodes: 200, saveDebounceMs: 400 }),
@@ -129,9 +140,50 @@ const makeDeps = (
     }),
     config: { port: () => undefined, live: {} },
     pack: { skillsRoot: '', plugin: '' },
-    ...overrides,
-  } as unknown as RpcDeps
+  }
+  // 覆盖项（换一个 `derived` / `follow`）要**先**进来源：来源在装配时捕获它的依赖，
+  // 只改返回对象上的字段，来源仍用旧的。
+  const effective = { ...base, ...overrides } as typeof base & Record<string, unknown>
+  graphs.register(createSpecruneSource(effective as never))
+  return { ...effective, graphs } as unknown as RpcDeps
 }
+
+/**
+ * 换一个 `DerivedRuns` 重新装配注册表。
+ *
+ * 来源在装配时捕获它的依赖：只做 `{ ...deps, derived: fresh }`，来源仍用旧的 `derived`，
+ * 恢复就落不进 `fresh`。测试里要换实例表，必须连注册表一起换。
+ */
+const withRestored = (deps: RpcDeps, fresh: DerivedRuns): RpcDeps => {
+  const graphs = new GraphRegistry()
+  graphs.register(
+    createFileSource(
+      () => repository,
+      () => dataDir,
+    ),
+  )
+  graphs.register(
+    createSpecruneSource({
+      follow: { index: async () => index },
+      derived: fresh,
+      dataDir: deps.dataDir,
+      ...(deps.sessionQuery === undefined ? {} : { sessionQuery: deps.sessionQuery }),
+      ...(deps.sessions === undefined ? {} : { sessions: deps.sessions }),
+    }),
+  )
+  return { ...deps, graphs }
+}
+
+/** `ensureDerived` 直接吃的依赖面（注册表之外它自己也要能建实例）。 */
+const derivedDeps = (): {
+  follow: { index(): Promise<FollowIndex> }
+  derived: DerivedRuns
+  dataDir: () => string
+} => ({
+  follow: { index: async () => index },
+  derived,
+  dataDir: () => dataDir,
+})
 
 beforeEach(async () => {
   resetRestoreThrottle()
@@ -165,6 +217,8 @@ describe('graph/list', () => {
     expect(value.workflows[1]).toMatchObject({
       name: '演示任务',
       source: 'specrune',
+      sourceLabel: 'SpecRune 任务',
+      readonly: true,
       workspace: taskDir,
       runState: true,
       status: 'in_progress',
@@ -326,7 +380,7 @@ describe('graph/load', () => {
   it('跟随实例已存在：graph/load 优先用实例 document（旧投影不压过实例，J/R3-6）', async () => {
     const task = followTask()
     // 先写一份 1 步旧投影：实例优先时它不该生效。
-    const { saveProjection } = await import('../../src/host/projections.ts')
+    const { saveProjection } = await import('../../src/sources/specrune/cache.ts')
     await saveProjection(makeDeps().dataDir(), {
       task: task.fact,
       cursor: { seq: 0, time: Date.now() },
@@ -461,7 +515,7 @@ describe('graph/load', () => {
       const fresh = new DerivedRuns()
       expect(fresh.list('session-a', false)).toHaveLength(0)
       const deps = makeDeps({ dataDir: () => dir })
-      const restored = await dispatchRun({ ...deps, derived: fresh }, 'run/list', {
+      const restored = await dispatchRun(withRestored(deps, fresh), 'run/list', {
         session: 'session-a',
       })
       expect(restored.ok).toBe(true)
@@ -492,7 +546,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 'viewer' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 'viewer' })
       // 归属是 owner：`follow/control` 的暂停按 `sessionOf` 停会话，停错人就是事故。
       expect(fresh.sessionOf(task.name)).toBe('owner-a')
     } finally {
@@ -529,7 +583,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', {
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', {
         session: 'viewer',
       })
       expect(listed.ok).toBe(true)
@@ -539,7 +593,7 @@ describe('graph/load', () => {
       const value = (listed as { ok: true; value: { instances: { workflow: string }[] } }).value
       expect(value.instances.map((row) => row.workflow)).toEqual([task.name])
       // 暂停被拒：不会去停「打开列表的会话」。
-      const paused = await dispatchFollow({ ...deps, derived: fresh }, 'follow/control', {
+      const paused = await dispatchFollow(withRestored(deps, fresh), 'follow/control', {
         workflow: task.name,
         action: 'pause',
         session: 'viewer',
@@ -571,7 +625,7 @@ describe('graph/load', () => {
     })
     expect(loaded.ok).toBe(true)
     // 归属是打开图的会话（不是无主实例）。
-    expect(deps.derived.sessionOf('演示任务')).toBe('viewer')
+    expect(derived.sessionOf('演示任务')).toBe('viewer')
     // 用别的会话请求暂停：要停 viewer（归属），不能回退成请求里的 other。
     const paused = await dispatchFollow(deps, 'follow/control', {
       workflow: '演示任务',
@@ -628,7 +682,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       const doc = fresh.documentOf(scoped.name)
       if (doc === undefined) throw new Error('实例应该在')
       const two = doc.nodes.find((node) => node.id === '2.2')
@@ -685,7 +739,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       const doc = fresh.documentOf(scoped.name)
       if (doc === undefined) throw new Error('实例应该在')
       // 占位节点不算步骤：步骤表是空的，所以还是「任务节点 + 占位」的兜底，不是「task 演示」步骤卡。
@@ -742,7 +796,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       const doc = fresh.documentOf(task.name)
       if (doc === undefined) throw new Error('实例应该在')
       // 资源路径按**归档后的** taskDir 算，不是投影里记的旧路径。
@@ -772,16 +826,16 @@ describe('graph/load', () => {
         }),
       )
       let scans = 0
-      const deps = makeDeps({ dataDir: () => dir })
-      const counted = {
-        ...deps,
+      // 计数用的 `follow` 必须**进来源**（来源在装配时捕获依赖）：只替换外层字段，来源仍用旧的。
+      const counted = makeDeps({
+        dataDir: () => dir,
         follow: {
           index: async () => {
             scans += 1
-            return deps.follow.index()
+            return index
           },
         },
-      }
+      })
       for (let round = 0; round < 5; round += 1) {
         await dispatchRun(counted, 'run/list', { session: 's' })
       }
@@ -823,10 +877,10 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 'viewer' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 'viewer' })
       // 有 owner 的恢复实例不该被标 restored：暂停要停 owner，不能一律拒绝。
       expect(fresh.restoredOf(task.name)).toBe(false)
-      const paused = await dispatchFollow({ ...deps, derived: fresh }, 'follow/control', {
+      const paused = await dispatchFollow(withRestored(deps, fresh), 'follow/control', {
         workflow: task.name,
         action: 'pause',
         session: 'viewer',
@@ -868,7 +922,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       expect(fresh.documentOf(task.name)).toBeUndefined()
     } finally {
       await rm(dir, { recursive: true, force: true })
@@ -918,7 +972,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       expect(listed.ok).toBe(true)
       const value = (listed as { ok: true; value: { instances: { workflow: string }[] } }).value
       expect(value.instances.map((row) => row.workflow)).toEqual([task.name])
@@ -980,7 +1034,7 @@ describe('graph/load', () => {
       })
       try {
         const deps = makeDeps({ dataDir: () => dir })
-        const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+        const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
         expect(listed.ok).toBe(true)
         expect(boom).toHaveBeenCalled()
         expect(fresh.documentOf(other.name)).toBeDefined()
@@ -1037,7 +1091,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       expect(listed.ok).toBe(true)
       // 好投影照常恢复，坏的不抛错。
       expect(
@@ -1086,7 +1140,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', {
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', {
         session: 'other',
       })
       expect(listed.ok).toBe(true)
@@ -1133,7 +1187,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 'viewer' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 'viewer' })
       const state = fresh.view(derivedId(task.name))?.state
       // 旧投影不再全 pending：已完成任务的步骤都是 done（用户看到「完成 3/3」）。
       expect(state?.nodes['1.1']?.status).toBe('done')
@@ -1166,7 +1220,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 'viewer' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 'viewer' })
       const state = fresh.view(derivedId(task.name))?.state
       // 传 `inferred: false`：执行阶段的第一步 running，之前的 done（不是全部 done）。
       expect(state?.nodes['1.1']?.status).toBe('done')
@@ -1227,7 +1281,7 @@ describe('graph/load', () => {
         dataDir: () => dir,
         sessionQuery: () => ({ readSession: async () => events }),
       })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       expect(listed.ok).toBe(true)
       const view = fresh.view(derivedId(task.name))
       if (view === undefined || view.state === null) throw new Error('实例没恢复')
@@ -1282,7 +1336,7 @@ describe('graph/load', () => {
         }),
       }
       const fresh = new DerivedRuns()
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       const view = fresh.view(derivedId(task.name))
       if (view === undefined || view.state === null) throw new Error('实例应该在')
       expect(Date.parse(view.state.updatedAt)).toBe(cursorTime)
@@ -1327,7 +1381,7 @@ describe('graph/load', () => {
         }),
       }
       const fresh = new DerivedRuns()
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       const view = fresh.view(derivedId(task.name))
       // 跨层接线：summary 必须带 `restored`，`OverviewTab` 据此传 `finishedOnly`。
       expect(view?.summary.restored).toBe(true)
@@ -1384,7 +1438,7 @@ describe('graph/load', () => {
         }),
       }
       const fresh = new DerivedRuns()
-      await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       const view = fresh.view(derivedId(task.name))
       if (view === undefined || view.state === null) throw new Error('实例应该在')
       // 时间 = 投影写入时刻（历史），不是「现在」，也不是 `cursor.time`。
@@ -1452,7 +1506,7 @@ describe('graph/load', () => {
         }),
       }
       const fresh = new DerivedRuns()
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       expect(listed.ok).toBe(true)
       // 认不出本任务 → 不贴时间（回退 now），不是别的任务的 1 分钟跨度。
       const view = fresh.view(derivedId(task.name))
@@ -1493,7 +1547,7 @@ describe('graph/load', () => {
         // 会话里没有这个任务的任何事件（换了会话跑 / 事件已被清理）：认不出 → 用原 steps。
         sessionQuery: () => ({ readSession: async () => [] }),
       })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       expect(listed.ok).toBe(true)
       // 图仍是投影的图（步骤集合不因「重算」多出或变少），时间回退 now、不抛错。
       expect(fresh.documentOf(task.name)?.nodes.map((node) => node.id)).toEqual(
@@ -1543,7 +1597,7 @@ describe('graph/load', () => {
       )
       const fresh = new DerivedRuns()
       const deps = makeDeps({ dataDir: () => dir })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       expect(listed.ok).toBe(true)
       expect(
         fresh
@@ -2408,7 +2462,7 @@ describe('follow/control：暂停 / 继续', () => {
       expect(result.ok).toBe(false)
       expect(
         (result as { ok: false; error: { code: string; message: string } }).error,
-      ).toMatchObject({ code: 'blocked', message: '任务已完成/已归档，无需继续' })
+      ).toMatchObject({ code: 'blocked', message: '这项工作已完成/已归档，无需继续' })
     }
     // 不落任何动作：不停、不发。
     expect((deps.sessions as unknown as { stops: string[] }).stops).toEqual([])
@@ -2985,7 +3039,10 @@ describe('派生图：版本 / 改名 / 导出都 blocked（不报 not_found）'
       failure(
         await dispatchGraph(makeDeps(), 'graph/versionSave', { name: '演示任务', note: '存一版' }),
       ),
-    ).toMatchObject({ code: 'blocked', message: '跟随 SpecRune 任务的派生图实时生成，不存版本' })
+    ).toMatchObject({
+      code: 'blocked',
+      message: '这是只读来源的图（SpecRune 任务），实时生成、不存版本',
+    })
 
     const saved = await dispatchGraph(makeDeps(), 'graph/versionSave', { name: '我的图', note: '' })
     expect(saved.ok).toBe(true)
@@ -3001,14 +3058,17 @@ describe('派生图：版本 / 改名 / 导出都 blocked（不报 not_found）'
     ] as const) {
       const error = failure(await dispatchGraph(makeDeps(), endpoint, { name: '演示任务', n: 1 }))
       expect(error.code).toBe('blocked')
-      expect(error.message).toBe('跟随 SpecRune 任务的派生图实时生成，不存版本')
+      expect(error.message).toBe('这是只读来源的图（SpecRune 任务），实时生成、不存版本')
     }
   })
 
   it('graph/rename：源是派生图 → blocked（名字由任务标题决定）；目标撞派生图名仍是 conflict', async () => {
     expect(
       failure(await dispatchGraph(makeDeps(), 'graph/rename', { name: '演示任务', to: '改个名' })),
-    ).toMatchObject({ code: 'blocked', message: '派生图名由任务标题决定，不能改名' })
+    ).toMatchObject({
+      code: 'blocked',
+      message: '这是只读来源的图（SpecRune 任务），图名由来源决定，不能改名',
+    })
 
     // 目标名撞派生图：文件图改名照旧被挡（这条路径没变）。
     const conflict = failure(
@@ -3022,7 +3082,7 @@ describe('派生图：版本 / 改名 / 导出都 blocked（不报 not_found）'
       const error = failure(
         await dispatchPack(makeDeps(), endpoint, { name: '演示任务', versions: [1] }),
       )
-      expect(error).toMatchObject({ code: 'blocked', message: '派生图不能导出为包' })
+      expect(error).toMatchObject({ code: 'blocked', message: '只读来源的图不能导出为包' })
     }
   })
 })
@@ -3067,7 +3127,7 @@ describe('派生图的设置与派发计划', () => {
     })
 
     // 下一次 derive（ensureDerived 重算）读设置文件、合并在派生默认值之上：用户的赢。
-    const result = await ensureDerived(makeDeps(), followTask().fact, 'session-a', {
+    const result = await ensureDerived(derivedDeps(), followTask().fact, 'session-a', {
       owner: true,
     })
     expect(result?.document.settings).toMatchObject({
@@ -3122,7 +3182,7 @@ describe('派生图的设置与派发计划', () => {
     const task = followTask()
     // 先按 `run/latest` 的同一入口建实例（画布打开派生图后就是它的常态）。
     const deps = makeDeps()
-    await ensureDerived(deps, task.fact, undefined, { owner: false })
+    await ensureDerived(derivedDeps(), task.fact, undefined, { owner: false })
     expect(derived.documentOf(task.name)).toBeDefined()
 
     const result = await dispatchPlan(deps, 'plan/build', { name: task.name })
@@ -3595,7 +3655,7 @@ describe('stale 投影重算：用当前会话补回缺的步骤', () => {
         // 会话里只认得出最终一步（2.1）。
         sessionQuery: () => ({ readSession: async () => events('2.1') }),
       })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
       expect(listed.ok).toBe(true)
       expect(
         fresh
@@ -3634,7 +3694,7 @@ describe('stale 投影重算：用当前会话补回缺的步骤', () => {
           readSession: async (id: string) => (id === 'owner' ? events('1.1', '2.1') : []),
         }),
       })
-      const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', {
+      const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', {
         session: 'viewer',
       })
       expect(listed.ok).toBe(true)
@@ -3666,7 +3726,7 @@ describe('stale 投影重算：用当前会话补回缺的步骤', () => {
           dataDir: () => dir,
           sessionQuery: () => ({ readSession: async () => [...sessionEvents] }),
         })
-        const listed = await dispatchRun({ ...deps, derived: fresh }, 'run/list', { session: 's' })
+        const listed = await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 's' })
         expect(listed.ok, label).toBe(true)
         expect(
           fresh

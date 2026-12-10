@@ -4,7 +4,7 @@
  * 一行是 {@link HubRow}：名字；第二行有标签就只写标签（最多两个和「+N」），没有标签才写步数、版本数
  * （步数、版本数、修改时间都在右栏标题下面，左栏不挤）；紧凑时行尾跟着排序：按修改时间排写修改时间，
  * 按名称排是标签的色块（没有标签写步数）。
- * 画布上正开着的那张名字后面写「当前」；跟随 SpecRune 任务的派生图多一个「跟随」小标。
+ * 画布上正开着的那张名字后面写「当前」；只读来源的图多一个「跟随」小标。
  *
  * @module @xiaoso/dsh-workflow-lite/client/ui/hub/workflows/WorkflowRow
  */
@@ -42,7 +42,7 @@ export const WorkflowRow = memo(function WorkflowRow(props: WorkflowRowProps): R
   const { t, entry, group, onPick } = props
   const handlePick = useCallback(() => onPick(entry.name, group), [onPick, entry.name, group])
   const invalid = entry.invalid === true
-  const follow = entry.source === 'specrune'
+  const follow = entry.readonly === true
   const facts = [
     t('ver.steps').replace('{n}', String(entry.nodeCount)),
     ...((entry.versions ?? 0) > 0 ? [t('ver.count').replace('{n}', String(entry.versions))] : []),

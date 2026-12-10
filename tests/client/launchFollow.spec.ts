@@ -125,6 +125,8 @@ describe('useLaunch：catalog 条目 → FollowControl 的映射', () => {
       nodeCount: 2,
       updatedAt: 1,
       source: 'specrune',
+      sourceLabel: 'SpecRune 任务',
+      readonly: true,
       running: true,
       status: 'in_progress',
     })
@@ -136,6 +138,8 @@ describe('useLaunch：catalog 条目 → FollowControl 的映射', () => {
       nodeCount: 2,
       updatedAt: 1,
       source: 'specrune',
+      sourceLabel: 'SpecRune 任务',
+      readonly: true,
       running: false,
       status: 'in_progress',
     })
@@ -148,6 +152,8 @@ describe('useLaunch：catalog 条目 → FollowControl 的映射', () => {
       nodeCount: 2,
       updatedAt: 1,
       source: 'specrune',
+      sourceLabel: 'SpecRune 任务',
+      readonly: true,
       status: 'in_progress',
     })
     expect(unknown.running).toBeUndefined()
@@ -157,6 +163,8 @@ describe('useLaunch：catalog 条目 → FollowControl 的映射', () => {
       nodeCount: 2,
       updatedAt: 1,
       source: 'specrune',
+      sourceLabel: 'SpecRune 任务',
+      readonly: true,
       running: false,
       status: 'completed',
     })

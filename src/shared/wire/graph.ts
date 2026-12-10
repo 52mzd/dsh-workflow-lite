@@ -63,8 +63,12 @@ export interface GraphLoadResponse {
   warnings: WireWarning[]
   /** 解析失败时的原始文本（只读错误态展示用，受 `maxResultBytes` 约束）。 */
   raw?: string
-  /** 图的来源：缺省 = 磁盘上的文件图；`'specrune'` = 跟随任务现场生成的派生图（画布只读）。 */
-  source?: 'specrune'
+  /** 图的来源身份（`GraphSource.id`）：缺省 = 磁盘上的文件图。 */
+  source?: string
+  /** 来源的展示名（画布标题 / 提示用它）。 */
+  sourceLabel?: string
+  /** 只读来源的图：画布进只读态（`readOnly` 由它推）。 */
+  readonly?: true
 }
 
 /** `graph/save` —— 写回。**整文件重写 + 写前哈希比对 + 字段级合并。** */

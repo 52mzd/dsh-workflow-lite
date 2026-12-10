@@ -73,7 +73,7 @@ export interface Appearance {
 }
 
 /** 内置步骤的样子（id 去掉 `-2` 这类序号后按它猜）。 */
-/** 内置的六种步骤外观；`pickTemplateAppearance` 只避开这几种的配色（不含下面 SpecRune 的预设）。 */
+/** 内置的六种步骤外观；`pickTemplateAppearance` 只避开这几种的配色（不含下面任务流的预设）。 */
 const BUILTIN_LOOK: Readonly<Record<string, Appearance>> = {
   scan: { icon: 'scan', color: 'blue' },
   plan: { icon: 'plan', color: 'violet' },
@@ -85,7 +85,7 @@ const BUILTIN_LOOK: Readonly<Record<string, Appearance>> = {
 
 const KIND_LOOK: Readonly<Record<string, Appearance>> = {
   ...BUILTIN_LOOK,
-  // SpecRune 步骤映射到的预设（派生图用；见 `sources/specrune/graph.ts` 的 `SPECRUNE_STEP_PRESETS`）。
+  // 任务流步骤映射到的预设（派生图用；见适配器 `graph.ts` 的步骤预设表）。
   'create-task': { icon: 'clipboard', color: 'blue' },
   explore: { icon: 'checklist', color: 'blue' },
   research: { icon: 'book', color: 'violet' },

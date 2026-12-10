@@ -48,7 +48,7 @@ export interface LaunchProps {
   onPreview(): void
   /** `null` = 新建会话执行。 */
   onRun(session: string | null): void
-  /** 派生图（跟随 SpecRune 任务）：执行换成暂停 / 继续（`blocked === 'launch.followOnly'` 时用）。 */
+  /** 只读来源的图：执行换成暂停 / 继续（`blocked === 'launch.followOnly'` 时用）。 */
   follow?: FollowControl
 }
 

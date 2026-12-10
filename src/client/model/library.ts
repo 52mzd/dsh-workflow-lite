@@ -73,7 +73,7 @@ export const PRESETS: readonly StepPreset[] = [
     promptKey: 'preset.report.prompt',
     output: false,
   },
-  // SpecRune 流程的步骤：派生图按步骤编号映射到它们（见 `sources/specrune/graph.ts`），
+  // 任务流（14 步）的步骤：派生图按步骤编号映射到它们（见适配器 `graph.ts` 的步骤预设），
   // 也可以直接拖到自己的图里用。
   {
     id: 'create-task',
@@ -149,15 +149,15 @@ export const PRESETS: readonly StepPreset[] = [
 ]
 
 /** 步骤库的分组。 */
-export type PresetGroup = 'common' | 'specrune'
+export type PresetGroup = 'common' | 'tasks'
 
 /**
- * 步骤库的分组：只引用 `PRESETS` 的 id，同一个预设可以在多组出现——通用语境与 SpecRune 语境
- * 各看一次（方案 A：复用 id，不重复定义文案与样式）。
+ * 步骤库的分组：只引用 `PRESETS` 的 id，同一个预设可以在多组出现——通用语境与任务流语境
+ * 各看一次（复用 id，不重复定义文案与样式）。
  */
 export const PRESET_GROUPS: Readonly<Record<PresetGroup, readonly string[]>> = {
   common: ['scan', 'implement', 'review', 'fix', 'report'],
-  specrune: [
+  tasks: [
     'create-task',
     'explore',
     'research',
@@ -186,12 +186,12 @@ export function presetsOf(
 }
 
 /** 步骤库预设节的顺序（渲染顺序）。 */
-const LIBRARY_GROUP_ORDER: readonly PresetGroup[] = ['common', 'specrune']
+const LIBRARY_GROUP_ORDER: readonly PresetGroup[] = ['common', 'tasks']
 
 /** 组 → 这一节的标题键。 */
 const GROUP_TITLES: Readonly<Record<PresetGroup, LocaleKey>> = {
   common: 'lib.builtin',
-  specrune: 'lib.specrune',
+  tasks: 'lib.tasks',
 }
 
 /** 步骤库的一节：组、标题键、这一节渲染的预设与计数（渲染与测试共用，计数就是项数）。 */
@@ -232,7 +232,7 @@ export interface StarterGraph {
 }
 
 /** 示例流程的 id：画布空态按它选一张。 */
-export type StarterId = 'default' | 'specrune'
+export type StarterId = 'default' | 'tasks'
 
 /** 空态「插入示例流程」菜单里的一项。 */
 export interface StarterExample {
@@ -421,8 +421,8 @@ export function starterGraph(t: T): StarterGraph {
   return { settings: { runState: true }, nodes, edges }
 }
 
-/** SpecRune 步骤编号 → 步骤库预设（与派生图的映射一致）。 */
-const SPECRUNE_STARTER_STEPS: readonly (readonly [string, string])[] = [
+/** 任务流步骤编号 → 步骤库预设（与派生图的映射一致）。 */
+const TASKS_STARTER_STEPS: readonly (readonly [string, string])[] = [
   ['1.0', 'create-task'],
   ['1.1', 'explore'],
   ['1.2', 'research'],
@@ -440,29 +440,29 @@ const SPECRUNE_STARTER_STEPS: readonly (readonly [string, string])[] = [
 ]
 
 /** 任务目录里的四份产物（相对路径占位，用户按自己的任务改）。 */
-const SPECRUNE_STARTER_RESOURCES = [
-  { id: 'task-prd', labelKey: 'starter.specrune.prd', file: 'prd.md' },
-  { id: 'task-design', labelKey: 'starter.specrune.design', file: 'design.md' },
-  { id: 'task-implement', labelKey: 'starter.specrune.implement', file: 'implement.md' },
-  { id: 'task-review', labelKey: 'starter.specrune.review', file: 'review.md' },
+const TASKS_STARTER_RESOURCES = [
+  { id: 'task-prd', labelKey: 'starter.tasks.prd', file: 'prd.md' },
+  { id: 'task-design', labelKey: 'starter.tasks.design', file: 'design.md' },
+  { id: 'task-implement', labelKey: 'starter.tasks.implement', file: 'implement.md' },
+  { id: 'task-review', labelKey: 'starter.tasks.review', file: 'review.md' },
 ] as const
 
 /** 步骤一列、资源一列的起点与间距（与派生图一致）。 */
-const SPECRUNE_STEP_X = 80
-const SPECRUNE_STEP_Y = 80
-const SPECRUNE_STEP_GAP = 132
-const SPECRUNE_RESOURCE_X = 520
-const SPECRUNE_RESOURCE_Y = 80
-const SPECRUNE_RESOURCE_GAP = 256
+const TASKS_STEP_X = 80
+const TASKS_STEP_Y = 80
+const TASKS_STEP_GAP = 132
+const TASKS_RESOURCE_X = 520
+const TASKS_RESOURCE_Y = 80
+const TASKS_RESOURCE_GAP = 256
 
 /**
- * SpecRune 示例流程：workflow.md 的 14 个步骤排一列，任务产物排一列。
+ * 任务流示例：workflow.md 的 14 个步骤排一列，任务产物排一列。
  * 与派生图同一套顺序与布局，但这是一张普通的文件图——可以编辑、可以执行；
  * 路径按自己的任务改（资源卡的说明里写着）。
  */
-export function specruneStarterGraph(t: T): StarterGraph {
+export function tasksStarterGraph(t: T): StarterGraph {
   const nodes: WorkflowNode[] = []
-  for (const [index, [id, presetId]] of SPECRUNE_STARTER_STEPS.entries()) {
+  for (const [index, [id, presetId]] of TASKS_STARTER_STEPS.entries()) {
     const preset = PRESETS.find((entry) => entry.id === presetId)
     if (preset === undefined) continue
     // 产出由资源卡承载（1.1 写三份计划文档、2.2 写审查报告），步骤自己不声明文件。
@@ -471,25 +471,25 @@ export function specruneStarterGraph(t: T): StarterGraph {
     nodes.push({
       id,
       type: NODE_TYPE,
-      position: { x: SPECRUNE_STEP_X, y: SPECRUNE_STEP_Y + index * SPECRUNE_STEP_GAP },
+      position: { x: TASKS_STEP_X, y: TASKS_STEP_Y + index * TASKS_STEP_GAP },
       data: { ...data, label: `${id} ${data.label}` },
     })
   }
-  for (const [index, resource] of SPECRUNE_STARTER_RESOURCES.entries()) {
+  for (const [index, resource] of TASKS_STARTER_RESOURCES.entries()) {
     nodes.push({
       id: resource.id,
       type: RESOURCE_TYPE,
       position: {
-        x: SPECRUNE_RESOURCE_X,
-        y: SPECRUNE_RESOURCE_Y + index * SPECRUNE_RESOURCE_GAP,
+        x: TASKS_RESOURCE_X,
+        y: TASKS_RESOURCE_Y + index * TASKS_RESOURCE_GAP,
       },
       data: {
         label: t(resource.labelKey),
         items: [
           {
             kind: 'file',
-            value: `.specrune/tasks/<task>/${resource.file}`,
-            note: t('starter.specrune.resourceNote'),
+            value: `tasks/<task>/${resource.file}`,
+            note: t('starter.tasks.resourceNote'),
           },
         ],
       },
@@ -525,7 +525,7 @@ export function specruneStarterGraph(t: T): StarterGraph {
 /** 空态「插入示例流程」里可选的示例（顺序即菜单顺序）。 */
 export const STARTERS: readonly StarterExample[] = [
   { id: 'default', labelKey: 'starter.example.default', build: starterGraph },
-  { id: 'specrune', labelKey: 'starter.example.specrune', build: specruneStarterGraph },
+  { id: 'tasks', labelKey: 'starter.example.tasks', build: tasksStarterGraph },
 ]
 
 // ─────────────────────────────────────────────────────────────

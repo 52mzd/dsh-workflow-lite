@@ -6,7 +6,7 @@
  *   明确写着「添加到画布」的按钮）——单击加节点落点不明确，容易误加。
  * - **点**：在右侧面板里看它。内置步骤只读；我的步骤可以改、可以删。
  *
- * 「基础」「常用步骤」「SpecRune 步骤」「我的步骤」四节都能收起，收起状态记在本机；标题右边的数字是这一节里有几项，收起后也看得出。
+ * 「基础」「常用步骤」「任务流步骤」「我的步骤」四节都能收起，收起状态记在本机；标题右边的数字是这一节里有几项，收起后也看得出。
  * 「基础」里的「记忆」拖出去后再选已有的 / 新建。
  *
  * @module @xiaoso/dsh-workflow-lite/client/ui/editor/Library
@@ -32,9 +32,9 @@ import { Presence } from '../motion/exits.tsx'
 import { FadeMark, FadeText } from '../motion/marks.tsx'
 import css from './library.module.css'
 
-type Section = 'basic' | 'builtin' | 'specrune' | 'custom'
+type Section = 'basic' | 'builtin' | 'tasks' | 'custom'
 
-const SECTIONS: readonly Section[] = ['basic', 'builtin', 'specrune', 'custom']
+const SECTIONS: readonly Section[] = ['basic', 'builtin', 'tasks', 'custom']
 
 const SECTIONS_KEY = 'workflow-lite.library.collapsed'
 
@@ -302,7 +302,7 @@ export function Library(props: {
         </Presence>
 
         {sections.map((section) => {
-          const id: Section = section.id === 'common' ? 'builtin' : 'specrune'
+          const id: Section = section.id === 'common' ? 'builtin' : 'tasks'
           return (
             <Fragment key={section.id}>
               <SectionHead
@@ -325,7 +325,7 @@ export function Library(props: {
                       testId={
                         section.id === 'common'
                           ? `wl-lib-preset-${preset.id}`
-                          : `wl-lib-preset-specrune-${preset.id}`
+                          : `wl-lib-preset-tasks-${preset.id}`
                       }
                       onClick={() => props.onFocus({ kind: 'preset', id: preset.id })}
                     />

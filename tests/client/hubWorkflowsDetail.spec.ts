@@ -52,6 +52,8 @@ const derivedEntry: WorkflowEntry = {
   nodeCount: 2,
   updatedAt: 1,
   source: 'specrune',
+  sourceLabel: 'SpecRune 任务',
+  readonly: true,
   workspace: '/repo',
   status: 'in_progress',
 }

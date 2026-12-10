@@ -9,10 +9,7 @@
 
 import type { WorkflowDocument } from '../../shared/types.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
-import { deriveDocument, resolveSteps, withDerivedSettings } from '../../sources/specrune/graph.ts'
 import { type CompileOptions, compileDocument, compileWorkflow } from '../plan.ts'
-import { readProjection } from '../projections.ts'
-import { readDerivedSettings } from '../store/derivedSettings.ts'
 import {
   asRecord,
   failFrom,
@@ -24,32 +21,15 @@ import {
 } from './shared.ts'
 
 /**
- * 派生图当前该编译的图：先确认这张图是跟随任务的派生图，再取实例（内存，最新）或投影缓存
- * 里的 `document`；都没有（只打开过图、还没建实例）就按 phase 现场生成一份。
- * 不是这张派生图就回 `undefined`（由调用方保持原来的 `not_found`）。
- * 用户存的设置按现值再盖一次（实例 / 投影里的可能是在改设置之前生成的）。
+ * 只读来源那张图当前该编译的 document：图归来源算（实例 → 投影 → 现场），核心只取结果。
+ * 不是只读来源的图就回 `undefined`（由调用方走文件图的原路径）。
  */
-async function derivedDocument(deps: RpcDeps, name: string): Promise<WorkflowDocument | undefined> {
-  const task = (await deps.follow.index()).byName.get(name)
-  if (task === undefined) return undefined
-  const settings = await readDerivedSettings(deps.dataDir(), name)
-  const instance = deps.derived.documentOf(name)
-  if (instance !== undefined) return withDerivedSettings(instance, settings)
-  const projection = await readProjection(deps.dataDir(), task.fact.taskRef)
-  // 步骤集合统一走 `resolveSteps`（派发计划不读会话 → `fresh` 为空，用投影 + 产物证据）。
-  // 投影里的图可能是任务归档**之前**生成的（资源路径还是活跃目录）：按当前 `taskDir` 重建结构。
-  const document = deriveDocument({
-    task: task.fact,
-    steps: resolveSteps({
-      defs: task.steps,
-      phase: task.fact.phase,
-      projection,
-      fresh: [],
-      taskDir: task.fact.taskDir,
-    }),
-    settings,
-  })
-  return withDerivedSettings(document, settings)
+async function readonlyDocument(
+  deps: RpcDeps,
+  name: string,
+): Promise<WorkflowDocument | undefined> {
+  if (!(await deps.graphs.isReadonly(name))) return undefined
+  return (await deps.graphs.graphOf(name))?.document
 }
 
 export async function dispatchPlan(
@@ -67,16 +47,17 @@ export async function dispatchPlan(
         ...(input.full === true ? { full: true } : {}),
         ...(goal === undefined ? {} : { goal }),
       }
+      // 只读来源的图没有图文件可读：图由来源算，核心只负责编译。
+      const document = await readonlyDocument(deps, name)
+      if (document !== undefined) {
+        // 只读来源的图没有保存级问题（图是现场算出来的），`problems` 给空表。
+        const compiled = await compileDocument(deps.dataDir(), name, document, [], options, cwd)
+        if (!compiled.ok) return failFrom(compiled.error)
+        return ok(compiled.result)
+      }
       const outcome = await compileWorkflow(deps.repository, deps.dataDir(), name, options, cwd)
-      // 文件图（走通了）原样返回；只有「仓储里没有这张图」（派生图的常态）才进派生分支。
-      if (outcome.ok) return ok(outcome.result)
-      if (outcome.error.code !== 'not_found') return failFrom(outcome.error)
-      const document = await derivedDocument(deps, name)
-      if (document === undefined) return failFrom(outcome.error)
-      // 派生图没有保存级问题（图是现场算出来的），`problems` 给空表。
-      const compiled = await compileDocument(deps.dataDir(), name, document, [], options, cwd)
-      if (!compiled.ok) return failFrom(compiled.error)
-      return ok(compiled.result)
+      if (!outcome.ok) return failFrom(outcome.error)
+      return ok(outcome.result)
     }
 
     default: {

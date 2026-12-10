@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 派生图的**投影缓存**（事件溯源 projection + tracking record）。
+ * dsh-workflow-lite — SpecRune 适配器的**投影缓存**（事件溯源 projection + tracking record）。
  *
  * `specruneTask.ensure` 每轮 assemble 已经把「读会话 → 画图」算完了（5500 事件、几秒）；把结果和
  * 游标（主会话最后事件的 seq/time）存成 `dataDir/projections/<slug>.json`，`graph/load` 打开历史
@@ -7,14 +7,14 @@
  *
  * 投影是**只读缓存**：可删、自动重建；坏了按「没有投影」回退（phase 第一步）。
  *
- * @module @xiaoso/dsh-workflow-lite/host/projections
+ * @module @xiaoso/dsh-workflow-lite/sources/specrune/cache
  */
 
 import { mkdir, readdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import type { WorkflowDocument } from '../shared/types.ts'
-import type { ShownStep, TaskFact } from '../sources/specrune/graph.ts'
-import { readFileText, writeFileAtomic } from './store/atomic.ts'
+import { readFileText, writeFileAtomic } from '../../host/store/atomic.ts'
+import type { WorkflowDocument } from '../../shared/types.ts'
+import type { ShownStep, TaskFact } from './graph.ts'
 
 /** 游标：生产方（ensure）处理到的主会话事件位置。 */
 export interface ProjectionCursor {

@@ -11,11 +11,10 @@ import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection'
 import type { McpCatalog } from '../../shared/mcp/catalog.ts'
 import type { ExecutorSupport } from '../../shared/wire/host.ts'
 import type { SessionQueryLike } from '../../sources/specrune/steps.ts'
-import type { FollowPort } from '../../sources/specrune/tasks.ts'
 import type { SkillViewer } from '../hostFs.ts'
 import type { LiveValues, SettingsPort } from '../pluginConfig.ts'
-import type { DerivedRuns } from '../runs/derived.ts'
 import type { RunService } from '../runs/service.ts'
+import type { GraphRegistry } from '../sources/registry.ts'
 import type { DocumentValidator } from '../store/repoCore.ts'
 import type { Repository } from '../store/repository.ts'
 import type { TriggerService } from '../triggers/service.ts'
@@ -29,12 +28,10 @@ export interface RpcDeps {
   limits: () => { maxNodes: number; saveDebounceMs: number }
   /** 工作流实例（`run/*`）。 */
   runs: RunService
-  /** 跟随 SpecRune 任务的派生实例（进程内，不落盘；`run/load` 等只读）。 */
-  derived: DerivedRuns
   /** 触发卡片（`trigger/*`）。 */
   triggers: TriggerService
-  /** 跟随 SpecRune 任务的派生图（现场扫任务目录，不落盘）。 */
-  follow: FollowPort
+  /** 图来源注册表：核心**只经它**取图、取实例、判只读。 */
+  graphs: GraphRegistry
   /** 会话事件查询（可选）：派生图「继续」时读 `--step`。 */
   sessionQuery?: () => SessionQueryLike | undefined
   /** 进会话：能选的预设与模型、给新建的会话装模型（`host/agents`、`host/prepareSession`）。 */
