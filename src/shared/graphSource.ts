@@ -14,7 +14,7 @@
  * - **异步只在读图这一侧**：来源可能读盘（文件图）或读会话（外部来源），`list` / `graphOf` 是异步；
  *   判只读（{@link GraphSource.readonlyOf}）与实例查询保持同步——它们是界面的热路径。
  *
- * @experimental 接口版本见 {@link GRAPH_SOURCE_API}；字段**只增不删**，未知版本降级为「只读展示、不订阅」。
+ * @experimental 接口版本见 {@link GRAPH_SOURCE_API}；字段**只增不删**，高版本的来源仍能供图。
  * @module @xiaoso/dsh-workflow-lite/shared/graphSource
  */
 
@@ -24,8 +24,8 @@ import type { ValidationProblem, WorkflowDocument, WorkflowEntry } from './types
 /**
  * 扩展点的接口版本。
  *
- * 演进规则：只升不降、字段只增不删。核心按 `>= 1` 兼容；来源报出核心不认识的更高版本时，
- * 核心只用 `list` / `graphOf` 做只读展示，**不订阅**它的事件（避免事件形状变了撞坏画布）。
+ * 演进规则：只升不降、字段只增不删。来源报出核心不认识的更高版本时**照常注册并供图**——
+ * 多出来的字段旧核心忽略，所以不需要「降级」这类分支。
  */
 export const GRAPH_SOURCE_API = 1
 
