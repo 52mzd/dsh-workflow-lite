@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createFileSource, FILE_SOURCE_ID } from '../../src/host/sources/files.ts'
 import { GraphRegistry } from '../../src/host/sources/registry.ts'
 import { createRepository } from '../../src/host/store/repository.ts'
-import type { GraphEvent, GraphSource, ReadonlyGraph } from '../../src/shared/graphSource.ts'
+import type { GraphSource, ReadonlyGraph } from '../../src/shared/graphSource.ts'
 import { GRAPH_SOURCE_API } from '../../src/shared/graphSource.ts'
 import type { WorkflowDocument } from '../../src/shared/types.ts'
 
@@ -110,43 +110,12 @@ describe('GraphRegistry：注册与选来源', () => {
   })
 })
 
-describe('GraphRegistry：版本兼容', () => {
-  it('版本高于核心的来源仍注册（图能看），但不订阅它的事件', async () => {
+describe('GraphRegistry：接口版本', () => {
+  it('版本高于核心的来源照样能取图（字段只增不删，旧核心忽略多出来的）', async () => {
     const registry = new GraphRegistry()
-    const subscribe = vi.fn(() => () => {})
-    registry.register(source('v2', ['新版图'], { apiVersion: GRAPH_SOURCE_API + 1, subscribe }))
-    // 图照样能取到（只读展示降级）。
+    registry.register(source('v2', ['新版图'], { apiVersion: GRAPH_SOURCE_API + 1 }))
     expect((await registry.graphOf('新版图'))?.sourceId).toBe('v2')
-    expect(subscribe).not.toHaveBeenCalled()
-  })
-
-  it('版本兼容的来源才订阅，事件原样转给订阅者（`at` 缺省也照转）', async () => {
-    const registry = new GraphRegistry()
-    let emit: ((event: GraphEvent) => void) | undefined
-    registry.register(
-      source('v1', ['图'], {
-        apiVersion: GRAPH_SOURCE_API,
-        subscribe(listener) {
-          emit = listener
-          return () => {}
-        },
-      }),
-    )
-    const seen: GraphEvent[] = []
-    registry.subscribe((event) => seen.push(event))
-    emit?.({ key: '图', graph: graph('图', true) })
-    emit?.({ key: '图', graph: graph('图', true), at: 1700000000000 })
-    expect(seen).toHaveLength(2)
-    // 事件缺 `at`：注册表不改写它（核心消费时自己退到 now）。
-    expect(seen[0]?.at).toBeUndefined()
-    expect(seen[1]?.at).toBe(1700000000000)
-  })
-
-  it('没实现 subscribe 的来源照常工作（接口是可选的）', async () => {
-    const registry = new GraphRegistry()
-    registry.register(source('无订阅', ['图']))
-    expect((await registry.graphOf('图'))?.key).toBe('图')
-    expect(registry.subscribe(() => {})).toBeTypeOf('function')
+    expect(await registry.isReadonly('新版图')).toBe(false)
   })
 })
 

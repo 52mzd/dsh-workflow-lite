@@ -1,8 +1,7 @@
 /**
  * dsh-workflow-lite — 「只读图来源」扩展点（**核心与外部来源之间唯一的契约**）。
  *
- * 核心只认这里的三样：一张图（{@link ReadonlyGraph}）、一个变化事件（{@link GraphEvent}）、
- * 一个来源（{@link GraphSource}）。**核心不认识任何具体来源**（外部任务系统…），
+ * 核心只认这里的两样：一张图（{@link ReadonlyGraph}）、一个来源（{@link GraphSource}）。**核心不认识任何具体来源**（外部任务系统…），
  * 也不解析 `document` 的内容——图的业务语义（有哪些步骤、怎么连边）全部由来源自己算。
  *
  * 四条边界：
@@ -85,27 +84,14 @@ export interface GraphWarning {
 }
 
 /**
- * 一个事件：告诉核心「这张图变了」。
- *
- * **当前状态：已定义、未接线。** 核心还没有订阅者，两个内置来源也都还没实现 `subscribe`
- *（画布的刷新走 RPC 轮询，够用）。留它在契约里是因为上游建议 2 明确要求
- *「对外订阅或被动接收外部事件」——将来接实时刷新时改这里，不改形状。
- * 「没实现 `subscribe` 的来源照常工作」由 `tests/host/graphSource.spec.ts` 钉住。
- */
-export interface GraphEvent {
-  /** 变化的是哪张图（{@link ReadonlyGraph.key}）。 */
-  key: string
-  /** 变化后的完整图。核心**不做增量合并**——图归来源算。 */
-  graph: ReadonlyGraph
-  /** 事件时刻（epoch ms）：甘特与排序用它；缺席时核心用 `now`。 */
-  at?: number
-}
-
-/**
  * 一个来源：核心暴露给外部的唯一入口。
  *
- * 最小实现只需 {@link list} / {@link graphOf}；变化的来源再加 {@link subscribe}；
- * 有实例的来源（跟随外部任务的）再加 {@link instances} / {@link instance} 那一组。
+ * 最小实现只需 {@link list} / {@link graphOf}；有实例的来源（跟随外部任务的）再加
+ * {@link instances} / {@link instance} 那一组。
+ *
+ * **「来源变了怎么通知核心」不在这份契约里。** 外部事件由适配器自己订阅（SpecRune 那条是
+ * `specrune-task` 的 `onTaskChange`），核心与界面靠 RPC 轮询拿结果。加一层事件信封只会让
+ * 同一件事有两个通道——2026-12-10 加过又删掉（`review.md` 的 F2）。
  */
 export interface GraphSource {
   /** 来源身份（同一来源的所有图共用；也是日志里的前缀）。 */
@@ -128,12 +114,6 @@ export interface GraphSource {
   readonlyOf?(name: string): boolean | undefined
   /** 按图名取一张图；不归这个来源管就回 `undefined`。 */
   graphOf(name: string, query?: GraphQuery): Promise<ReadonlyGraph | undefined>
-  /**
-   * 订阅变化；返回取消订阅。**可选**——没必要订阅的来源可以不给（现在两个内置来源都不给）。
-   *
-   * 见 {@link GraphEvent} 的「已定义、未接线」。
-   */
-  subscribe?(listener: (event: GraphEvent) => void): () => void
   /**
    * 实例列表（`run/list` 的追加项）；没有实例的来源不给。
    *

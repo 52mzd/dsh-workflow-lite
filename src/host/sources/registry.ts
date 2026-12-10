@@ -11,36 +11,22 @@
  */
 
 import type {
-  GraphEvent,
   GraphInstanceSource,
+  GraphQuery,
   GraphSource,
   ReadonlyGraph,
 } from '../../shared/graphSource.ts'
-import { GRAPH_SOURCE_API, type GraphQuery } from '../../shared/graphSource.ts'
 import type { InstanceSummary, InstanceView } from '../../shared/runState.ts'
 import type { WorkflowEntry } from '../../shared/types.ts'
 
 /** 核心对外用的注册表（唯一入口）。 */
 export class GraphRegistry {
   private readonly sources: GraphSource[] = []
-  private readonly offs = new Map<GraphSource, () => void>()
-  private readonly listeners = new Set<(event: GraphEvent) => void>()
 
-  /**
-   * 注册一个来源，返回注销函数。
-   *
-   * 版本不兼容（`apiVersion` 比核心认识的更高）的来源**仍注册**，只是不订阅它：
-   * 图还能只读展示，事件不会撞坏画布的旧形状。
-   */
+  /** 注册一个来源，返回注销函数。 */
   register(source: GraphSource): () => void {
     if (this.sources.includes(source)) return () => {}
     this.sources.push(source)
-    if (source.apiVersion <= GRAPH_SOURCE_API && source.subscribe !== undefined) {
-      const off = source.subscribe((event) => {
-        for (const listener of this.listeners) listener(event)
-      })
-      this.offs.set(source, off)
-    }
     return () => this.unregister(source)
   }
 
@@ -81,16 +67,6 @@ export class GraphRegistry {
   /** 图名 → 它所属来源的展示名（没有来源认领时回 `undefined`）。 */
   async labelOf(name: string): Promise<string | undefined> {
     return (await this.graphOf(name))?.sourceLabel
-  }
-
-  /**
-   * 订阅所有来源的变化；返回取消订阅。
-   *
-   * **当前没有消费者**（画布走 RPC 轮询），见 `GraphEvent` 的「已定义、未接线」。
-   */
-  subscribe(listener: (event: GraphEvent) => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
   }
 
   /** 所有来源的实例（`run/list`）；`session` / `all` 的语义与磁盘实例一致。 */
@@ -182,8 +158,6 @@ export class GraphRegistry {
   private unregister(source: GraphSource): void {
     const index = this.sources.indexOf(source)
     if (index >= 0) this.sources.splice(index, 1)
-    this.offs.get(source)?.()
-    this.offs.delete(source)
   }
 }
 
