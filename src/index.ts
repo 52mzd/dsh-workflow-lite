@@ -297,6 +297,20 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
     warn: (message) => ctx.logger.warn(`[workflow-lite] ${message}`),
   })
 
+  // SpecRune 接成**图来源**：跟随任务的图由它算，核心只经注册表看结果
+  //（`graph/list` 的派生图条目、`graph/load` 的图、`run/*` 的实例都从这里来）。
+  // 排在文件图来源之后注册：同一图名文件图先认领（派生图名本来就避开文件图名）。
+  graphs.register(
+    createSpecruneSource({
+      follow,
+      derived,
+      dataDir,
+      sessionQuery,
+      sessions,
+      warn: (message) => ctx.logger.warn(`[workflow-lite] ${message}`),
+    }),
+  )
+
   // 画布 RPC：只在 connection 可用时挂。
   ctx.inject(['connection'], (connectionCtx) => {
     registerWorkflowLiteRpc(connectionCtx, {

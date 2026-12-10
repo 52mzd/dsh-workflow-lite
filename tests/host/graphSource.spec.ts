@@ -5,6 +5,7 @@
  * `apiVersion` 降级都要有单测），改了注册表或来源形状先跑这个文件。
  */
 
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -55,6 +56,22 @@ function source(
     ...overrides,
   }
 }
+
+describe('装配：来源都要接上（漏一个 = 整类图消失）', () => {
+  const source = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8')
+
+  it('文件图与 SpecRune 都注册成了来源', () => {
+    // 2026-12-10 的真事故：适配器写好了、也 import 了，但 `index.ts` 里只注册了文件图来源，
+    // 派生图（跟随任务）整块从列表里消失，而所有单测都是绿的——它们只测注册表本身。
+    // 纯函数测试看不见装配，所以这里直接钉源码。
+    expect(source).toMatch(/graphs\.register\(createFileSource\(/)
+    expect(source).toMatch(/graphs\.register\(\s*createSpecruneSource\(/)
+  })
+
+  it('对外扩展点真的 provide 了', () => {
+    expect(source).toMatch(/ctx\.provide\(GRAPH_SOURCE_SERVICE/)
+  })
+})
 
 describe('GraphRegistry：注册与选来源', () => {
   it('先注册的先认领；注销后回 undefined', async () => {
