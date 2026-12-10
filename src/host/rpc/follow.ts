@@ -9,7 +9,7 @@
  */
 
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
-import { readCurrentStep } from '../workflowSteps.ts'
+import { readCurrentStep } from '../../sources/specrune/steps.ts'
 import {
   asRecord,
   fail,

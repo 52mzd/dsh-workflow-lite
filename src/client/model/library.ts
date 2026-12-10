@@ -73,7 +73,7 @@ export const PRESETS: readonly StepPreset[] = [
     promptKey: 'preset.report.prompt',
     output: false,
   },
-  // SpecRune 流程的步骤：派生图按步骤编号映射到它们（见 `host/deriveGraph.ts`），
+  // SpecRune 流程的步骤：派生图按步骤编号映射到它们（见 `sources/specrune/graph.ts`），
   // 也可以直接拖到自己的图里用。
   {
     id: 'create-task',

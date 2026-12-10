@@ -12,7 +12,7 @@ import {
   createFollowPort,
   followEntry,
   listFollowTasks,
-} from '../../src/host/followTasks.ts'
+} from '../../src/sources/specrune/tasks.ts'
 
 let roots: string[] = []
 

@@ -4,7 +4,7 @@
  * 派生图是任务的投影，实例也只是「这个任务推进到哪一步」的投影：图能由 `deriveDocument`
  * 现场生成，状态能由会话事件与任务阶段重建。所以它不写 `runs/<id>/graph.json`（图副本）、
  * 不写 `state.yaml`（`.workflow-lite/.gitignore` 也就不会被创建），也不进 `instances.json`——
- * 重启后由 `host/specruneTask.ts` 重新 ensure、按当前 step/phase 重建
+ * 重启后由 `sources/specrune/task.ts` 重新 ensure、按当前 step/phase 重建
  * （req:plugins/dsh-plugin-conventions#derived-not-persisted）。
  *
  * 实例 id 由图名确定性推导：重启后同一个任务还是同一个 id，画布记住的实例 id 仍能命中。

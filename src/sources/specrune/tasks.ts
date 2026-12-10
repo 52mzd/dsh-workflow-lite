@@ -15,9 +15,9 @@ import { statSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { WorkflowEntry } from '../shared/types.ts'
-import { FOLLOW_SOURCE, type TaskFact, workflowNameFor } from './deriveGraph.ts'
-import { readWorkflowSteps, type WorkflowStep } from './workflowSteps.ts'
+import type { WorkflowEntry } from '../../shared/types.ts'
+import { FOLLOW_SOURCE, type TaskFact, workflowNameFor } from './graph.ts'
+import { readWorkflowSteps, type WorkflowStep } from './steps.ts'
 
 /** 一个被跟随的任务：图名 + 任务事实 + 步骤表。 */
 export interface FollowTask {

@@ -10,8 +10,6 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { displayTargets } from '../../src/client/app/useDisplayStats.ts'
 import { runSpans } from '../../src/client/model/runSpans.ts'
-import { deriveDocument } from '../../src/host/deriveGraph.ts'
-import type { FollowIndex, FollowTask } from '../../src/host/followTasks.ts'
 import { compileWorkflow } from '../../src/host/plan.ts'
 import {
   PROJECTION_VERSION,
@@ -27,7 +25,6 @@ import { dispatchRun, resetRestoreThrottle } from '../../src/host/rpc/run.ts'
 import type { RpcDeps } from '../../src/host/rpc/shared.ts'
 import { DerivedRuns, derivedId } from '../../src/host/runs/derived.ts'
 import { RunService } from '../../src/host/runs/service.ts'
-import { ensureDerived, followPatch } from '../../src/host/specruneTask.ts'
 import { readDerivedSettings, saveDerivedSettings } from '../../src/host/store/derivedSettings.ts'
 import {
   createRepository,
@@ -41,13 +38,16 @@ import type { RunEnds } from '../../src/host/triggers/runEnd.ts'
 import type { TriggerRun } from '../../src/host/triggers/runRecords.ts'
 import type { SessionPort } from '../../src/host/triggers/sessions.ts'
 import type { TriggerStore } from '../../src/host/triggers/store.ts'
-import { clearSessionCache } from '../../src/host/workflowSteps.ts'
 import { analyzeGraph } from '../../src/shared/graph.ts'
 import { isResource, isStep } from '../../src/shared/model.ts'
 import { runCursor } from '../../src/shared/runCursor.ts'
 import { takenEdges } from '../../src/shared/runState.ts'
 import type { WorkflowDocument, WorkflowSettings } from '../../src/shared/types.ts'
 import { validateDocument } from '../../src/shared/validate.ts'
+import { deriveDocument } from '../../src/sources/specrune/graph.ts'
+import { clearSessionCache } from '../../src/sources/specrune/steps.ts'
+import { ensureDerived, followPatch } from '../../src/sources/specrune/task.ts'
+import type { FollowIndex, FollowTask } from '../../src/sources/specrune/tasks.ts'
 
 let dataDir: string
 let taskDir: string

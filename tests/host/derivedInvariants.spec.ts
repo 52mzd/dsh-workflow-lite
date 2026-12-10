@@ -10,16 +10,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { isStep } from '../../src/shared/model.ts'
+import { validateDocument } from '../../src/shared/validate.ts'
 import {
   assertGraphShape,
   deriveDocument,
   resolveSteps,
   type ShownStep,
   type TaskFact,
-} from '../../src/host/deriveGraph.ts'
-import type { WorkflowStep } from '../../src/host/workflowSteps.ts'
-import { isStep } from '../../src/shared/model.ts'
-import { validateDocument } from '../../src/shared/validate.ts'
+} from '../../src/sources/specrune/graph.ts'
+import type { WorkflowStep } from '../../src/sources/specrune/steps.ts'
 
 const PROJECTIONS = join(homedir(), '.dsh', 'workflow-lite', 'projections')
 

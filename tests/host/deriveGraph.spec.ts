@@ -7,6 +7,16 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { resolveRunFile } from '../../src/host/runs/files.ts'
+import { presetAppearance } from '../../src/shared/appearance.ts'
+import { defaultView, displayOf } from '../../src/shared/display.ts'
+import { isResource } from '../../src/shared/model.ts'
+import {
+  NODE_TYPE,
+  RESOURCE_TYPE,
+  type StepNode,
+  type WorkflowDocument,
+} from '../../src/shared/types.ts'
 import {
   assertGraphShape,
   cleanWorkflowName,
@@ -17,18 +27,8 @@ import {
   shownSteps,
   type TaskFact,
   workflowNameFor,
-} from '../../src/host/deriveGraph.ts'
-import { resolveRunFile } from '../../src/host/runs/files.ts'
-import type { TriggeredStep, WorkflowStep } from '../../src/host/workflowSteps.ts'
-import { presetAppearance } from '../../src/shared/appearance.ts'
-import { defaultView, displayOf } from '../../src/shared/display.ts'
-import { isResource } from '../../src/shared/model.ts'
-import {
-  NODE_TYPE,
-  RESOURCE_TYPE,
-  type StepNode,
-  type WorkflowDocument,
-} from '../../src/shared/types.ts'
+} from '../../src/sources/specrune/graph.ts'
+import type { TriggeredStep, WorkflowStep } from '../../src/sources/specrune/steps.ts'
 
 let root: string
 

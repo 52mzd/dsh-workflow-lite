@@ -18,7 +18,7 @@ import {
   stepFromText,
   subagentActive,
   type TriggeredStep,
-} from '../../src/host/workflowSteps.ts'
+} from '../../src/sources/specrune/steps.ts'
 
 beforeEach(() => {
   clearSessionCache()

@@ -8,19 +8,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TaskFact } from '../../src/host/deriveGraph.ts'
-import type { FollowTask } from '../../src/host/followTasks.ts'
 import { DerivedRuns, derivedId } from '../../src/host/runs/derived.ts'
+import { isStep } from '../../src/shared/model.ts'
+import type { StepNode } from '../../src/shared/types.ts'
+import type { TaskFact } from '../../src/sources/specrune/graph.ts'
+import type { WorkflowStep } from '../../src/sources/specrune/steps.ts'
+import { clearSessionCache } from '../../src/sources/specrune/steps.ts'
 import {
   ensureDerived,
   followPatch,
   registerSpecruneFollow,
   type SpecruneTaskServiceLike,
-} from '../../src/host/specruneTask.ts'
-import type { WorkflowStep } from '../../src/host/workflowSteps.ts'
-import { clearSessionCache } from '../../src/host/workflowSteps.ts'
-import { isStep } from '../../src/shared/model.ts'
-import type { StepNode } from '../../src/shared/types.ts'
+} from '../../src/sources/specrune/task.ts'
+import type { FollowTask } from '../../src/sources/specrune/tasks.ts'
 
 const taskFact = (overrides: Partial<TaskFact> = {}): TaskFact => ({
   taskRef: '.specrune/tasks/12-01-demo',

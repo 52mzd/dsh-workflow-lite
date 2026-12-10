@@ -85,7 +85,7 @@ const BUILTIN_LOOK: Readonly<Record<string, Appearance>> = {
 
 const KIND_LOOK: Readonly<Record<string, Appearance>> = {
   ...BUILTIN_LOOK,
-  // SpecRune 步骤映射到的预设（派生图用；见 `host/deriveGraph.ts` 的 `SPECRUNE_STEP_PRESETS`）。
+  // SpecRune 步骤映射到的预设（派生图用；见 `sources/specrune/graph.ts` 的 `SPECRUNE_STEP_PRESETS`）。
   'create-task': { icon: 'clipboard', color: 'blue' },
   explore: { icon: 'checklist', color: 'blue' },
   research: { icon: 'book', color: 'violet' },

@@ -21,7 +21,7 @@ import {
   runsCommand,
   toolName,
   writtenPaths,
-} from './stepSignals.ts'
+} from './signals.ts'
 
 /** 命令段首判断（测试与外部只认这个入口；实现在 `stepSignals.ts`）。 */
 export { effectiveCwd, runsCommand }

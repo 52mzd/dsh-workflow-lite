@@ -6,8 +6,6 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { deriveDocument } from '../../src/host/deriveGraph.ts'
-import type { FollowTask } from '../../src/host/followTasks.ts'
 import {
   listProjectionSlugs,
   PROJECTION_VERSION,
@@ -19,10 +17,12 @@ import {
 } from '../../src/host/projections.ts'
 import { dispatchGraph } from '../../src/host/rpc/graph.ts'
 import { DerivedRuns } from '../../src/host/runs/derived.ts'
-import { ensureDerived } from '../../src/host/specruneTask.ts'
 import { createRepository } from '../../src/host/store/repository.ts'
 import { isStep } from '../../src/shared/model.ts'
 import type { WorkflowDocument } from '../../src/shared/types.ts'
+import { deriveDocument } from '../../src/sources/specrune/graph.ts'
+import { ensureDerived } from '../../src/sources/specrune/task.ts'
+import type { FollowTask } from '../../src/sources/specrune/tasks.ts'
 
 let dataDir: string
 let taskDir: string

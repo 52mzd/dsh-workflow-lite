@@ -16,8 +16,9 @@ import {
   deriveDocument,
   resolveSteps,
   withDerivedSettings,
-} from '../deriveGraph.ts'
-import { followEntry } from '../followTasks.ts'
+} from '../../sources/specrune/graph.ts'
+import { readTriggeredSteps } from '../../sources/specrune/steps.ts'
+import { followEntry } from '../../sources/specrune/tasks.ts'
 import { readProjection } from '../projections.ts'
 import {
   derivedSettingsPath,
@@ -29,7 +30,6 @@ import { hasMemory } from '../store/memories.ts'
 import { saveMemoryVersion } from '../store/memoryVersions.ts'
 import { mapWriteFailure, problemsToWarnings } from '../store/repoResult.ts'
 import type { LoadResult } from '../store/repoWorkflows.ts'
-import { readTriggeredSteps } from '../workflowSteps.ts'
 import {
   asRecord,
   fail,

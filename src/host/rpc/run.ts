@@ -10,8 +10,10 @@ import { readSessionAgent } from '../../shared/sessionChoice.ts'
 import type { LineFilter } from '../../shared/types.ts'
 import { RUN_STAT_MAX, type RunLinesRequest } from '../../shared/wire/run.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
-import { deriveDocument, resolveSteps } from '../deriveGraph.ts'
-import type { FollowIndex } from '../followTasks.ts'
+import { deriveDocument, resolveSteps } from '../../sources/specrune/graph.ts'
+import { readTriggeredSteps } from '../../sources/specrune/steps.ts'
+import { ensureDerived, followPatch } from '../../sources/specrune/task.ts'
+import type { FollowIndex } from '../../sources/specrune/tasks.ts'
 import { listProjectionSlugs, projectionSlug, readProjection } from '../projections.ts'
 import {
   readDerivedDir,
@@ -24,8 +26,6 @@ import {
 import type { RunFileTarget } from '../runs/files.ts'
 import type { GraphEdit } from '../runs/runEdits.ts'
 import { storageAction } from '../runs/storage.ts'
-import { ensureDerived, followPatch } from '../specruneTask.ts'
-import { readTriggeredSteps } from '../workflowSteps.ts'
 import {
   asRecord,
   fail,

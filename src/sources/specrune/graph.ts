@@ -16,12 +16,12 @@
 
 import { existsSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
-import { presetAppearance } from '../shared/appearance.ts'
-import { defaultView } from '../shared/display.ts'
-import { MAX_NAME_CODEPOINTS } from '../shared/limits.ts'
-import { isStep, makeEdgeId } from '../shared/model.ts'
-import { checkName } from '../shared/naming.ts'
-import { WORKSPACE_ROOT } from '../shared/outputPaths.ts'
+import { presetAppearance } from '../../shared/appearance.ts'
+import { defaultView } from '../../shared/display.ts'
+import { MAX_NAME_CODEPOINTS } from '../../shared/limits.ts'
+import { isStep, makeEdgeId } from '../../shared/model.ts'
+import { checkName } from '../../shared/naming.ts'
+import { WORKSPACE_ROOT } from '../../shared/outputPaths.ts'
 import {
   NODE_TYPE,
   RESOURCE_TYPE,
@@ -31,8 +31,8 @@ import {
   type WorkflowEdge,
   type WorkflowNode,
   type WorkflowSettings,
-} from '../shared/types.ts'
-import type { TriggeredStep, WorkflowStep } from './workflowSteps.ts'
+} from '../../shared/types.ts'
+import type { TriggeredStep, WorkflowStep } from './steps.ts'
 
 /** `specrune-task` 服务交过来的任务事实（字段与约束见 `SPECRUNE-BRIDGE.md`）。 */
 export interface TaskFact {

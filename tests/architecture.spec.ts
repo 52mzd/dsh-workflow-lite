@@ -78,11 +78,15 @@ describe('源码分层', () => {
     expect(edges.some((edge) => edge.to.endsWith('.module.css'))).toBe(true)
   })
 
-  it('shared 只依赖 shared；host 与 client 互不依赖', () => {
+  it('shared 只依赖 shared；host 与 client 互不依赖；sources 只与 host 双向', () => {
     const bad = edges.filter(({ from, to }) => {
       const [a, b] = [from.split('/')[0], to.split('/')[0]]
       // 根上的 index.ts 是插件入口（主机侧），把 host 装起来，不算一层。
       if (!from.includes('/')) return false
+      // `sources/<来源>/` 是适配器层（如 SpecRune）：它与 host 之间允许**双向**依赖——
+      // 搬迁期核心仍直接 import 它，抽完扩展点后核心只经 `readonly-graph-source` 注册表。
+      // 但 shared 不许反过来依赖它（shared 是零依赖的最底层）。
+      if ((a === 'sources' || b === 'sources') && a !== 'shared') return false
       return (a === 'shared' && b !== 'shared') || (a !== 'shared' && b !== 'shared' && a !== b)
     })
     expect(lines(bad)).toEqual([])

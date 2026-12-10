@@ -13,7 +13,7 @@
 import { mkdir, readdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { WorkflowDocument } from '../shared/types.ts'
-import type { ShownStep, TaskFact } from './deriveGraph.ts'
+import type { ShownStep, TaskFact } from '../sources/specrune/graph.ts'
 import { readFileText, writeFileAtomic } from './store/atomic.ts'
 
 /** 游标：生产方（ensure）处理到的主会话事件位置。 */

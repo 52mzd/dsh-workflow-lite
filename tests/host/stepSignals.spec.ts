@@ -17,7 +17,7 @@ import {
   runsCommand,
   skillStepOf,
   slashStepOf,
-} from '../../src/host/stepSignals.ts'
+} from '../../src/sources/specrune/signals.ts'
 
 const TASK = '/repo/.specrune/tasks/12-01-demo'
 const ROOT = '/repo'
@@ -443,7 +443,9 @@ describe('源码写入 → 2.1 / 2.3（用户反馈）', () => {
         events: [
           bash('specrune task create "演示任务" --slug demo'),
           bash('specrune task start 12-01-demo'),
-          call('write', { file_path: '/Users/x/codes/dsh-workflow-lite/src/host/stepSignals.ts' }),
+          call('write', {
+            file_path: '/Users/x/codes/dsh-workflow-lite/src/sources/specrune/signals.ts',
+          }),
         ],
         boundary: -1,
       },

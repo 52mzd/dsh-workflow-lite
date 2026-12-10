@@ -18,7 +18,11 @@
 
 import { realpathSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
-import type { WorkflowDocument } from '../shared/types.ts'
+import { readProjection, saveProjection } from '../../host/projections.ts'
+import type { DerivedRuns } from '../../host/runs/derived.ts'
+import type { NodePatch, StatePatch } from '../../host/runs/runProgress.ts'
+import { readDerivedSettings } from '../../host/store/derivedSettings.ts'
+import type { WorkflowDocument } from '../../shared/types.ts'
 import {
   deriveDocument,
   markActiveStep,
@@ -26,12 +30,7 @@ import {
   type ShownStep,
   type TaskFact,
   withDerivedSettings,
-} from './deriveGraph.ts'
-import type { FollowPort, FollowTask } from './followTasks.ts'
-import { readProjection, saveProjection } from './projections.ts'
-import type { DerivedRuns } from './runs/derived.ts'
-import type { NodePatch, StatePatch } from './runs/runProgress.ts'
-import { readDerivedSettings } from './store/derivedSettings.ts'
+} from './graph.ts'
 import {
   readCurrentStepAt,
   readSessionCursor,
@@ -40,7 +39,8 @@ import {
   subagentActive,
   type TriggeredStep,
   type WorkflowStep,
-} from './workflowSteps.ts'
+} from './steps.ts'
+import type { FollowPort, FollowTask } from './tasks.ts'
 
 /** ensure 路径的会话缓存上限（毫秒）：assemble 每轮一次，3 秒覆盖同轮多次调用、跨轮必重读。 */
 export const ENSURE_CACHE_MS = 3_000

@@ -10,7 +10,8 @@
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection'
 import type { McpCatalog } from '../../shared/mcp/catalog.ts'
 import type { ExecutorSupport } from '../../shared/wire/host.ts'
-import type { FollowPort } from '../followTasks.ts'
+import type { SessionQueryLike } from '../../sources/specrune/steps.ts'
+import type { FollowPort } from '../../sources/specrune/tasks.ts'
 import type { SkillViewer } from '../hostFs.ts'
 import type { LiveValues, SettingsPort } from '../pluginConfig.ts'
 import type { DerivedRuns } from '../runs/derived.ts'
@@ -19,7 +20,6 @@ import type { DocumentValidator } from '../store/repoCore.ts'
 import type { Repository } from '../store/repository.ts'
 import type { TriggerService } from '../triggers/service.ts'
 import type { SessionPort } from '../triggers/sessions.ts'
-import type { SessionQueryLike } from '../workflowSteps.ts'
 
 /** 路由需要的活依赖。 */
 export interface RpcDeps {

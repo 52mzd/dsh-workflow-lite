@@ -9,7 +9,7 @@
 
 import type { WorkflowDocument } from '../../shared/types.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
-import { deriveDocument, resolveSteps, withDerivedSettings } from '../deriveGraph.ts'
+import { deriveDocument, resolveSteps, withDerivedSettings } from '../../sources/specrune/graph.ts'
 import { type CompileOptions, compileDocument, compileWorkflow } from '../plan.ts'
 import { readProjection } from '../projections.ts'
 import { readDerivedSettings } from '../store/derivedSettings.ts'
