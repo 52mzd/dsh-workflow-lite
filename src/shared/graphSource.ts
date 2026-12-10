@@ -84,7 +84,14 @@ export interface GraphWarning {
   message: string
 }
 
-/** 一个事件：告诉核心「这张图变了」。 */
+/**
+ * 一个事件：告诉核心「这张图变了」。
+ *
+ * **当前状态：已定义、未接线。** 核心还没有订阅者，两个内置来源也都还没实现 `subscribe`
+ *（画布的刷新走 RPC 轮询，够用）。留它在契约里是因为上游建议 2 明确要求
+ *「对外订阅或被动接收外部事件」——将来接实时刷新时改这里，不改形状。
+ * 「没实现 `subscribe` 的来源照常工作」由 `tests/host/graphSource.spec.ts` 钉住。
+ */
 export interface GraphEvent {
   /** 变化的是哪张图（{@link ReadonlyGraph.key}）。 */
   key: string
@@ -121,7 +128,11 @@ export interface GraphSource {
   readonlyOf?(name: string): boolean | undefined
   /** 按图名取一张图；不归这个来源管就回 `undefined`。 */
   graphOf(name: string, query?: GraphQuery): Promise<ReadonlyGraph | undefined>
-  /** 订阅变化；返回取消订阅。没必要订阅的来源可以不给。 */
+  /**
+   * 订阅变化；返回取消订阅。**可选**——没必要订阅的来源可以不给（现在两个内置来源都不给）。
+   *
+   * 见 {@link GraphEvent} 的「已定义、未接线」。
+   */
   subscribe?(listener: (event: GraphEvent) => void): () => void
   /**
    * 实例列表（`run/list` 的追加项）；没有实例的来源不给。

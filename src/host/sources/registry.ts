@@ -83,7 +83,11 @@ export class GraphRegistry {
     return (await this.graphOf(name))?.sourceLabel
   }
 
-  /** 订阅所有来源的变化（画布刷新用）；返回取消订阅。 */
+  /**
+   * 订阅所有来源的变化；返回取消订阅。
+   *
+   * **当前没有消费者**（画布走 RPC 轮询），见 `GraphEvent` 的「已定义、未接线」。
+   */
   subscribe(listener: (event: GraphEvent) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
