@@ -13,7 +13,7 @@
  * 一次 `--step`（`readCurrentStep`），两者互不替代：重复触发同一步、回环时「最后一次」与
  * 「首次触发顺序的最后一项」不是同一个步骤（R2-1）。
  *
- * @module @xiaoso/dsh-workflow-lite/host/specruneTask
+ * @module @xiaoso/dsh-workflow-lite/sources/specrune/task
  */
 
 import { realpathSync } from 'node:fs'

@@ -40,7 +40,7 @@ import { readCurrentStep, readTriggeredSteps, type SessionQueryLike } from './st
 import { ensureDerived, followPatch } from './task.ts'
 import { type FollowPort, type FollowTask, followEntry } from './tasks.ts'
 
-export { FOLLOW_SOURCE as SPECRUNE_SOURCE_ID, SPECRUNE_SOURCE_LABEL } from './graph.ts'
+export { SPECRUNE_SOURCE_LABEL } from './graph.ts'
 
 /** 适配器要的依赖面（由 `index.ts` 装配时给）。 */
 export interface SpecruneSourceDeps {
