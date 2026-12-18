@@ -1,7 +1,7 @@
 # SpecRune 桥（`specrune-task` 服务）
 
 本仓库**可选**地消费 SpecRune 的 `specrune-task` 服务：任务出现时建一张派生图（只读、不落盘）。
-没装 SpecRune 时这里零文件读——`src/host/specruneTask.ts` 的 `subscriberCount()` 为 0 就整块跳过。
+没装 SpecRune 时这里零文件读——`src/sources/specrune/task.ts` 的 `subscriberCount()` 为 0 就整块跳过。
 
 ## 契约在哪
 
@@ -12,11 +12,24 @@
 改任何「读任务事实 / 生成派生图 / 恢复投影」的逻辑之前，先读那一份。两侧字段语义只有它写全：
 这里是同进程服务，不 import 对方的代码，只看本仓库源码推不出全部约束。
 
+## 图从哪来
+
+核心（`src/host`）**不认识 SpecRune**。派生图与文件图一样，都只是注册表里的一个「来源」：
+
+- 契约：`src/shared/graphSource.ts`（`ReadonlyGraph` / `GraphSource`）
+- 核心侧注册表：`src/host/sources/registry.ts`；内置文件图来源：`src/host/sources/files.ts`
+- SpecRune 适配器：`src/sources/specrune/`（本文件讲的读任务事实、算步骤、投影缓存、恢复实例全在这里）
+
+画布（`graph/load`、`graph/list`）、计划（`plan/build`）、触发器（`triggers/graphs.ts`）、
+实例（`run/*`、`follow/control`）、导入导出（`pack/*`）**都经这张注册表**。
+所以改这里的东西时记住：**核心侧一行 `specrune` 字样都不许有**——架构测试
+（`tests/architecture.spec.ts`）规定 `src/host → src/sources` 只许 `import type`，值依赖会直接红。
+
 ## 三条容易踩的
 
 1. **派生图不落盘**：`projections/`（投影缓存）、`layouts/`（用户摆位）、`derived-settings/`（用户改的
    设置）是唯一落地物，图本身每次算。所以「设置改了不生效」「缓存是旧的」这类问题都出在这三处。
-2. **改「哪一步做过」的判定 → 必须升 `SIGNALS_REV`**（`src/host/projections.ts`）：投影记着信号版本，
+2. **改「哪一步做过」的判定 → 必须升 `SIGNALS_REV`**（`src/sources/specrune/cache.ts`）：投影记着信号版本，
    不升就永远信旧缓存——客户端的表现是「修了没生效」。**只改文件格式才升 `PROJECTION_VERSION`**，
    两个常量分工不同。
 3. **恢复与合并永远取并集**：重算往往只认出最近几步，覆盖投影会让人数骤减（实测：8 步变 1 步）。

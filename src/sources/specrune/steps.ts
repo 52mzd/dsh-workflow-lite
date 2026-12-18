@@ -4,7 +4,7 @@
  * 纯函数 + 一个只读的会话查询适配：不碰仓储、不写盘。任何异常都退回 `null` / 空数组——
  * 跟随失败只该让高亮退回 `phase` 级别，不该让画布报错。
  *
- * @module @xiaoso/dsh-workflow-lite/host/workflowSteps
+ * @module @xiaoso/dsh-workflow-lite/sources/specrune/steps
  */
 
 import { readFile } from 'node:fs/promises'

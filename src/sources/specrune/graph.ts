@@ -9,9 +9,9 @@
  *
  * **图只画有证据的步骤（`--step` / 命令 / 派发记录），状态是动态的**：步骤集合随对话推进而增长，但当前步骤
  * 不进图结构（进了图内容就随每一步变，实例的 planId 跟着变，等于每次推进都重建实例）。当前
- * 步骤由实例状态表达，见 `host/specruneTask.ts`。
+ * 步骤由实例状态表达，见 `./task.ts`。
  *
- * @module @xiaoso/dsh-workflow-lite/host/deriveGraph
+ * @module @xiaoso/dsh-workflow-lite/sources/specrune/graph
  */
 
 import { existsSync, statSync } from 'node:fs'

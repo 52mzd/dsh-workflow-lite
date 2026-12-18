@@ -7,7 +7,7 @@
  * 跨项目靠 `ctx.workspaceRegistry.list()` 枚举工作区；服务不在且没给 `fallbackCwd` 时**不列**
  * （不拿宿主进程的 cwd 冒充会话工作区，不崩）。
  *
- * @module @xiaoso/dsh-workflow-lite/host/followTasks
+ * @module @xiaoso/dsh-workflow-lite/sources/specrune/tasks
  */
 
 import type { Dirent } from 'node:fs'

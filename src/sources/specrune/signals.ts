@@ -7,7 +7,7 @@
  *
  * 纯函数为主 + 一个读任务文件做 1.5 推断的异步函数；任何异常都退回「没有信号」，不抛。
  *
- * @module @xiaoso/dsh-workflow-lite/host/stepSignals
+ * @module @xiaoso/dsh-workflow-lite/sources/specrune/signals
  */
 
 import { existsSync } from 'node:fs'
