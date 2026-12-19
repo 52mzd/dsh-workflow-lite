@@ -1,0 +1,2 @@
+# Preserve SpecRune source fingerprints even on autocrlf checkouts.
+panel/vendor/** -text

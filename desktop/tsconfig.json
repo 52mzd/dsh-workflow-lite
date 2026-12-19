@@ -1,0 +1,48 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "node",
+      "vite/client"
+    ],
+    "paths": {
+      "pathe": [
+        "./node_modules/pathe"
+      ],
+      "react": [
+        "./node_modules/@types/react"
+      ],
+      "react/*": [
+        "./node_modules/@types/react/*"
+      ],
+      "react-dom": [
+        "./node_modules/@types/react-dom"
+      ],
+      "react-dom/*": [
+        "./node_modules/@types/react-dom/*"
+      ],
+      "@xyflow/react": [
+        "./node_modules/@xyflow/react"
+      ],
+      "markdown-it": [
+        "./node_modules/markdown-it"
+      ],
+      "markdown-it-cjk-friendly": [
+        "./node_modules/markdown-it-cjk-friendly"
+      ],
+      "elkjs/*": [
+        "./node_modules/elkjs/*"
+      ]
+    },
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": [
+    "src",
+    "vite.config.ts"
+  ],
+  "exclude": [
+    "src-tauri",
+    "dist"
+  ]
+}

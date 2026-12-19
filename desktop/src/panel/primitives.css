@@ -1,0 +1,270 @@
+/* Isolate the desktop implementation from SpecRune's own .sp-* rules. */
+.srp-button,
+.srp-pill,
+.srp-dismiss {
+  gap: 5px;
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.srp-button[data-variant='outline'] {
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+.srp-button[data-variant='primary'] {
+  background: var(--accent);
+  color: var(--wl-accent-on, light-dark(Canvas, CanvasText));
+  font-weight: 600;
+}
+
+.srp-button[data-variant='primary']:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 87%, var(--text));
+}
+
+.srp-pill {
+  border-radius: 999px;
+  background: var(--control);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.srp-pill[aria-pressed='true'] {
+  color: var(--link);
+  background: var(--selected);
+}
+
+.srp-dot {
+  display: inline-block;
+  border-radius: 50%;
+  background: var(--good);
+}
+
+.srp-dot[data-state='warning'] {
+  background: var(--warn);
+}
+
+.srp-input {
+  display: inline-flex;
+  width: 100%;
+  height: 32px;
+  border-radius: var(--dsw-radius-md, 8px);
+  box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--control);
+}
+
+.srp-input:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 0 3px var(--selected);
+}
+
+.srp-input input:not([type='checkbox']),
+.srp-input input:not([type='checkbox']):focus {
+  background: transparent;
+  box-shadow: none;
+  padding: 0 10px;
+  font-size: 13.5px;
+}
+
+.srp-segments {
+  max-width: 100%;
+  overflow: auto;
+}
+.srp-segments > .segment {
+  min-width: max-content;
+}
+.sp-detailtabs .srp-segments {
+  width: fit-content;
+}
+.srp-segments .segment button {
+  padding: 4px 14px;
+}
+
+dialog.srp-modal[open] {
+  width: min(520px, 88vw);
+  max-height: 88vh;
+  overflow: visible;
+  color: var(--text);
+  line-height: 1.5;
+  font-size: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.srp-modal::backdrop {
+    animation: none;
+  }
+}
+
+.srp-modal .srp-surface {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: auto;
+  max-height: 88vh;
+  border-radius: calc(20px * var(--wl-round, 1));
+  background: var(--bg);
+  box-shadow: var(--bigshadow);
+}
+
+.srp-heading {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 20px 24px 16px;
+  overflow-wrap: anywhere;
+}
+
+.srp-heading h2 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 26px;
+  font-weight: 600;
+}
+.srp-heading p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.srp-dismiss {
+  padding: 0;
+  width: 28px;
+  background: var(--control);
+  border-radius: 50%;
+}
+.srp-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 24px 22px;
+}
+.srp-footer {
+  padding: 14px 24px 20px;
+  border-top: 1px solid var(--line);
+}
+.srp-body:has(+ .srp-footer) {
+  padding-bottom: 6px;
+}
+
+.srp-anchor {
+  display: inline-flex;
+  min-width: 0;
+}
+.srp-anchor .srp-button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.srp-menu,
+.srp-tip {
+  position: fixed;
+  z-index: 100;
+  max-width: calc(100vw - 16px);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+  animation: srp-pop 0.14s ease-out;
+}
+
+.srp-tip {
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: calc(7px * var(--wl-round, 1));
+  color: var(--bg);
+  background: var(--text);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+
+.srp-menu {
+  display: grid;
+  width: max-content;
+  min-width: 145px;
+  max-width: min(450px, 92vw);
+  max-height: min(330px, 55vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border-radius: calc(12px * var(--wl-round, 1));
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--bigshadow);
+}
+
+.srp-menu button {
+  text-align: left;
+  justify-content: flex-start;
+  gap: 14px;
+  border-radius: calc(7px * var(--wl-round, 1));
+  white-space: normal;
+  line-height: 18px;
+  font-size: 13px;
+}
+.srp-menu .srp-itemLabel {
+  flex: 1;
+  min-width: 0;
+}
+.srp-menu button[aria-checked='true'] {
+  color: var(--link);
+}
+.srp-menu button:focus-visible {
+  background: var(--selected);
+  outline: 0;
+}
+
+@keyframes srp-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.srp-markdown {
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
+}
+.srp-markdown a {
+  color: var(--link);
+  text-underline-offset: 2px;
+}
+.srp-markdown > :first-child {
+  margin-top: 0;
+}
+.srp-markdown > :last-child {
+  margin-bottom: 0;
+}
+.srp-code {
+  position: relative;
+}
+.srp-code pre {
+  white-space: pre;
+  overflow: auto;
+}
+.srp-code button {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  padding: 3px 8px;
+  font-size: 12px;
+  background: var(--raised);
+  color: var(--muted);
+  box-shadow: var(--shadow);
+}
+.srp-code button:not(:disabled):hover {
+  background: var(--selected);
+  color: var(--link);
+}
+.srp-code pre code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding-right: 55px;
+}

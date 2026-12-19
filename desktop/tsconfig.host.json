@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "fflate": ["./node_modules/fflate"],
+      "pathe": ["./node_modules/pathe"],
+      "yaml": ["./node_modules/yaml"]
+    }
+  },
+  "include": ["workflow-host"]
+}

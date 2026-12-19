@@ -1,0 +1,77 @@
+.wl-dsh-plugin {
+  color: var(--text);
+  font-size: 13px;
+  margin: 12px 0 0;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.wl-dsh-tools,
+.wl-dsh-tools label,
+.wl-dsh-confirm > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.wl-dsh-tools {
+  flex-wrap: wrap;
+}
+
+.wl-dsh-tools label,
+.wl-dsh-tools > span,
+.wl-dsh-plugin > p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.wl-dsh-tools label {
+  margin-left: 6px;
+}
+
+.wl-dsh-tools input:not([type='checkbox']) {
+  width: 96px;
+  padding: 5px 9px;
+  font-size: 13px;
+}
+
+.wl-dsh-tools > span {
+  margin-left: auto;
+}
+
+.wl-dsh-tools > span[data-ready='true'] {
+  color: var(--good);
+}
+
+.wl-dsh-plugin > p,
+.wl-dsh-confirm > div {
+  margin-top: 7px;
+}
+
+.wl-dsh-plugin [role='alert'],
+.wl-dsh-confirm button.danger {
+  color: var(--danger);
+}
+
+.wl-dsh-confirm {
+  margin-top: 10px;
+  background: var(--control);
+  border-radius: calc(12px * var(--wl-round, 1));
+  padding: 12px;
+  line-height: 1.6;
+}
+
+.wl-dsh-confirm code,
+.wl-dsh-confirm small {
+  display: block;
+  user-select: text;
+}
+
+.wl-dsh-confirm code {
+  margin-top: 7px;
+}
+
+.wl-dsh-confirm > div {
+  justify-content: flex-end;
+}

@@ -1,0 +1,102 @@
+:root {
+  --dsw-alias-bg-base: var(--surface);
+  --dsw-alias-bg-layer-1: var(--bg);
+  --dsw-alias-bg-layer-2: var(--raised);
+  --dsw-alias-border-l2: var(--line);
+  --dsw-alias-border-l3: var(--edge);
+  --dsw-alias-border-l4: var(--edge);
+  --dsw-alias-label-primary: var(--text);
+  --dsw-alias-label-secondary: var(--muted);
+  --dsw-alias-label-tertiary: var(--subtle);
+  --dsw-alias-label-caption: var(--muted);
+  --dsw-alias-interactive-bg-hover: var(--hover);
+  --dsw-alias-interactive-bg-active: var(--control);
+  --dsw-alias-link: var(--link);
+  --dsw-alias-state-business-primary: var(--link);
+  --dsw-alias-state-success-primary: var(--good);
+  --dsw-alias-state-warn-primary: var(--warn);
+  --dsw-alias-state-error-primary: var(--danger);
+  --dsw-alias-state-error-secondary: var(--danger);
+  --dsw-alias-markdown-code-block: var(--control);
+  --dsw-alias-font-mono: ui-monospace, 'SF Mono', Consolas, monospace;
+  --dsw-focus-ring-color: var(--accent);
+  --dsw-radius-md: 11px;
+  --dsw-radius-sm: 7px;
+}
+.wl-panel {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+.wl-panel .sp-card {
+  background: var(--bg);
+  border-radius: 16px;
+  box-shadow: 0 2px 5px #11224405;
+}
+.wl-panel .sp-hostcard {
+  border-radius: 11px;
+  box-shadow: none;
+  background: var(--surface);
+}
+.wl-panel .sp-cardhead {
+  padding-block: 13px;
+}
+.wl-panel .wl-enter-project,
+.wl-panel .wl-enter-task {
+  color: var(--link);
+  font-weight: 550;
+}
+.wl-panel .sp-rtitle,
+.wl-panel .sp-dheadTitle {
+  min-width: 0;
+}
+.wl-panel .sp-hostgrid {
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+}
+.wl-hosts {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.wl-hosts p {
+  margin: 8px 0;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.wl-hosts .danger {
+  color: var(--danger);
+}
+.wl-host {
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+}
+.wl-host small {
+  font-size: 12px;
+}
+.wl-host .between small {
+  margin-left: auto;
+  color: var(--muted);
+  margin-right: 10px;
+}
+.wl-hosts pre {
+  white-space: pre-wrap;
+  max-height: 34vh;
+  overflow: auto;
+  font-size: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--control);
+  user-select: text;
+}
+.wl-panel .sp-pageScroll {
+  min-width: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wl-panel *,
+  .wl-panel *::before,
+  .wl-panel *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

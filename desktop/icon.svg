@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2=".75" y2="1"><stop stop-color="#62E7FF"/><stop offset=".52" stop-color="#267CFF"/><stop offset="1" stop-color="#4642DB"/></linearGradient>
+<linearGradient id="glass" x1="0" y1="0" x2=".45" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#D1F6FF"/></linearGradient>
+<linearGradient id="shade"><stop stop-color="#007BDB"/><stop offset="1" stop-color="#3423B2"/></linearGradient>
+</defs>
+<rect x="62" y="66" width="900" height="900" rx="216" fill="url(#sky)" stroke="#96dcff" stroke-width="5"/>
+<path d="M65 655Q140 249 544 476T958 327V742Q958 963 733 963H282Q66 963 66 732Z" fill="url(#shade)" opacity=".32"/>
+<g fill="none" stroke-width="86" stroke-linecap="round" stroke-linejoin="round">
+<path d="M270 373 392 702 623 358" stroke="#1722AD" opacity=".28"/>
+<path d="M430 370 603 706 766 350" stroke="#1722AD" opacity=".28"/>
+<path d="M270 350 392 679 623 335" stroke="#92FDFB"/>
+<path d="M430 347 603 683 766 327" stroke="url(#glass)"/>
+</g>
+<g fill="white"><circle cx="270" cy="350" r="68"/><circle cx="766" cy="327" r="68"/></g>
+</svg>
