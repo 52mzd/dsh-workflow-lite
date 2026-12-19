@@ -54,9 +54,11 @@ export function runPollMs(view: InstanceView | null): number {
 }
 
 export interface Runs {
-  /** 本会话的实例（新的在前）。 */
+  /** 列的是哪些：`session` = 本会话的；`all` = 全部会话的（侧边栏页面不绑会话，没有当前实例，也不能设）。 */
+  scope: 'session' | 'all'
+  /** 列着的实例（新的在前）。 */
   list: InstanceSummary[]
-  /** 本会话的当前实例。 */
+  /** 本会话的当前实例；列全部时没有。 */
   current: string | undefined
   /** 第一次拉完没有。 */
   loaded: boolean
@@ -78,6 +80,7 @@ export interface Runs {
   ): Promise<RunSaveResponse>
 }
 
+/** @param session - 只列这个会话的实例；不给列全部会话的。 */
 export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs {
   const [list, setList] = useState<InstanceSummary[]>([])
   const [current, setCurrent] = useState<string | undefined>(undefined)
@@ -86,7 +89,8 @@ export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs
   // 轮询、改完后的刷新、切换列表里的刷新会叠在一起：排成一条队，旧的回来晚了也盖不掉新的。
   const lister = useRefresher(
     {
-      fetch: (session: string) => rpc.call('run/list', { session }),
+      fetch: (session: string | undefined) =>
+        rpc.call('run/list', session === undefined ? {} : { session }),
       apply: (result) => {
         setList(result.instances)
         setCurrent(result.current)
@@ -99,10 +103,6 @@ export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs
     [rpc, session],
   )
   const refresh = useCallback(async (): Promise<void> => {
-    if (session === undefined) {
-      setLoaded(true)
-      return
-    }
     await lister.run(session)
   }, [lister, session])
 
@@ -166,7 +166,8 @@ export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs
     [rpc, session, refresh],
   )
 
-  return { list, current, loaded, refresh, bind, remove, all, setStatus }
+  const scope = session === undefined ? 'all' : 'session'
+  return { scope, list, current, loaded, refresh, bind, remove, all, setStatus }
 }
 
 // ─────────────────────────────────────────────────────────────

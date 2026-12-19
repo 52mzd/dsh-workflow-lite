@@ -12,6 +12,8 @@
  * @module @xiaoso/dsh-workflow-lite/host/pluginConfig
  */
 
+import { CONFIG_ROW_ID } from '../shared/identity.ts'
+import { isMirrorSetting, mirrorPrefix } from '../shared/remoteLink.ts'
 import { isListenHost } from '../shared/triggerHttp.ts'
 import {
   OUTPUT_LINES,
@@ -20,7 +22,6 @@ import {
   type PluginConfigValues,
   type PluginConfigView,
 } from '../shared/wire/config.ts'
-import { WORKFLOW_LITE_ROW_ID } from './config.ts'
 import { familyOf } from './triggers/shells.ts'
 
 /** 用到的那一小截设置服务（`@deepseek-ai/dsh-settings` 的 `SettingsForms`）。 */
@@ -94,7 +95,7 @@ export async function writePluginConfig(
     if (!isKey(key)) return invalid(`不认识的设置项 ${key}`)
     const problem = checkValue(key, value)
     if (problem !== null) return invalid(problem)
-    ops.push({ op: 'set', path: [key], value: key === 'dataDir' ? String(value).trim() : value })
+    ops.push({ op: 'set', path: [key], value: tidy(key, value) })
   }
   for (const key of write.reset ?? []) {
     if (!isKey(key)) return invalid(`不认识的设置项 ${key}`)
@@ -115,7 +116,7 @@ export async function writePluginConfig(
 
 /** 本插件那一行：id 对得上就是它；否则找字段正好是这几项的唯一一行。 */
 function ownRow(rows: readonly SettingsRow[]): SettingsRow | undefined {
-  const named = rows.find((row) => row.ns === WORKFLOW_LITE_ROW_ID)
+  const named = rows.find((row) => row.ns === CONFIG_ROW_ID)
   if (named !== undefined) return named
   const shaped = rows.filter((row) => {
     const value = asRecord(row.value)
@@ -130,6 +131,8 @@ function checkValue(key: PluginConfigKey, value: unknown): string | null {
       return typeof value === 'string' && value.trim() !== '' ? null : '数据目录不能为空'
     case 'installSkill':
       return typeof value === 'boolean' ? null : 'installSkill 要是开或关'
+    case 'sidebarEntry':
+      return typeof value === 'boolean' ? null : 'sidebarEntry 要是开或关'
     case 'maxNodes':
       return isInt(value, 1) ? null : '步骤数上限至少是 1'
     case 'saveDebounceMs':
@@ -152,7 +155,21 @@ function checkValue(key: PluginConfigKey, value: unknown): string | null {
       return typeof value === 'string' && (value === '' || shellPath(value))
         ? null
         : '默认 shell 要是 cmd、PowerShell、sh / bash / zsh 这类程序的完整路径'
+    case 'downloadMirror':
+      return typeof value === 'string' && isMirrorSetting(value.trim())
+        ? null
+        : '下载镜像要是一个 http 或 https 的地址前缀'
   }
+}
+
+/** 写进去之前理一理：数据目录去掉首尾空白，镜像前缀补上末尾的 `/`。 */
+function tidy(key: PluginConfigKey, value: unknown): unknown {
+  if (key === 'dataDir') return String(value).trim()
+  if (key === 'downloadMirror') {
+    const text = String(value).trim()
+    return text === '' || text === 'jsdelivr' ? text : (mirrorPrefix(text) ?? text)
+  }
+  return value
 }
 
 /** 一个 shell 程序的完整路径（在不在由选的时候查过，这里只看样子）。 */

@@ -11,11 +11,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Runs } from '../../src/client/app/useRuns.ts'
 import type { Workflow } from '../../src/client/app/useWorkflow.ts'
 import type { LocaleKey } from '../../src/client/i18n.ts'
-import type { WorkflowLiteRpc } from '../../src/client/rpc.ts'
 import type { FollowControl } from '../../src/client/ui/shell/followControls.ts'
 import { Launch, type LaunchProps } from '../../src/client/ui/shell/Launch.tsx'
 import { type LaunchInput, useLaunch } from '../../src/client/ui/shell/workflowView/useLaunch.ts'
 import type { WorkflowEntry } from '../../src/shared/types.ts'
+import { launchWhere } from '../support/launchWhere.ts'
 
 const t = (key: LocaleKey): string => key
 
@@ -30,8 +30,7 @@ const props = (control: FollowControl): LaunchProps => ({
   empty: false,
   blocked: 'launch.followOnly',
   starting: false,
-  session: 'session-a',
-  rows: [],
+  where: launchWhere({ kind: 'session', session: 'session-a' }),
   canCreate: false,
   newChoice: {},
   agents: vi.fn(async () => ({ presets: [], providers: [], failures: [], modelSelectable: null })),
@@ -88,10 +87,9 @@ describe('useLaunch：catalog 条目 → FollowControl 的映射', () => {
       return null
     }
     const input: LaunchInput = {
-      props: {
-        rpc: { call: vi.fn() } as unknown as WorkflowLiteRpc,
-        session: undefined,
-      },
+      rpc: { call: vi.fn() },
+      sessions: undefined,
+      where: launchWhere({ kind: 'page' }),
       t,
       wf: {
         state: { name: '演示任务', problems: [], doc: null },

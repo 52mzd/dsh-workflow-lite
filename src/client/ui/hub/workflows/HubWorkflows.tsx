@@ -10,8 +10,12 @@
  * 先改界面上的、再存，存不下就按主机重读一遍并提示。
  * 正在编辑的那张：动手前先把编辑页的改动写下去，切换之后编辑页按磁盘重新加载。
  *
- * 导入导出也在这一页：右栏换成导出（{@link HubExport}，标题栏「导出」）或导入（{@link HubImport}，
- * 左栏顶上「导入」，也可以直接把包拖到这一页上）。做完回到版本，顶上一句结果。
+ * 导出也在这一页：右栏换成导出（{@link HubExport}，标题栏「导出」），做完回到版本，顶上一句结果。
+ * 导入不在这一页，统一在「发现」页的「添加」；一张工作流都没有时给个按钮去那边（`onDiscover`）。
+ *
+ * 导入时记住了来源的（{@link useOrigins}）：进页面检查一次更新，左栏行上标「有更新」，
+ * 右栏标题下面是来源那一栏（{@link OriginBlock}），「查看更新」交给外面打开更新对话框；更新完（`updated`）
+ * 版本、来源跟上，这一页正开着就选中它、顶上一句结果。
  *
  * @module @xiaoso/dsh-workflow-lite/client/ui/hub/HubWorkflows
  */
@@ -20,12 +24,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { normalizeName } from '../../../../shared/naming.ts'
 import { normalizeTags, sameTag, type TagColor } from '../../../../shared/tags.ts'
 import type { WorkflowEntry } from '../../../../shared/types.ts'
+import type { HostAccess } from '../../../app/host.ts'
 import { hubCache, putHubSnapshot } from '../../../app/hubCache.ts'
 import { useListView } from '../../../app/listView.ts'
 import { useHubPick } from '../../../app/useHubPick.ts'
+import { useOrigins } from '../../../app/useOrigins.ts'
 import { primeVersions } from '../../../app/useVersions.ts'
 import type { T } from '../../../i18n.ts'
 import { resolveHubPick } from '../../../model/hubPick.ts'
+import type { PackScope } from '../../../model/pack.ts'
 import { claimRowKey, forgetRowKey, type RowKeys } from '../../../model/rowKeys.ts'
 import { matchesWords, searchWords } from '../../../model/search.ts'
 import { shortTime } from '../../../model/time.ts'
@@ -37,6 +44,7 @@ import {
 } from '../../../model/workflowList.ts'
 import { errorMessage, type WorkflowLiteRpc, withSession } from '../../../rpc.ts'
 import { deleteDesc } from '../../chrome/WorkflowRow.tsx'
+import { Callout } from '../../kit/Callout.tsx'
 import { cx } from '../../kit/cx.ts'
 import { Icon } from '../../kit/Icon.tsx'
 import { Skeleton } from '../../kit/Skeleton.tsx'
@@ -51,16 +59,14 @@ import { SwapScope } from '../../motion/swapScope.tsx'
 import { SwapText } from '../../motion/swapText.tsx'
 import { VersionList } from '../../versions/VersionList.tsx'
 import { DeleteButton } from '../DeleteButton.tsx'
-import { HubExport, type PackScope } from '../HubExport.tsx'
-import { HubImport } from '../HubImport.tsx'
+import { HubExport } from '../HubExport.tsx'
 import { HubSearch } from '../HubSearch.tsx'
 import hub from '../hub.module.css'
 import { keepShown } from '../list/keepShown.ts'
 import { ViewMenu } from '../list/ViewMenu.tsx'
-import { Callout } from '../PackRow.tsx'
-import css from '../pack.module.css'
+import type { UpdateDone } from '../remote/UpdateDialog.tsx'
 import { TitleEdit } from '../TitleEdit.tsx'
-import { useFileDrop } from '../useFileDrop.ts'
+import { OriginBlock } from './OriginBlock.tsx'
 import type { TagColors } from './TagMark.tsx'
 import { TagRow } from './Tags.tsx'
 import { WorkflowHead } from './WorkflowHead.tsx'
@@ -69,8 +75,8 @@ import detail from './workflowDetail.module.css'
 import { WORKFLOW_GLYPH } from './workflowGlyphs.ts'
 import { arrangeWorkflows, filterLabel, toggleTag, workflowSections } from './workflowView.tsx'
 
-/** 右栏现在是什么：版本（缺省）、导出选中那张、导入。 */
-type Pane = 'versions' | 'export' | 'import'
+/** 右栏现在是什么：版本（缺省）、导出选中那张。 */
+type Pane = 'versions' | 'export'
 
 export function HubWorkflows(props: {
   t: T
@@ -86,6 +92,16 @@ export function HubWorkflows(props: {
   start?: string | undefined
   /** 一进来就是导出 `current` 那张（画布顶栏的「导出」），不是版本。 */
   startExport?: boolean
+  /** 别的页要选中的一张（「发现」页点了「已导入」；`seq` 变了算新的一次）。 */
+  reveal?: { name: string; seq: number } | null
+  /** 导出页「发布到文件夹」挑文件夹用。 */
+  host?: HostAccess
+  /** 打开更新对话框。 */
+  onUpdate(workflow: string): void
+  /** 到「发现」页（一张工作流都没有时的「去发现」）。 */
+  onDiscover(): void
+  /** 最近一次从来源更新的结果。 */
+  updated?: UpdateDone | null
   /** 正开着的那张切了版本：编辑页按磁盘重新加载。 */
   onReload(): void
   onOpen(name: string): void
@@ -118,8 +134,8 @@ export function HubWorkflows(props: {
   /** 按标签筛：挑了哪几个（只在这一次打开里记着）。 */
   const [tagFilter, setTagFilter] = useState<string[]>([])
   const [pane, setPane] = useState<Pane>(props.startExport === true ? 'export' : 'versions')
-  /** 拖到页面上的包（交给导入页）。 */
-  const [dropped, setDropped] = useState<File | null>(null)
+  /** 从来源更新完加一：右栏的版本列表原地重读。 */
+  const [versionsReload, setVersionsReload] = useState(0)
   /** 导入导出做完的那句结果。 */
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -154,7 +170,7 @@ export function HubWorkflows(props: {
         setWorkflows((previous) => previous ?? [])
       }
     },
-    [rpc, props.session, setImmediateWorkflow],
+    [rpc, props.session, props.scope.cwd, setImmediateWorkflow],
   )
   useEffect(() => {
     if (!active) return
@@ -238,14 +254,46 @@ export function HubWorkflows(props: {
     return true
   }
 
-  const openImport = (file: File | null): void => {
-    setNotice(null)
-    setDropped(file)
-    setPane('import')
+  const origins = useOrigins(
+    rpc,
+    active,
+    // 名字和各自的版本信号：改名、删掉、新建，或切版本、存版本、改了内容，来源那几行（「当前用」）都跟上。
+    workflows === null
+      ? null
+      : workflows
+          .filter((entry) => entry.readonly !== true)
+          .map((entry) => `${entry.name}\t${versionSignal(entry)}`)
+          .sort()
+          .join('\n'),
+    (text) => noticeRef.current(text, 'error'),
+  )
+  const checkAll = async (): Promise<void> => {
+    const checked = await origins.check()
+    if (checked !== null && !checked.some((origin) => origin.state === 'update')) {
+      noticeRef.current(t('org.checkedNone'))
+    }
   }
+  // 「发现」页点了「已导入」：选中它、回到版本。
+  const reveal = props.reveal ?? null
+  useEffect(() => {
+    if (reveal === null) return
+    setNotice(null)
+    setPane('versions')
+    setImmediateWorkflow(reveal.name)
+  }, [reveal?.seq])
+  // 从来源更新完：版本、目录、来源跟上；这一页正开着就选中它、顶上一句结果。
+  const updated = props.updated ?? null
+  useEffect(() => {
+    if (updated === null) return
+    setVersionsReload((n) => n + 1)
+    void load()
+    origins.reload()
+    if (!active) return
+    setPane('versions')
+    setImmediateWorkflow(updated.workflow)
+    setNotice(updated.text)
+  }, [updated?.seq])
 
-  // 把包拖到这一页上：直接进导入（宿主那层「拖动到此处即可添加」不弹，见 useFileDrop）。
-  const dragging = useFileDrop(openImport, active)
   // 顶上的结果条收掉：条在原地淡出，下面的版本列表滑上来；新出现的从左边浮入。
   const detailRef = useResizeFlip({ exit: true, enter: true })
   const paneMotion = usePaneTransition()
@@ -301,14 +349,13 @@ export function HubWorkflows(props: {
         prime: () => {
           const ctx = pickCtx.current
           const target = ctx.visible.find((entry) => entry.name === name)
-          return target === undefined || target === ctx.selected
+          return target === undefined || target === ctx.selected || target.readonly === true
             ? null
             : primeVersions(ctx.rpc, name, versionSignal(target))
         },
         onCommit: () => {
           markSwap()
           setNotice(null)
-          setDropped(null)
           setPane('versions')
         },
       })
@@ -320,43 +367,9 @@ export function HubWorkflows(props: {
     return <Skeleton label={t('hub.loading')} />
   }
 
-  const importPane = (
-    <HubImport
-      t={t}
-      rpc={rpc}
-      scope={props.scope}
-      file={dropped}
-      over={dragging}
-      taken={new Set(workflows.map((entry) => entry.name.toLowerCase()))}
-      current={current}
-      flush={props.flush}
-      onBack={() => {
-        setDropped(null)
-        setPane('versions')
-      }}
-      onDone={(name, text, reload) => {
-        setDropped(null)
-        setPane('versions')
-        selection.setImmediate(name)
-        setNotice(text)
-        if (reload) props.onReload()
-        void load()
-        props.onChanged()
-      }}
-    />
-  )
-
   if (workflows.length === 0) {
-    if (pane === 'import') {
-      return (
-        <div className={cx(hub.wfPage, dragging && css.dropping)} data-wl-file-drop="">
-          <div className={hub.side} />
-          {importPane}
-        </div>
-      )
-    }
     return (
-      <div className={cx(hub.empty, dragging && css.dropping)} data-wl-file-drop="">
+      <div className={hub.empty}>
         <span className={hub.emptyIcon}>
           <Icon name="folder" size={20} />
         </span>
@@ -364,12 +377,11 @@ export function HubWorkflows(props: {
         <button
           type="button"
           className={cx(ui.btn, ui.small, ui.soft)}
-          data-wl-tip={t('pack.importTip')}
-          data-testid="wl-hub-wf-import"
-          onClick={() => openImport(null)}
+          data-testid="wl-hub-wf-discover"
+          onClick={props.onDiscover}
         >
-          <Icon name="upload" size={14} />
-          {t('pack.import')}
+          <Icon name="compass" size={14} />
+          {t('hub.wfGoDiscover')}
         </button>
       </div>
     )
@@ -383,14 +395,19 @@ export function HubWorkflows(props: {
   }
   const filtered = view.show !== 'all' || filterTags.length > 0
   // 画布上正开着的还没落盘（没在列表里）：不拿别的一张顶替去导出，停在版本。
-  const shown = pane === 'export' && selected?.name !== selection.committed ? 'versions' : pane
+  const shown =
+    pane === 'export' && (selected?.name !== selection.committed || selected?.readonly === true)
+      ? 'versions'
+      : pane
   /** 改过名的沿用旧键：右栏的键用它，改名不算换了一张（不重新入场、版本列表不清空）。 */
   const keyOf = (name: string): string => rowKeys.current.get(name) ?? name
   const detailKey = selected === undefined ? '' : keyOf(selected.name)
   // 正开着的那张改名时，编辑页先换成新名字、目录后到：按键比，中间那一下不当成别的一张。
   const editing = selected !== undefined && current !== null && keyOf(current) === detailKey
+  const origin =
+    selected === undefined ? undefined : origins.byName.get(selected.name.toLowerCase())
   return (
-    <div className={cx(hub.wfPage, dragging && css.dropping)} data-wl-file-drop="">
+    <div className={hub.wfPage}>
       <div className={hub.side}>
         <HubSearch
           t={t}
@@ -422,17 +439,23 @@ export function HubWorkflows(props: {
             />
           }
         >
-          <button
-            type="button"
-            className={cx(ui.btn, ui.icon, ui.small)}
-            aria-pressed={pane === 'import'}
-            aria-label={t('pack.import')}
-            data-wl-tip={t('pack.importTip')}
-            data-testid="wl-hub-wf-import"
-            onClick={() => openImport(null)}
-          >
-            <Icon name="upload" size={15} />
-          </button>
+          {origins.byName.size > 0 && (
+            <button
+              type="button"
+              className={cx(ui.btn, ui.icon, ui.small)}
+              disabled={origins.checking !== null}
+              aria-label={t('org.checkAll')}
+              data-wl-tip={t('org.checkAll')}
+              data-testid="wl-hub-wf-check"
+              onClick={() => void checkAll()}
+            >
+              {origins.checking === '*' ? (
+                <span className={hub.spinner} />
+              ) : (
+                <Icon name="reload" size={15} />
+              )}
+            </button>
+          )}
         </HubSearch>
         <WorkflowList
           t={t}
@@ -445,14 +468,13 @@ export function HubWorkflows(props: {
           current={current}
           catalog={catalog}
           colors={tagColors}
+          origins={origins.byName}
           renameTag={renameTag}
           deleteTag={deleteTag}
           onPick={onPickWorkflow}
         />
       </div>
-      {shown === 'import' ? (
-        importPane
-      ) : selected === undefined ? (
+      {selected === undefined ? (
         <div className={hub.empty}>
           <span className={hub.emptyIcon}>
             <Icon name="search" size={20} />
@@ -491,6 +513,7 @@ export function HubWorkflows(props: {
                 rpc={rpc}
                 name={selected.name}
                 scope={props.scope}
+                host={props.host}
                 onBack={() => returnToVersions(null)}
                 onDone={returnToVersions}
               />
@@ -510,6 +533,19 @@ export function HubWorkflows(props: {
                     colors={tagColors}
                     editing={editing}
                     detailKey={detailKey}
+                    versionsReload={versionsReload}
+                    originBlock={
+                      origin !== undefined && (
+                        <OriginBlock
+                          key={`origin:${origin.workflow}`}
+                          t={t}
+                          rpc={rpc}
+                          origin={origin}
+                          origins={origins}
+                          onView={() => props.onUpdate(origin.workflow)}
+                        />
+                      )
+                    }
                     notice={notice}
                     onCloseNotice={() => setNotice(null)}
                     onRename={rename}
@@ -572,6 +608,9 @@ export function WorkflowDetail(props: {
   editing: boolean
   /** 改名前后不变的身份（版本列表的键）。 */
   detailKey: string
+  /** 文件图的来源卡片和更新后触发版本重读的序号。 */
+  originBlock?: React.ReactNode
+  versionsReload?: number
   notice: string | null
   onCloseNotice(): void
   onRename(from: string, to: string): Promise<boolean>
@@ -695,7 +734,8 @@ export function WorkflowDetail(props: {
           </>
         }
       />
-      {props.notice !== null && (
+      {!derived && props.originBlock}
+      {!derived && props.notice !== null && (
         <Callout
           tone="ok"
           testId="wl-pack-notice"
@@ -714,6 +754,7 @@ export function WorkflowDetail(props: {
           name={entry.name}
           subject={props.detailKey}
           signal={versionSignal(entry)}
+          reload={props.versionsReload ?? 0}
           {...(props.before === undefined ? {} : { before: props.before })}
           onRestored={props.onRestored}
           onChanged={props.onChanged}

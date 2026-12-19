@@ -16,13 +16,21 @@ import type {
   PackSkillPreview,
   PackTriggerGap,
   PackTriggerPreview,
+  PackVersionPick,
 } from '../../shared/pack.ts'
 import { defaultMemoryAction, importTriggerGaps } from '../../shared/pack.ts'
 import { isMemoryPath } from '../../shared/pathVars.ts'
 import type { SkillExisting, SkillPreviewResponse } from '../../shared/skillPack.ts'
 import type { ResourceKind, VersionEntry } from '../../shared/types.ts'
 import type { T } from '../i18n.ts'
+import { importPlan } from './importPlan.ts'
 import { permissionName, presetName } from './sessionChoice.ts'
+
+/** 导入导出时站在哪个会话、哪个工作区（盘点 skill、装到哪）。 */
+export interface PackScope {
+  cwd?: string
+  session?: string
+}
 
 /** 导出默认带哪些版本：和现在一样的那版；没有就最新的那版。 */
 export function defaultVersions(list: readonly VersionEntry[]): number[] {
@@ -195,6 +203,10 @@ export interface ImportChoice {
   memories: Record<string, PackMemoryAction>
   /** 用户想打开的卡片；HTTP 地址是否可用随导入方式变化。 */
   enable: readonly string[]
+  /** 记住来源（预览里有能记住的来源时才有用），缺省记住。 */
+  remember: boolean
+  /** 导入哪几版，缺省只要最新。 */
+  versions: PackVersionPick
 }
 
 export function defaultImportChoice(preview: PackImportPreview): ImportChoice {
@@ -209,6 +221,8 @@ export function defaultImportChoice(preview: PackImportPreview): ImportChoice {
     enable: (preview.triggers?.cards ?? [])
       .filter((card) => card.enabled && card.gaps.every((gap) => gap.kind === 'hook'))
       .map((card) => card.node),
+    remember: true,
+    versions: 'latest',
   }
 }
 
@@ -261,9 +275,29 @@ export function memoryActionOf(
   return choice.memories[memory.id] ?? defaultMemoryAction(memory)
 }
 
-export function actionOf(choice: ImportChoice, skill: PackSkillPreview): PackSkillAction {
-  const picked = choice.skills[skill.name] ?? defaultSkillAction(skill)
+/** 挑的处理方式；没挑的、或挑的不合这个 skill 的（比如覆盖不了），退回缺省。 */
+export function skillAction(
+  picks: Readonly<Record<string, PackSkillAction>>,
+  skill: PackSkillPreview,
+): PackSkillAction {
+  const picked = picks[skill.name] ?? defaultSkillAction(skill)
   return skillChoices(skill).includes(picked) ? picked : defaultSkillAction(skill)
+}
+
+/** 每个 skill 最后怎么办（交给主机的那一份）。 */
+export function skillPicks(
+  skills: readonly PackSkillPreview[],
+  picks: Readonly<Record<string, PackSkillAction>>,
+): Record<string, PackSkillAction> {
+  return Object.fromEntries(skills.map((skill) => [skill.name, skillAction(picks, skill)]))
+}
+
+/** 有没有要往 skill 目录里写的（要写就得先勾确认）。 */
+export function writesSkills(
+  skills: readonly PackSkillPreview[],
+  picks: Readonly<Record<string, PackSkillAction>>,
+): boolean {
+  return skills.some((skill) => skillAction(picks, skill) !== 'skip')
 }
 
 /** 确认卡上的汇总。 */
@@ -280,14 +314,14 @@ export function importSummary(preview: PackImportPreview, choice: ImportChoice):
   let skills = 0
   let overwrite = 0
   for (const skill of preview.skills) {
-    const action = actionOf(choice, skill)
+    const action = skillAction(choice.skills, skill)
     if (action === 'skip') continue
     skills += 1
     if (action === 'overwrite') overwrite += 1
   }
   const kept = choice.mode === 'merge' && choice.assets === 'local' ? preview.clashes.length : 0
   return {
-    versions: preview.versions.length,
+    versions: importPlan(preview, choice, null).writes,
     assets: preview.assets.length - kept,
     skills,
     overwrite,
@@ -298,16 +332,15 @@ export function importSummary(preview: PackImportPreview, choice: ImportChoice):
 export function applyRequest(
   preview: PackImportPreview,
   choice: ImportChoice,
-  scope: { cwd?: string; session?: string },
+  scope: PackScope,
 ): PackApplyRequest {
   return {
     token: preview.token,
     mode: choice.mode,
     name: choice.mode === 'merge' ? preview.name : choice.name.trim(),
     assets: choice.assets,
-    skills: Object.fromEntries(
-      preview.skills.map((skill) => [skill.name, actionOf(choice, skill)]),
-    ),
+    versions: choice.versions,
+    skills: skillPicks(preview.skills, choice.skills),
     memories: Object.fromEntries(
       preview.memories
         .filter((memory) => memory.exists)
@@ -324,6 +357,7 @@ export function applyRequest(
             .filter((row) => row.checked)
             .map(({ card }) => card.node),
         }),
+    ...(preview.origin !== undefined && choice.remember ? { remember: true } : {}),
     ...scope,
   }
 }

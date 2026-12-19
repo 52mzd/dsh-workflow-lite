@@ -8,7 +8,7 @@
  * @module @xiaoso/dsh-workflow-lite/client/ui/shell/WorkflowView
  */
 
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { resolveSessionChoice } from '../../../shared/sessionChoice.ts'
@@ -22,6 +22,7 @@ import { useShowPrefs } from '../../app/showPrefs.ts'
 import { useRuns } from '../../app/useRuns.ts'
 import { useWorkflow, type Workflow } from '../../app/useWorkflow.ts'
 import { useWorkflowTriggerMarks } from '../../app/useWorkflowTriggerMarks.ts'
+import { placeSession, useStablePlace, type ViewPlace } from '../../app/viewPlace.ts'
 import type { NS, T } from '../../i18n.ts'
 import { isDirty } from '../../model/editor.ts'
 import { STARTERS } from '../../model/library.ts'
@@ -78,6 +79,7 @@ import { useStepEdit } from './workflowView/useStepEdit.ts'
 import { useTriggerScene } from './workflowView/useTriggerScene.ts'
 import { useViewport } from './workflowView/useViewport.ts'
 import { useViewTheme } from './workflowView/useViewTheme.ts'
+import { useWhere } from './workflowView/useWhere.ts'
 
 /** 弹窗层的类：视图根的类（主题变量、通用规则）加上贴着视图根的定位。 */
 const LAYER_CLASS = cx(css.root, css.layer)
@@ -85,18 +87,16 @@ const LAYER_CLASS = cx(css.root, css.layer)
 /** 客户端入口注入的业务面。 */
 export interface WorkflowViewInjected {
   rpc: WorkflowLiteRpc
-  /** 这个 tab 所在的会话。 */
-  sessionId?: string
+  /** 挂在哪：会话页的 tab（绑着那个会话）或 DSH 左侧边栏打开的页面。 */
+  place: ViewPlace
   /** 会话列表与发消息（「执行」用）；宿主缺相应服务时不给。 */
   sessions?: SessionBridge
   /** 用系统程序打开文件；宿主没有桌面能力时不给。 */
   desktop?: Desktop
 }
 
-/** 槽位给这个组件的完整 props。 */
-export type WorkflowViewProps = PropsRuntime<'conversation.view'> &
-  PropsLocale<typeof NS> &
-  WorkflowViewInjected
+/** 槽位给这个组件的 props（会话页的 tab 和侧边栏页面都只用到这些）。 */
+export type WorkflowViewProps = PropsLocale<typeof NS> & WorkflowViewInjected
 
 /** 模板编辑的画布层：切工作流时点不了（上面盖着幕布，见 useCanvasSwitch）；内容没来先透明；卸载时立刻收掉遗留盖层。 */
 function CanvasLayer(props: {
@@ -115,7 +115,7 @@ function CanvasLayer(props: {
       ref={ref}
       className={frame.canvas}
       data-hidden={props.hidden || undefined}
-      {...(props.busy ? { inert: '' } : {})}
+      inert={props.busy}
     >
       {props.children}
     </div>
@@ -132,7 +132,7 @@ export function WorkflowView(props: WorkflowViewProps): React.JSX.Element {
           <Shell
             rpc={props.rpc}
             t={props.t as T}
-            session={props.sessionId}
+            place={props.place}
             {...(props.sessions === undefined ? {} : { sessions: props.sessions })}
             {...(props.desktop === undefined ? {} : { desktop: props.desktop })}
           />
@@ -145,18 +145,28 @@ export function WorkflowView(props: WorkflowViewProps): React.JSX.Element {
 function Shell(props: {
   rpc: WorkflowLiteRpc
   t: T
-  session: string | undefined
+  place: ViewPlace
   sessions?: SessionBridge
   desktop?: Desktop
 }): React.JSX.Element {
   const { t } = props
   /** 开着弹窗时视图被盖住：背后的动画停下、轮询不问（见 kit/viewCover.ts）。 */
   const [covered, cover] = useCoverCount()
-  /** 这个会话上次在这个 tab 里看的（进来时接着看，见 sessionPick.ts）。 */
-  const [pick] = useState(() => readSessionPick(props.session))
-  const wf = useWorkflow(props.rpc, t, pick?.workflow, props.session)
+  const place = useStablePlace(props.place)
+  /** 这里上次看的（进来时接着看，见 sessionPick.ts）。 */
+  const [pick] = useState(() => readSessionPick(place))
+  const wf = useWorkflow(props.rpc, t, pick?.workflow, placeSession(place))
   const { state, analysis } = wf
-  const runs = useRuns(props.rpc, props.session)
+  const where = useWhere({
+    place,
+    rpc: props.rpc,
+    sessions: props.sessions,
+    desktop: props.desktop,
+    workflow: state.name,
+  })
+  const { session, host } = where
+  /** 会话页 tab 列本会话的实例，侧边栏页面列全部。 */
+  const runs = useRuns(props.rpc, session)
   const triggerMarks = useWorkflowTriggerMarks(props.rpc)
   /** 正在看的工作流实例；`null` = 模板编辑。 */
   const [runId, setRunId] = useState<string | null>(null)
@@ -219,12 +229,12 @@ function Shell(props: {
   // 记下这个会话在看什么（下次进来接着看）；恢复完之前不记。工作流还没开出来时留着上次记的那张。
   useEffect(() => {
     if (!restored) return
-    const workflow = state.name ?? readSessionPick(props.session)?.workflow
-    writeSessionPick(props.session, {
+    const workflow = state.name ?? readSessionPick(place)?.workflow
+    writeSessionPick(place, {
       ...(workflow === undefined ? {} : { workflow }),
       ...(runId === null ? {} : { run: runId }),
     })
-  }, [restored, props.session, state.name, runId])
+  }, [restored, place, state.name, runId])
   const openRun = useCallback((id: string, node?: string): void => {
     setFreshRun(null)
     setRunId(id)
@@ -257,18 +267,25 @@ function Shell(props: {
     void wf.create()
   }, [wf])
   const {
-    sessionRows,
     starting,
     launchBlocked,
-    sessionCwd,
-    host,
+    follow,
     canCreate,
     startRun,
     asking,
     setAsking,
     lastAnswers,
     launch,
-  } = useLaunch({ props, t, wf, runs, openRun, seenCurrent })
+  } = useLaunch({
+    rpc: props.rpc,
+    sessions: props.sessions,
+    where,
+    t,
+    wf,
+    runs,
+    openRun,
+    seenCurrent,
+  })
 
   const { docRef, textView, setTextView, latestOpen, setLatestOpen, canvasDisplay } =
     useCanvasDisplay({
@@ -385,9 +402,7 @@ function Shell(props: {
     t,
     rpc: props.rpc,
     wf,
-    session: props.session,
-    sessionRows,
-    sessionCwd,
+    where,
     select,
     openRun,
     openSession,
@@ -445,10 +460,7 @@ function Shell(props: {
 
   const doc = state.doc
   const newChoice = useMemo(() => resolveSessionChoice(undefined, doc?.settings), [doc?.settings])
-  const agents = useCallback(
-    () => agentCatalog(props.rpc, props.session),
-    [props.rpc, props.session],
-  )
+  const agents = useCallback(() => agentCatalog(props.rpc, session), [props.rpc, session])
   const catalog = useDocCatalog(agents, doc)
   const readMcp = useCallback(() => props.rpc.call('host/mcpServers', {}), [props.rpc])
   const mcp = useDocMcp(readMcp, doc)
@@ -457,9 +469,8 @@ function Shell(props: {
     t,
     rpc: props.rpc,
     wf,
-    session: props.session,
     sessions: props.sessions,
-    cwd: sessionCwd,
+    where,
     canCreate,
     problems: withHostProblems(state.problems, hostProblems),
   })
@@ -480,15 +491,12 @@ function Shell(props: {
     <HubLayer
       t={t}
       rpc={props.rpc}
-      host={host}
-      session={props.session}
-      sessionRows={sessionRows}
+      where={where}
       sessionsReady={props.sessions?.available() === true}
       runs={runs}
       openRun={openRun}
       openSession={openSession}
       wf={wf}
-      sessionCwd={sessionCwd}
       hubFocus={hubFocus}
       onClose={() => setHubOpen(false)}
       openTemplate={openTemplate}
@@ -510,7 +518,7 @@ function Shell(props: {
         data-panel={panelOpen ? 'open' : 'closed'}
         data-mode={runId === null ? 'template' : 'run'}
         data-booting={booting ? 'true' : undefined}
-        data-session={props.session}
+        data-session={session}
         data-covered={covered ? '' : undefined}
         role="region"
         aria-label={t('tab.label')}
@@ -524,7 +532,7 @@ function Shell(props: {
                   <RunView
                     t={t}
                     rpc={props.rpc}
-                    session={props.session}
+                    session={session}
                     id={runId}
                     focusStep={runStep}
                     runs={runs}
@@ -695,9 +703,8 @@ function Shell(props: {
                     t={t}
                     rpc={props.rpc}
                     desktop={props.desktop}
-                    session={props.session}
+                    where={where}
                     wf={wf}
-                    host={host}
                     memoryPick={memoryPick}
                     textView={textView}
                     setTextView={setTextView}
@@ -714,11 +721,9 @@ function Shell(props: {
                     asking={asking}
                     setAsking={setAsking}
                     lastAnswers={lastAnswers}
-                    sessionRows={sessionRows}
                     startRun={startRun}
                     planOpen={planOpen}
                     setPlanOpen={setPlanOpen}
-                    sessionCwd={sessionCwd}
                     locate={locate}
                     focusCanvas={focusCanvas}
                   />
@@ -776,12 +781,12 @@ function Shell(props: {
                   launch={{
                     blocked: launchBlocked,
                     starting,
-                    session: props.session,
-                    rows: sessionRows,
+                    where,
                     canCreate,
                     newChoice,
                     agents,
                     onRun: launch,
+                    follow,
                   }}
                   hostProblems={hostProblems}
                   fixIssues={fixIssues}

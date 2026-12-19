@@ -23,3 +23,29 @@
   font-size: var(--wl-fs-meta);
   font-weight: 600;
 }
+
+/*
+ * 名字后面的来源标记：有更新（主色，带个点）、来源读不到 / 撤下了（警示色）。
+ * 窄栏里名字优先：标记先缩（缩得比名字快得多），字省略、悬停看全文，最窄留出点和一点字。
+ */
+/* 底色、字色是 hub.tag（读不到 / 撤下了用 warn）；这里只管缩放。 */
+.origin {
+  flex: 0 1000 auto;
+  gap: 4px;
+  min-width: 22px;
+  overflow: hidden;
+}
+
+.originText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.originDot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}

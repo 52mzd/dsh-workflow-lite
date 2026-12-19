@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  actionOf,
   applyRequest,
   categoryItems,
   categoryOf,
@@ -13,6 +12,7 @@ import {
   leftAbsolute,
   memoryActionOf,
   packedBytes,
+  skillAction,
   skillChoices,
   skillDestination,
   toBase64,
@@ -169,22 +169,22 @@ describe('导出', () => {
 })
 
 describe('导入', () => {
-  it('skillChoices / actionOf（不可覆盖回落） / skillDestination', () => {
+  it('skillChoices / skillAction（不可覆盖回落） / skillDestination', () => {
     expect(skillChoices(skill('new'))).toEqual(['install', 'skip'])
     expect(skillChoices(skill('same'))).toEqual(['skip'])
     expect(skillChoices(skill('different'))).toEqual(['skip', 'overwrite', 'rename'])
     expect(skillChoices(skill('different', false))).toEqual(['skip', 'rename'])
 
     const choice = defaultImportChoice(preview)
-    expect(choice).toMatchObject({ mode: 'new', name: 'w-2', assets: 'local' })
-    expect(preview.skills.map((e) => actionOf(choice, e))).toEqual([
+    expect(choice).toMatchObject({ mode: 'new', name: 'w-2', assets: 'local', versions: 'latest' })
+    expect(preview.skills.map((e) => skillAction(choice.skills, e))).toEqual([
       'install',
       'skip',
       'skip',
       'skip',
     ])
     const odd = { ...choice, skills: { 'k-different': 'overwrite' as const } }
-    expect(actionOf(odd, skill('different', false))).toBe('skip')
+    expect(skillAction(odd.skills, skill('different', false))).toBe('skip')
 
     expect(skillDestination(preview, skill('new'), 'install')).toBe('/h/.agents/skills/k-new')
     expect(skillDestination(preview, skill('different'), 'rename')).toBe(
@@ -222,9 +222,9 @@ describe('导入', () => {
   it('记忆导入策略（create/use/copy）、importSummary 与 applyRequest', () => {
     const choice = defaultImportChoice(preview)
     expect(preview.memories.map((e) => memoryActionOf(choice, e))).toEqual(['create', 'use'])
-    expect(memoryActionOf(choice, { ...preview.memories[1]!, files: 1 })).toBe('copy')
+    expect(memoryActionOf(choice, { ...preview.memories[1], files: 1 })).toBe('copy')
     expect(
-      memoryActionOf({ ...choice, memories: { 'w-review': 'copy' } }, preview.memories[1]!),
+      memoryActionOf({ ...choice, memories: { 'w-review': 'copy' } }, preview.memories[1]),
     ).toBe('copy')
     expect(applyRequest(preview, choice, {}).memories).toEqual({ 'w-review': 'use' })
 
@@ -235,7 +235,10 @@ describe('导入', () => {
       skills: { 'k-different': 'overwrite' as const },
       memories: { 'w-review': 'copy' as const },
       enable: ['tick'],
+      remember: false,
+      versions: 'all' as const,
     }
+    expect(importSummary(preview, { ...custom, versions: 'latest' }).versions).toBe(1)
     expect(importSummary(preview, custom)).toEqual({
       versions: 2,
       assets: 1,
@@ -250,6 +253,7 @@ describe('导入', () => {
       skills: { 'k-new': 'install', 'k-same': 'skip', 'k-different': 'overwrite', 'k-far': 'skip' },
       memories: { 'w-review': 'copy' },
       enable: ['tick'],
+      versions: 'all',
       session: 's',
     })
   })

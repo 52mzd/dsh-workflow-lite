@@ -9,12 +9,12 @@ import {
   type LaunchControlProps,
   launchControlProps,
 } from '../../src/client/ui/shell/launchProps.ts'
+import { launchWhere } from '../support/launchWhere.ts'
 
 const make = (): LaunchControlProps => ({
   blocked: 'launch.followOnly',
   starting: false,
-  session: 'session-a',
-  rows: [],
+  where: launchWhere({ kind: 'session', session: 'session-a' }),
   canCreate: false,
   newChoice: {},
   agents: vi.fn(async () => ({ presets: [], providers: [], failures: [], modelSelectable: null })),
@@ -27,6 +27,7 @@ describe('launchControlProps', () => {
     const launch = make()
     const props = launchControlProps(launch)
     expect(props.follow).toBe(launch.follow)
+    expect(props.where).toBe(launch.where)
     expect(props.blocked).toBe('launch.followOnly')
     expect(props.onRun).toBe(launch.onRun)
     expect(props.agents).toBe(launch.agents)

@@ -28,8 +28,8 @@ import { FadeMark } from '../motion/marks.tsx'
 import { SwapText } from '../motion/swapText.tsx'
 import run from '../run/run.module.css'
 import { ModePill, type ShowControlsProps } from '../show/ShowControls.tsx'
-import { Launch, type LaunchProps } from './Launch.tsx'
-import { launchControlProps } from './launchProps.ts'
+import { Launch } from './Launch.tsx'
+import { type LaunchControlProps, launchControlProps } from './launchProps.ts'
 import { WorkflowSwitcher } from './WorkflowSwitcher.tsx'
 
 export const NO_SLOTS: TopSlots = { trigger: null, left: null, mode: null, right: null }
@@ -49,18 +49,7 @@ export interface TopBarProps {
   onLocate(nodeId: string): void
   onPreview(): void
   /** 「执行」那一半要的东西。 */
-  launch: Pick<
-    LaunchProps,
-    | 'blocked'
-    | 'starting'
-    | 'session'
-    | 'rows'
-    | 'canCreate'
-    | 'newChoice'
-    | 'agents'
-    | 'onRun'
-    | 'follow'
-  >
+  launch: LaunchControlProps
   onSettings(): void
   /** 打开这张工作流的版本。 */
   onVersions(): void
@@ -252,11 +241,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
       {inRun && <span ref={props.slotRefs.right} style={{ display: 'contents' }} />}
 
       {ready && !inRun && (
-        <div
-          className={css.right}
-          data-busy={loading || undefined}
-          {...(loading ? { inert: '' } : {})}
-        >
+        <div className={css.right} data-busy={loading || undefined} inert={loading}>
           <ToolsPill
             showing={showing}
             issues={

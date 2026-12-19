@@ -133,7 +133,12 @@
   width: 320px;
 }
 
-/* 新建会话：缺省的去处，图标用主色点一下。 */
+/* 新建会话：缺省的去处，图标用主色点一下；和下面的搜索框之间留一点空（不画分隔线，搜索框自带底色）。 */
+.picker .newSession {
+  margin-bottom: 4px;
+}
+
+/* 新建会话的图标。 */
 .picker .newSession svg {
   flex: none;
   color: var(--wl-accent-text);

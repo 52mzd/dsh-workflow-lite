@@ -1,6 +1,6 @@
 /**
  * dsh-workflow-lite — 工作流中心「设置」页：最上面是外观（配色主题，点了就换），
- * 下面是插件自己的几项设置，分「存储 / 画布 / 模型 / 触发」四组。
+ * 下面是插件自己的几项设置，分「入口 / 存储 / 画布 / 模型 / 触发 / 导入与更新」六组。
  *
  * - 改在草稿上，底下浮出一条「有 N 处改动还没保存 · 放弃 · 保存」，点保存才写；
  *   数据目录这种改错了很麻烦的东西，不能一敲字就生效。
@@ -17,6 +17,7 @@ import { type PluginConfigKey, RESTART_CONFIG_KEYS } from '../../../shared/wire/
 import { createShellAccess } from '../../app/shells.ts'
 import type { ConfigDraft, PluginConfigState } from '../../app/usePluginConfig.ts'
 import {
+  type BooleanKey,
   LABEL,
   type NumberKey,
   numberRange,
@@ -35,6 +36,7 @@ import hub from './hub.module.css'
 import css from './hubSettings.module.css'
 import { ListenHostSelect } from './ListenHostSelect.tsx'
 import { ListenStatus } from './ListenStatus.tsx'
+import { MirrorSelect } from './remote/MirrorSelect.tsx'
 import { ThemePicker } from './ThemePicker.tsx'
 
 const DESC: Record<PluginConfigKey, LocaleKey> = {
@@ -47,6 +49,8 @@ const DESC: Record<PluginConfigKey, LocaleKey> = {
   triggerHost: 'cfg.triggerHostDesc',
   triggerShell: 'cfg.triggerShellDesc',
   triggerOutputLines: 'cfg.triggerOutputLinesDesc',
+  downloadMirror: 'cfg.downloadMirrorDesc',
+  sidebarEntry: 'cfg.sidebarEntryDesc',
 }
 
 const ICON: Record<PluginConfigKey, IconName> = {
@@ -59,6 +63,8 @@ const ICON: Record<PluginConfigKey, IconName> = {
   triggerHost: 'globe',
   triggerShell: 'terminal',
   triggerOutputLines: 'rows',
+  downloadMirror: 'download',
+  sidebarEntry: 'panel',
 }
 
 /** 从链接进来时直接滚到的那一组。 */
@@ -118,6 +124,12 @@ export function HubSettings(props: {
         )}
         <ThemePicker t={t} />
 
+        <Group title={t('cfg.groupEntry')}>
+          <Row {...field} name="sidebarEntry">
+            <Toggle {...field} name="sidebarEntry" />
+          </Row>
+        </Group>
+
         <Group title={t('cfg.groupStorage')}>
           <Row {...field} name="dataDir" wide>
             <input
@@ -154,18 +166,7 @@ export function HubSettings(props: {
             <NumberInput {...field} name="maxResultBytes" unit={t('cfg.kb')} />
           </Row>
           <Row {...field} name="installSkill">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={draft.installSkill}
-              aria-label={t('cfg.skill')}
-              className={ui.switch}
-              disabled={locked}
-              data-testid="wl-cfg-installSkill"
-              onClick={() => state.edit('installSkill', !draft.installSkill)}
-            >
-              <span className={ui.knob} />
-            </button>
+            <Toggle {...field} name="installSkill" />
           </Row>
         </Group>
 
@@ -199,6 +200,18 @@ export function HubSettings(props: {
             <NumberInput {...field} name="triggerPort" />
           </Row>
           <ListenStatus t={t} rpc={props.rpc} />
+        </Group>
+
+        <Group title={t('cfg.groupImport')}>
+          <Row {...field} name="downloadMirror">
+            <MirrorSelect
+              t={t}
+              value={draft.downloadMirror}
+              locked={locked}
+              error={state.errors.downloadMirror}
+              onChange={(value) => state.edit('downloadMirror', value)}
+            />
+          </Row>
         </Group>
       </div>
 
@@ -245,7 +258,7 @@ export function HubSettings(props: {
 
 function Group(props: {
   title: string
-  sectionRef?: React.RefObject<HTMLElement>
+  sectionRef?: React.RefObject<HTMLElement | null>
   children: React.ReactNode
 }): React.JSX.Element {
   return (
@@ -331,6 +344,26 @@ function Row(
   )
 }
 
+/** 开关设置。 */
+function Toggle(props: FieldProps & { name: BooleanKey }): React.JSX.Element {
+  const { t, state, name } = props
+  const on = state.draft?.[name] === true
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={t(LABEL[name])}
+      className={ui.switch}
+      disabled={props.locked}
+      data-testid={`wl-cfg-${name}`}
+      onClick={() => state.edit(name, !on)}
+    >
+      <span className={ui.knob} />
+    </button>
+  )
+}
+
 /** 数字框里填得下的最大数（没有上限的几项）。 */
 const NUMBER_CEILING = 99_999
 
@@ -379,13 +412,16 @@ function shown(
 ): string {
   switch (name) {
     case 'installSkill':
-      return values.installSkill ? 'ON' : 'OFF'
+    case 'sidebarEntry':
+      return values[name] ? 'ON' : 'OFF'
     case 'maxResultBytes':
       return `${Math.round(values.maxResultBytes / 1024)} ${t('cfg.kb')}`
     case 'saveDebounceMs':
       return `${values.saveDebounceMs} ${t('cfg.ms')}`
     case 'triggerShell':
       return values.triggerShell === '' ? t('cfg.shellAutomatic') : values.triggerShell
+    case 'downloadMirror':
+      return values.downloadMirror === '' ? t('cfg.mirrorOff') : values.downloadMirror
     default:
       return String(values[name])
   }
@@ -397,7 +433,7 @@ function sameAsDefault(
   view: NonNullable<PluginConfigState['view']>,
 ): boolean {
   const value = draft[name]
-  if (name === 'installSkill') return value === view.defaults.installSkill
+  if (typeof value === 'boolean') return value === view.defaults[name]
   if (name === 'maxResultBytes')
     return value === String(Math.round(view.defaults.maxResultBytes / 1024))
   return String(value).trim() === String(view.defaults[name])

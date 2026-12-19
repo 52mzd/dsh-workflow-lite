@@ -1,5 +1,6 @@
 /**
  * dsh-workflow-lite — 每个会话上次在「工作流」tab 里看的是什么：哪张工作流、在不在看某个实例。记在本机浏览器里。
+ * DSH 左侧边栏打开的页面不绑会话，单独记一份。
  *
  * 同一个会话再进这个 tab 时先按它恢复（见 `useFreshRun`、`useWorkflow` 的 `prefer`）；记着的实例、工作流
  * 已经不在了（删掉、改了名）就照没记过的来。只记最近用过的若干个会话；记坏了、存不下也当没记过。
@@ -7,7 +8,12 @@
  * @module @xiaoso/dsh-workflow-lite/client/app/sessionPick
  */
 
+import type { ViewPlace } from './viewPlace.ts'
+
 const KEY = 'workflow-lite.sessionPick'
+
+/** 侧边栏页面记在哪个键下（会话 id 不会以冒号开头）。 */
+const PAGE = ':page'
 
 /** 最多记几个会话（多了丢掉最久没用的）。 */
 const KEEP = 200
@@ -43,10 +49,12 @@ function read(): Record<string, Stored> {
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined
 
-/** 这个会话上次看的；没记过是 `null`。 */
-export function readSessionPick(session: string | undefined): SessionPick | null {
-  if (session === undefined) return null
-  const stored = read()[session]
+/** 按视图挂在哪记：会话页 tab 按会话，侧边栏页面一份。 */
+const keyOf = (place: ViewPlace): string => (place.kind === 'session' ? place.session : PAGE)
+
+/** 这里上次看的；没记过是 `null`。 */
+export function readSessionPick(place: ViewPlace): SessionPick | null {
+  const stored = read()[keyOf(place)]
   if (stored === undefined) return null
   const workflow = text(stored.workflow)
   const run = text(stored.run)
@@ -56,14 +64,14 @@ export function readSessionPick(session: string | undefined): SessionPick | null
   }
 }
 
-/** 记下这个会话现在看的。 */
-export function writeSessionPick(session: string | undefined, pick: SessionPick): void {
-  if (session === undefined) return
+/** 记下这里现在看的。 */
+export function writeSessionPick(place: ViewPlace, pick: SessionPick): void {
+  const key = keyOf(place)
   try {
     const all = read()
-    const before = all[session]
+    const before = all[key]
     if (before?.workflow === pick.workflow && before.run === pick.run) return
-    all[session] = { ...pick, at: Date.now() }
+    all[key] = { ...pick, at: Date.now() }
     const kept = Object.entries(all)
       .sort((a, b) => b[1].at - a[1].at)
       .slice(0, KEEP)

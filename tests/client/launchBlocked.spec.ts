@@ -18,6 +18,12 @@ describe('launchBlockedReason', () => {
     expect(launchBlockedReason(base)).toBeNull()
   })
 
+  it('侧边栏没有绑定会话时，文件图可以选工作区执行，派生图仍只能跟随', () => {
+    const page = { ...base, session: undefined, choosable: true }
+    expect(launchBlockedReason(page)).toBeNull()
+    expect(launchBlockedReason({ ...page, followOnly: true })).toBe('launch.followOnly')
+  })
+
   it('派生图：按钮灰掉，提示在对话里继续（R1-5）', () => {
     expect(launchBlockedReason({ ...base, followOnly: true })).toBe('launch.followOnly')
   })

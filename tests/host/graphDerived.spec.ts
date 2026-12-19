@@ -3078,8 +3078,8 @@ describe('派生图：版本 / 改名 / 导出都 blocked（不报 not_found）'
     expect(conflict.code).toBe('conflict')
   })
 
-  it('pack/scan / pack/export：派生图 blocked（不报 not_found）', async () => {
-    for (const endpoint of ['pack/scan', 'pack/export'] as const) {
+  it('pack/scan / pack/export / pack/publish：派生图 blocked（不报 not_found）', async () => {
+    for (const endpoint of ['pack/scan', 'pack/export', 'pack/publish'] as const) {
       const error = failure(
         await dispatchPack(makeDeps(), endpoint, { name: '演示任务', versions: [1] }),
       )

@@ -1,0 +1,56 @@
+/**
+ * dsh-workflow-lite — 「工作流」页右栏里的来源卡片（`OriginBlock.tsx`）。
+ * 卡片和名字 / 值两列用 `pane/InfoCard`，这里只补地址、换地址的输入框、没读到的原因和底下一排按钮。
+ */
+
+.url {
+  font-family: var(--wl-mono);
+  font-size: var(--wl-fs-micro);
+  overflow-wrap: anywhere;
+}
+
+/* 经镜像的签跟在地址的最后一个字后面（地址折行时跟在最后一行）。 */
+.mirror {
+  vertical-align: 1px;
+}
+
+/* 换地址：就地一个输入框，压在原来那一行的高度里。 */
+.input {
+  height: 26px;
+  margin: -3px 0;
+  padding: 0 8px;
+  font-family: var(--wl-mono);
+  font-size: var(--wl-fs-micro);
+}
+
+/* 上次检查：时间下面补一句没读到的原因。 */
+.checked {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reason,
+.problem {
+  color: var(--wl-warn);
+  font-size: var(--wl-fs-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.problem {
+  margin: 2px 0 0;
+}
+
+.foot {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+  padding: 6px 0 4px;
+  border-top: 1px solid var(--wl-line);
+}
+
+.spacer {
+  flex: 1 1 auto;
+}

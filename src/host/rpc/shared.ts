@@ -13,6 +13,7 @@ import type { ExecutorSupport } from '../../shared/wire/host.ts'
 import type { SessionQueryLike } from '../../sources/specrune/steps.ts'
 import type { SkillViewer } from '../hostFs.ts'
 import type { LiveValues, SettingsPort } from '../pluginConfig.ts'
+import type { FetchLike } from '../remote/download.ts'
 import type { RunService } from '../runs/service.ts'
 import type { GraphRegistry } from '../sources/registry.ts'
 import type { DocumentValidator } from '../store/repoCore.ts'
@@ -51,6 +52,8 @@ export interface RpcDeps {
     validate?: DocumentValidator
     mcp?: () => McpCatalog
   }
+  /** 从链接导入、检查更新时取文件用的（缺省是宿主的 `fetch`；测试里换成假的）。 */
+  fetch?: FetchLike
 }
 
 export type RpcResult<T> = ConnectionRpcResult<T>
