@@ -277,6 +277,7 @@ export function HubDialog(props: {
       <HubWorkflows
         t={t}
         rpc={props.rpc}
+        session={props.session}
         {...props.workflows}
         active={workflowsActive}
         start={props.focus?.kind === 'workflow' ? props.focus.name : undefined}
@@ -288,6 +289,7 @@ export function HubDialog(props: {
     [
       t,
       props.rpc,
+      props.session,
       props.workflows,
       workflowsActive,
       props.focus,

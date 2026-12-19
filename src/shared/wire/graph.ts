@@ -19,8 +19,15 @@ import type { WireWarning } from './common.ts'
 
 /** `graph/list` —— 顶部工作流选择器的数据源。 */
 export interface GraphListRequest {
+  /** 调用方会话的工作区（`workspaceRegistry` 缺失时派生图列表的兜底）。 */
+  cwd?: string
   /** 预留：未来按需过滤。 */
   filter?: string
+  /**
+   * 调用方所在会话（可选）：派生图的步数要用它的触发集合算——没有会话只能画 phase 第一步，
+   * 列表会显示 1 步、打开却有 4 步（P1-6）。
+   */
+  session?: string
 }
 /**
  * `graph/list` 的回执。
@@ -40,6 +47,11 @@ export interface GraphListResponse extends ListResult {
 /** `graph/load` —— 打开一张图。 */
 export interface GraphLoadRequest {
   name: string
+  /**
+   * 调用方所在会话（可选）：派生图在实例还没建时（重启后首次打开）用它的触发集合现场生成，
+   * 否则只能画 phase 第一步。文件图忽略。
+   */
+  session?: string
 }
 export interface GraphLoadResponse {
   name: string
@@ -51,6 +63,12 @@ export interface GraphLoadResponse {
   warnings: WireWarning[]
   /** 解析失败时的原始文本（只读错误态展示用，受 `maxResultBytes` 约束）。 */
   raw?: string
+  /** 图的来源身份（`GraphSource.id`）：缺省 = 磁盘上的文件图。 */
+  source?: string
+  /** 来源的展示名（画布标题 / 提示用它）。 */
+  sourceLabel?: string
+  /** 只读来源的图：画布进只读态（`readOnly` 由它推）。 */
+  readonly?: true
 }
 
 /** `graph/save` —— 写回。**整文件重写 + 写前哈希比对 + 字段级合并。** */

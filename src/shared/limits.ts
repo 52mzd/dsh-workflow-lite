@@ -16,6 +16,18 @@ export const DISPATCH_DIR = '.dispatch'
 /** 图目录名（`dataDir` 下的固定子目录）。 */
 export const WORKFLOWS_DIR = 'workflows'
 
+/**
+ * 派生图布局目录名：`layouts/<图名>.json`。只存用户摆的节点位置与视口，
+ * **不存图内容**（派生图仍不落盘，见 `host/store/layouts.ts`）。
+ */
+export const LAYOUTS_DIR = 'layouts'
+
+/**
+ * 派生图设置目录名：`derived-settings/<图名>.json`。只存**用户改过的工作流设置**
+ * （执行方式、产出根目录……这些算不回来），派生图本身仍不落盘（见 `host/store/derivedSettings.ts`）。
+ */
+export const DERIVED_SETTINGS_DIR = 'derived-settings'
+
 /** 模板目录名。 */
 export const TEMPLATES_DIR = 'templates'
 

@@ -10,9 +10,11 @@
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection'
 import type { McpCatalog } from '../../shared/mcp/catalog.ts'
 import type { ExecutorSupport } from '../../shared/wire/host.ts'
+import type { SessionQueryLike } from '../../sources/specrune/steps.ts'
 import type { SkillViewer } from '../hostFs.ts'
 import type { LiveValues, SettingsPort } from '../pluginConfig.ts'
 import type { RunService } from '../runs/service.ts'
+import type { GraphRegistry } from '../sources/registry.ts'
 import type { DocumentValidator } from '../store/repoCore.ts'
 import type { Repository } from '../store/repository.ts'
 import type { TriggerService } from '../triggers/service.ts'
@@ -28,6 +30,10 @@ export interface RpcDeps {
   runs: RunService
   /** 触发卡片（`trigger/*`）。 */
   triggers: TriggerService
+  /** 图来源注册表：核心**只经它**取图、取实例、判只读。 */
+  graphs: GraphRegistry
+  /** 会话事件查询（可选）：派生图「继续」时读 `--step`。 */
+  sessionQuery?: () => SessionQueryLike | undefined
   /** 进会话：能选的预设与模型、给新建的会话装模型（`host/agents`、`host/prepareSession`）。 */
   sessions: SessionPort
   /** 插件能不能建执行者、能不能指定预设与模型（随 `host/agents` 一起回）；没给就不回这一项。 */

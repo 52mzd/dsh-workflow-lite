@@ -68,6 +68,10 @@ export interface SessionPort {
   }): Promise<{ session: string; fallbacks: ChoiceFallback[] }>
   /** 把一条用户消息发进会话：空闲就开一轮，正在跑就排在后面。会话不在就抛错。 */
   send(session: string, text: string): Promise<void>
+  /** 停下这个会话正在跑的一轮（等同用户按停止）。会话不在、宿主不支持就抛错。 */
+  stop(session: string): Promise<void>
+  /** 这个会话的 agent 是不是在跑（空闲 = `false`；老宿主没有 status 时按空闲算）。会话不在就抛错。 */
+  running(session: string): Promise<boolean>
   /**
    * 给刚建好、还没发消息的会话起标题、装上模型、设好权限、打开团队模式（画布「执行」：会话在前端建）。
    * 用不上的回退默认，不抛。
@@ -82,6 +86,10 @@ interface AgentLike {
   followup(message: UserMessage): void
   model?: { select?: unknown }
   session?: unknown
+  /** 停下正在跑的一轮（agent-loop 的 `cancel`）；老宿主可能没有。 */
+  cancel?: (cause: { kind: 'user' }) => void
+  /** 生命周期状态（`idle` / `running`）；老宿主可能没有。 */
+  status?: string
 }
 
 /** 用到的 `sessionController` 的那几个方法（DSH 没有随包给出它的类型）。 */
@@ -402,6 +410,23 @@ export function createSessionPort(ctx: Context): SessionPort {
           source: { kind: 'user' },
         }),
       )
+    },
+
+    async stop(session) {
+      const sessions = controller()
+      if (sessions === undefined) throw new Error('会话服务不在')
+      const { agent, error } = await sessions.resolveAgent(session)
+      if (agent === undefined) throw error instanceof Error ? error : new Error('会话不在')
+      if (typeof agent.cancel !== 'function') throw new Error('这个 DSH 不能停会话')
+      agent.cancel({ kind: 'user' })
+    },
+
+    async running(session) {
+      const sessions = controller()
+      if (sessions === undefined) throw new Error('会话服务不在')
+      const { agent, error } = await sessions.resolveAgent(session)
+      if (agent === undefined) throw error instanceof Error ? error : new Error('会话不在')
+      return agent.status === 'running'
     },
 
     async prepare(session, choice) {

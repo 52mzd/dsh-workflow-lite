@@ -37,10 +37,13 @@ import type { SkillLister } from './host/hostFs.ts'
 import { createMcpServers } from './host/mcp/discovery.ts'
 import type { SettingsPort } from './host/pluginConfig.ts'
 import { registerWorkflowLiteRpc } from './host/rpc.ts'
+import { DerivedRuns } from './host/runs/derived.ts'
 import { createNotify } from './host/runs/notice.ts'
 import { RunService } from './host/runs/service.ts'
 import { registerRunStateSkill } from './host/runs/skill.ts'
 import { createSkillViewer } from './host/skillView.ts'
+import { createFileSource } from './host/sources/files.ts'
+import { GRAPH_SOURCE_SERVICE, GraphRegistry } from './host/sources/registry.ts'
 import { DATABASE_FILE, PluginDatabase } from './host/store/database.ts'
 import { upgradeWorkflowIdentity } from './host/store/migrations/workflowIdentity.ts'
 import { memoryMetaFile } from './host/store/paths.ts'
@@ -54,8 +57,13 @@ import { TriggerService } from './host/triggers/service.ts'
 import { createSessionPort } from './host/triggers/sessions.ts'
 import { TriggerStore } from './host/triggers/store.ts'
 import { pluginVersion } from './host/version.ts'
+import type { GraphSource } from './shared/graphSource.ts'
 import type { WorkflowDocument } from './shared/types.ts'
 import { validateDocument } from './shared/validate.ts'
+import { createSpecruneSource } from './sources/specrune/index.ts'
+import type { SessionQueryLike } from './sources/specrune/steps.ts'
+import { registerSpecruneFollow } from './sources/specrune/task.ts'
+import { createFollowPort } from './sources/specrune/tasks.ts'
 
 /** Host 插件名（也是 profile patch 那行的 id）。 */
 export const name = WORKFLOW_LITE_ROW_ID
@@ -123,6 +131,28 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
     origins: createFireClaims(triggerStore),
   })
 
+  // 跟随 SpecRune 任务的派生图：现场扫任务目录（不落盘）。触发器投递前也用它拒绝派生图。
+  // `workspaceRegistry` 不在时**不列**（不拿宿主进程的 cwd 冒充会话工作区）。
+  const follow = createFollowPort(ctx, {
+    // 派生图名避开存量文件图（同名会让 graph/load 被文件图遮蔽）。
+    reserved: async () => (await repository.list()).workflows.map((entry) => entry.name),
+  })
+  // 派生实例只在内存里：不写图副本、不写状态文件、不占 index.current。
+  const derived = new DerivedRuns()
+  // 图来源注册表：核心只经它取图 / 取实例 / 判只读。先注册内置的文件图来源
+  //（先注册的优先：同一图名文件图先认领），再由下面的 SpecRune 适配器接上外部来源。
+  const graphs = new GraphRegistry()
+  graphs.register(createFileSource(() => repository, dataDir))
+  ctx.effect(() => {
+    // 对外提供扩展点：外部来源按这个服务名注册（`ctx.provide` 在 effect 里，插件卸载时自动撤）。
+    ctx.provide(GRAPH_SOURCE_SERVICE, {
+      register: (source: GraphSource) => graphs.register(source),
+    })
+    return () => {}
+  }, 'workflow-lite: readonly-graph-source')
+  const sessionQuery = (): SessionQueryLike | undefined =>
+    ctx.get('sessionQuery' as never) as SessionQueryLike | undefined
+
   // 触发卡片：到点、条件满足、收到通知时在会话里发起一次执行。
   // 同一个数据目录只有一个 DSH 进程负责（命令、端口都在它那里），它退出后别的接手。
   // 进会话（新建、发消息、预设与模型）：触发器和画布「执行」共用这一个。
@@ -130,13 +160,14 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
   const triggers = new TriggerService({
     dataDir,
     store: triggerStore,
-    graphs: createTriggerGraphs(stored),
+    graphs: createTriggerGraphs(stored, (name) => graphs.graphOf(name)),
     sessions,
     listen: () => ({ host: config.triggerHost.get(), port: config.triggerPort.get() }),
     defaultShell: () => config.triggerShell.get(),
     outputLines: () => config.triggerOutputLines.get(),
     runs,
     lock: new OwnerLock({ database }),
+    isFollow: async (name) => graphs.isReadonly(name),
     warn: (message) => ctx.logger.warn(`[workflow-lite] ${message}`),
   })
   ctx.effect(() => triggers.start(), 'workflow-lite: triggers')
@@ -257,6 +288,29 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
     )
   })
 
+  // 跟随任务：`specrune-task` 服务出现时订阅（可选依赖，对方不在就什么都不做）。
+  registerSpecruneFollow(ctx, {
+    derived,
+    follow,
+    sessionQuery,
+    dataDir,
+    warn: (message) => ctx.logger.warn(`[workflow-lite] ${message}`),
+  })
+
+  // SpecRune 接成**图来源**：跟随任务的图由它算，核心只经注册表看结果
+  //（`graph/list` 的派生图条目、`graph/load` 的图、`run/*` 的实例都从这里来）。
+  // 排在文件图来源之后注册：同一图名文件图先认领（派生图名本来就避开文件图名）。
+  graphs.register(
+    createSpecruneSource({
+      follow,
+      derived,
+      dataDir,
+      sessionQuery,
+      sessions,
+      warn: (message) => ctx.logger.warn(`[workflow-lite] ${message}`),
+    }),
+  )
+
   // 画布 RPC：只在 connection 可用时挂。
   ctx.inject(['connection'], (connectionCtx) => {
     registerWorkflowLiteRpc(connectionCtx, {
@@ -267,9 +321,11 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
         saveDebounceMs: config.saveDebounceMs.get(),
       }),
       runs,
+      graphs,
       triggers,
       sessions,
       executors: executorSupport,
+      sessionQuery,
       skills: skillViewer,
       mcp: mcpServers,
       config: { port: () => settings, live: liveConfig },

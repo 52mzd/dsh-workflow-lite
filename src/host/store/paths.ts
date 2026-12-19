@@ -21,7 +21,9 @@ import { dirname, join } from 'node:path'
 import { compareByCodepoint } from '../../shared/graph.ts'
 import {
   ASSETS_DIR,
+  DERIVED_SETTINGS_DIR,
   DISPATCH_DIR,
+  LAYOUTS_DIR,
   MEMORIES_DIR,
   MEMORY_VERSIONS_DIR,
   PACK_DIR,
@@ -103,6 +105,26 @@ export function memoryVersionsDir(dataDir: string, id: string): string {
 /** `<dataDir>/workflows/<名>.json`。 */
 export function workflowFile(dataDir: string, name: string): string {
   return join(workflowsDir(dataDir), `${name}${JSON_SUFFIX}`)
+}
+
+/** `<dataDir>/layouts/`：派生图的布局（只有节点位置与视口）。 */
+export function layoutsDir(dataDir: string): string {
+  return join(dataDir, LAYOUTS_DIR)
+}
+
+/** `<dataDir>/layouts/<名>.json`。 */
+export function layoutFile(dataDir: string, name: string): string {
+  return join(layoutsDir(dataDir), `${name}${JSON_SUFFIX}`)
+}
+
+/** `<dataDir>/derived-settings/`：派生图**用户改过的设置**（派生图本身不落盘）。 */
+export function derivedSettingsDir(dataDir: string): string {
+  return join(dataDir, DERIVED_SETTINGS_DIR)
+}
+
+/** `<dataDir>/derived-settings/<名>.json`。 */
+export function derivedSettingsFile(dataDir: string, name: string): string {
+  return join(derivedSettingsDir(dataDir), `${name}${JSON_SUFFIX}`)
 }
 
 /** `<dataDir>/templates/nodes/<名>.json`。 */

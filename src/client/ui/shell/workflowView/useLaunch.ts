@@ -18,6 +18,26 @@ import type { Workflow } from '../../../app/useWorkflow.ts'
 import type { LocaleKey, T } from '../../../i18n.ts'
 import { fallbackNote } from '../../../model/sessionChoice.ts'
 import { errorMessage, type WorkflowLiteRpc } from '../../../rpc.ts'
+import type { FollowControl } from '../followControls.ts'
+
+/** 「执行」不可用的原因（纯函数：顺序即优先级，测试直接调）。 */
+export function launchBlockedReason(input: {
+  bridge: boolean
+  session: string | undefined
+  followOnly: boolean
+  conflict: boolean
+  problems: readonly { level: string }[]
+}): LocaleKey | null {
+  if (!input.bridge) return 'launch.noBridge'
+  // 派生图先于「没有会话」：没有当前会话时也要显示跟随提示（暂停/继续由 host 从实例记录解析会话）。
+  if (input.followOnly) return 'launch.followOnly'
+  if (input.session === undefined) return 'launch.noSession'
+  if (input.conflict) return 'launch.conflict'
+  if (input.problems.some((p) => p.level === 'save' || p.level === 'compile')) {
+    return 'launch.fixFirst'
+  }
+  return null
+}
 
 export interface LaunchInput {
   /** 视图的 props（里面的成员在依赖数组里按原样写成 props.x）。 */
@@ -43,6 +63,8 @@ export function useLaunch({ props, t, wf, runs, openRun, seenCurrent }: LaunchIn
   sessionCwd: string | undefined
   host: HostAccess
   canCreate: boolean
+  /** 派生图上的暂停 / 继续（顶栏用）。 */
+  follow: FollowControl
   startRun(target: string | null, answers?: Record<string, InputAnswer>): Promise<void>
   asking: { target: string | null } | null
   setAsking: React.Dispatch<React.SetStateAction<{ target: string | null } | null>>
@@ -53,16 +75,19 @@ export function useLaunch({ props, t, wf, runs, openRun, seenCurrent }: LaunchIn
   // ── 执行 ────────────────────────────────────────────────────
   const sessionRows = useSessionRows(props.sessions)
   const [starting, setStarting] = useState(false)
-  const launchBlocked: LocaleKey | null =
-    props.sessions === undefined || !props.sessions.available()
-      ? 'launch.noBridge'
-      : props.session === undefined
-        ? 'launch.noSession'
-        : wf.conflict !== null
-          ? 'launch.conflict'
-          : state.problems.some((p) => p.level === 'save' || p.level === 'compile')
-            ? 'launch.fixFirst'
-            : null
+  /** 派生图只读（防线②）：就算绕过 UI，host 的 run/start 也会拒。 */
+  const followEntry =
+    state.name === null
+      ? undefined
+      : wf.catalog?.workflows.find((entry) => entry.name === state.name && entry.readonly === true)
+  const followOnly = followEntry !== undefined
+  const launchBlocked = launchBlockedReason({
+    bridge: props.sessions?.available() === true,
+    session: props.session,
+    followOnly,
+    conflict: wf.conflict !== null,
+    problems: state.problems,
+  })
   /** 本会话的工作区（新建会话建在这里；预览计划也按它写工作区路径）。 */
   const sessionCwd = sessionRows.find((row) => row.id === props.session)?.cwd
   /** 给资源选文件、文件夹、Skill 时看主机（相对路径按本会话的工作区）。 */
@@ -176,10 +201,42 @@ export function useLaunch({ props, t, wf, runs, openRun, seenCurrent }: LaunchIn
     },
     [state.doc, startRun],
   )
+  /** 派生图的暂停 / 继续：host 从实例记录解析所属会话，这里只传图名。 */
+  const followAction = useCallback(
+    async (action: 'pause' | 'resume'): Promise<void> => {
+      const name = state.name
+      if (name === null) return
+      try {
+        // 没有当前会话也照样发：host 从派生实例记录里解析它属于哪个会话（R2-3）。
+        const result = await props.rpc.call('follow/control', {
+          action,
+          workflow: name,
+          ...(props.session === undefined ? {} : { session: props.session }),
+        })
+        wf.notify(result.message)
+        // 停 / 继续之后会话的 running 变了：重列一次，顶栏按钮跟着换（暂停 ⇄ 继续）。
+        await wf.refreshCatalog()
+      } catch (error) {
+        wf.notify(`${t('launch.failed')}：${errorMessage(error)}`, 'error')
+      }
+    },
+    [state.name, props.rpc, props.session, wf, t],
+  )
+  const follow = useMemo(
+    () => ({
+      onPause: (): void => void followAction('pause'),
+      onResume: (): void => void followAction('resume'),
+      // 有实例会话才有 running；任务完成时顶栏不显示暂停 / 继续（走只读提示）。
+      running: followEntry?.running,
+      completed: followEntry?.status === 'completed',
+    }),
+    [followAction, followEntry?.running, followEntry?.status],
+  )
   return {
     sessionRows,
     starting,
     launchBlocked,
+    follow,
     sessionCwd,
     host,
     canCreate,

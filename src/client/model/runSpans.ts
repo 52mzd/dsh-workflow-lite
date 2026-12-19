@@ -45,12 +45,25 @@ interface Opened {
  * @param createdAt - 实例建立的时刻（横轴的左端；流水里有更早的时刻就从那里起，段不画到轴外面）。
  * @param now - 现在（还在跑的实例横轴的右端）。
  */
-export function runSpans(state: RunState, createdAt: number, now: number): RunSpans {
-  const live = state.status === 'running' || state.status === 'waiting'
+export function runSpans(
+  state: RunState,
+  createdAt: number,
+  now: number,
+  /** 历史快照（从投影恢复的实例）：状态是 `running` 也只是当时的样子，横轴右端不拉到现在。 */
+  options: { finishedOnly?: boolean } = {},
+): RunSpans {
+  const live =
+    options.finishedOnly === true ? false : state.status === 'running' || state.status === 'waiting'
   const opened = new Map<string, Opened>()
   const steps = new Map<string, StepSpan[]>()
   let first = createdAt
-  let last = createdAt
+  // 没有事件时用 `createdAt` 兜底；有事件就只看事件（派生实例的 `createdAt` 是「实例创建时刻」，
+  // 不是任务开始时刻——拿它当右端会把「任务耗时」算成「到打开实例为止」的墙钟时间）。
+  let last: number | null = null
+  const touch = (from: number, to: number): void => {
+    first = Math.min(first, from)
+    last = last === null ? to : Math.max(last, to)
+  }
   const push = (id: string, span: StepSpan): void => {
     const list = steps.get(id) ?? []
     list.push(span)
@@ -67,6 +80,7 @@ export function runSpans(state: RunState, createdAt: number, now: number): RunSp
       status,
       ...(open.round === undefined ? {} : { round: open.round }),
     })
+    touch(open.from, Math.max(open.from, at))
     return true
   }
 
@@ -74,9 +88,8 @@ export function runSpans(state: RunState, createdAt: number, now: number): RunSp
     const at = Date.parse(entry.at)
     if (Number.isNaN(at)) continue
     // 这一条之前最近的时刻（没标开始的一步从这里算起）。
-    const before = Math.min(last, at)
-    first = Math.min(first, at)
-    last = Math.max(last, at)
+    const before = Math.min(last ?? at, at)
+    touch(at, at)
     const id = entry.node
     if (id === undefined) continue
     switch (entry.event) {
@@ -119,7 +132,10 @@ export function runSpans(state: RunState, createdAt: number, now: number): RunSp
   }
 
   const updated = Date.parse(state.updatedAt)
-  const end = live ? Math.max(now, last) : Math.max(last, Number.isNaN(updated) ? last : updated)
+  const lastAt = last ?? createdAt
+  const end = live
+    ? Math.max(now, lastAt)
+    : Math.max(lastAt, Number.isNaN(updated) ? lastAt : updated)
   for (const [id, open] of opened) {
     push(id, {
       from: open.from,
@@ -129,7 +145,7 @@ export function runSpans(state: RunState, createdAt: number, now: number): RunSp
       ...(live ? { open: true as const } : {}),
     })
   }
-  return { start: first, end: Math.max(end, createdAt), live, steps }
+  return { start: first, end: Math.max(end, last ?? createdAt), live, steps }
 }
 
 const MINUTE = 60_000
@@ -150,4 +166,14 @@ export function spanTicks(start: number, end: number, most = 4, margin = 0.16): 
     if (at - start >= span * margin && end - at >= span * margin) ticks.push(at)
   }
   return ticks
+}
+
+/**
+ * 甘特横轴的宽度（毫秒）：**下限 1 秒**。
+ *
+ * 零跨度的实例（恢复的历史任务拿不到事件时间，每段只差 1ms）如果用 1ms 作下限，
+ * `(1ms / 1ms) * 100` 会把每段放大成**满宽条**；1 秒下限让它们几乎不可见（0.1%）。
+ */
+export function ganttSpan(start: number, end: number): number {
+  return Math.max(1000, end - start)
 }

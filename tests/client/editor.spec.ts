@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   type Action,
+  canApplyEdit,
+  canEdit,
+  canLayout,
   type EditorState,
   initialState,
   isDirty,
@@ -420,5 +423,108 @@ describe('连线、设置、交接、资源、提问与记忆', () => {
     expect(backPlain.doc?.nodes[1]?.data).toEqual({
       items: [{ kind: 'folder', value: '{memory}/g-a' }],
     })
+  })
+})
+
+describe('派生图只读（R1-7）', () => {
+  const doc: WorkflowDocument = {
+    nodes: [node('a')],
+    edges: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+  }
+
+  it('loaded 带 readOnly：画布进只读态，内容编辑禁用、布局可改', () => {
+    const state = reduce(initialState, {
+      type: 'loaded',
+      name: '跟随图',
+      doc,
+      baseHash: '',
+      problems: [],
+      readOnly: true,
+    })
+    expect(state.readOnly).toBe(true)
+    expect(canEdit(state)).toBe(false)
+    expect(canLayout(state)).toBe(true)
+  })
+
+  it('派生图：只放行 moveNodes，内容编辑（增删改 / 连线）一律不放行', () => {
+    const state = reduce(initialState, {
+      type: 'loaded',
+      name: '跟随图',
+      doc,
+      baseHash: '',
+      problems: [],
+      readOnly: true,
+    })
+    expect(canApplyEdit(state, { type: 'moveNodes', positions: { a: { x: 10, y: 20 } } })).toBe(
+      true,
+    )
+    expect(canApplyEdit(state, { type: 'moveNodes', positions: {}, silent: true })).toBe(true)
+    expect(canApplyEdit(state, { type: 'removeNode', id: 'a' })).toBe(false)
+    expect(canApplyEdit(state, { type: 'patchNode', id: 'a', patch: { label: '改文案' } })).toBe(
+      false,
+    )
+    expect(canApplyEdit(state, { type: 'connect', source: 'a', target: 'b' })).toBe(false)
+    // 资源卡的展示设置（view）随布局存，放行；内容（label 等）仍只读（R1-10）。
+    expect(
+      canApplyEdit(state, {
+        type: 'patchResource',
+        id: 'a',
+        patch: { view: { width: 1, height: 1 } },
+      }),
+    ).toBe(true)
+    expect(canApplyEdit(state, { type: 'patchResource', id: 'a', patch: { label: '改' } })).toBe(
+      false,
+    )
+    expect(
+      canApplyEdit(state, {
+        type: 'patchResource',
+        id: 'a',
+        patch: { label: '改', view: { width: 1, height: 1 } },
+      }),
+    ).toBe(false)
+    expect(
+      canApplyEdit(state, {
+        type: 'addNode',
+        id: 'b',
+        data: { prompt: 'x' },
+        position: { x: 0, y: 0 },
+      }),
+    ).toBe(false)
+  })
+
+  it('没打开图（idle / broken）时布局也不能改', () => {
+    expect(canLayout(initialState)).toBe(false)
+    const broken = reduce(initialState, {
+      type: 'broken',
+      name: '坏图',
+      message: '读不了',
+      raw: null,
+      problems: [],
+    })
+    expect(canLayout(broken)).toBe(false)
+    expect(canApplyEdit(broken, { type: 'moveNodes', positions: { a: { x: 1, y: 2 } } })).toBe(
+      false,
+    )
+  })
+
+  it('文件图（不带 readOnly）仍可编辑；切回文件图恢复可编辑', () => {
+    const follow = reduce(initialState, {
+      type: 'loaded',
+      name: '跟随图',
+      doc,
+      baseHash: '',
+      problems: [],
+      readOnly: true,
+    })
+    const file = reduce(follow, {
+      type: 'loaded',
+      name: '我的图',
+      doc,
+      baseHash: '',
+      problems: [],
+    })
+    expect(file.readOnly).toBe(false)
+    expect(canEdit(file)).toBe(true)
   })
 })

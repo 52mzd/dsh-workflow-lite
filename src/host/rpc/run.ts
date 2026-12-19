@@ -8,8 +8,16 @@ import { normalizeDocument } from '../../shared/model.ts'
 import type { StateEdit } from '../../shared/runState.ts'
 import { readSessionAgent } from '../../shared/sessionChoice.ts'
 import type { LineFilter } from '../../shared/types.ts'
-import { RUN_STAT_MAX } from '../../shared/wire/run.ts'
+import { RUN_STAT_MAX, type RunLinesRequest } from '../../shared/wire/run.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
+import {
+  readDerivedDir,
+  readDerivedFile,
+  readDerivedImage,
+  readDerivedLatest,
+  readDerivedLines,
+  readDerivedStat,
+} from '../runs/derivedFiles.ts'
 import type { RunFileTarget } from '../runs/files.ts'
 import type { GraphEdit } from '../runs/runEdits.ts'
 import { storageAction } from '../runs/storage.ts'
@@ -90,7 +98,11 @@ export async function dispatchRun(
       const input = asRecord(payload)
       const session = optionalString(input, 'session')
       const all = input.all === true || session === undefined
-      const instances = await deps.runs.list(session, all)
+      // 来源的实例与磁盘实例并列（来源自己负责「重启后从投影建回来」）。
+      const instances = [
+        ...(await deps.runs.list(session, all)),
+        ...(await deps.graphs.instances(session, all)),
+      ]
       const current = session === undefined ? undefined : await deps.runs.currentOf(session)
       return ok({ instances, ...(current === undefined ? {} : { current }) })
     }
@@ -98,6 +110,9 @@ export async function dispatchRun(
     case 'run/load': {
       const input = asRecord(payload)
       const id = requireString(input, 'id')
+      // 先问来源（它的实例只在内存里），再走磁盘上的实例。
+      const declared = deps.graphs.instance(id)
+      if (declared !== undefined) return ok(declared)
       const since = typeof input.since === 'number' ? input.since : undefined
       const outcome = await deps.runs.view(id, optionalString(input, 'session'), since)
       if (!outcome.ok) return failFrom(outcome.error)
@@ -117,6 +132,10 @@ export async function dispatchRun(
     case 'run/save': {
       const input = asRecord(payload)
       const id = requireString(input, 'id')
+      // 只读来源的实例只读：没有文件可写，也不接受画布上的状态改动。
+      if (deps.graphs.instance(id) !== undefined) {
+        return fail('blocked', '这是只读来源的实例，只读；进度由来源推进')
+      }
       if (!Array.isArray(input.edits)) throw new Error('edits must be an array')
       const edits = input.edits.map(readEdit)
       const note = optionalString(input, 'note')
@@ -151,7 +170,10 @@ export async function dispatchRun(
 
     case 'run/delete': {
       const input = asRecord(payload)
-      const outcome = await deps.runs.remove(requireString(input, 'id'), input.withState === true)
+      const id = requireString(input, 'id')
+      // 来源的实例只在内存里：删掉即可（下一轮重新算会建回来），没有文件要删（P1-5）。
+      if (deps.graphs.removeInstance(id)) return ok({ warnings: [] })
+      const outcome = await deps.runs.remove(id, input.withState === true)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
@@ -176,7 +198,13 @@ export async function dispatchRun(
       const session = requireString(input, 'session')
       const cwd = optionalString(input, 'cwd')
       const load = await deps.repository.load(workflow)
-      if (!load.exists) return failFrom({ code: 'not_found', message: `图 ${workflow} 不存在` })
+      if (!load.exists) {
+        // 派生图不可执行（防线③）：执行会新建会话、重新开任务，正是要防的事。
+        if (await deps.graphs.isReadonly(workflow)) {
+          return fail('blocked', `图 ${workflow} 是只读来源的图，不能执行；请在对话里继续任务`)
+        }
+        return failFrom({ code: 'not_found', message: `图 ${workflow} 不存在` })
+      }
       if (!load.loadable || load.document === null) {
         return failFrom({
           code: 'blocked',
@@ -200,7 +228,12 @@ export async function dispatchRun(
       const input = asRecord(payload)
       const id = requireString(input, 'id')
       const target = runFileTarget(input, 'run/file')
-      const outcome = await deps.runs.file(id, target, { tail: input.tail === true })
+      const source = deps.graphs.instanceSourceOf(id)
+      // 派生实例只在内存里，`RunService` 看不到它：用同一套路径规则直接读。
+      const outcome =
+        source === undefined
+          ? await deps.runs.file(id, target, { tail: input.tail === true })
+          : await readDerivedFile(source, target, { tail: input.tail === true })
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
@@ -210,7 +243,7 @@ export async function dispatchRun(
       const id = requireString(input, 'id')
       const target = runFileTarget(input, 'run/lines')
       if (!('node' in target)) throw new Error('run/lines requires node')
-      const mode = input.mode === 'head' || input.mode === 'follow' ? input.mode : 'tail'
+      const mode = input.mode === 'head' ? 'head' : input.mode === 'follow' ? 'follow' : 'tail'
       const offset = (field: string): number | undefined => {
         const value = input[field]
         return typeof value === 'number' && Number.isInteger(value) && value >= 0
@@ -223,7 +256,7 @@ export async function dispatchRun(
       const owed = offset('owed')
       const tag = optionalString(input, 'tag')
       const filter = readLineFilter(input.filter)
-      const outcome = await deps.runs.lines(id, target, {
+      const request: Omit<RunLinesRequest, 'id' | 'node' | 'item' | 'sub' | 'version'> = {
         mode,
         limit,
         ...(before === undefined ? {} : { before }),
@@ -231,7 +264,12 @@ export async function dispatchRun(
         ...(tag === undefined ? {} : { tag }),
         ...(owed === undefined ? {} : { owed }),
         ...(filter === undefined ? {} : { filter }),
-      })
+      }
+      const source = deps.graphs.instanceSourceOf(id)
+      const outcome =
+        source === undefined
+          ? await deps.runs.lines(id, target, request)
+          : await readDerivedLines(source, target, request)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
@@ -241,7 +279,11 @@ export async function dispatchRun(
       const id = requireString(input, 'id')
       const src = optionalString(input, 'src')
       const target = runFileTarget(input, 'run/image')
-      const outcome = await deps.runs.image(id, target, src)
+      const source = deps.graphs.instanceSourceOf(id)
+      const outcome =
+        source === undefined
+          ? await deps.runs.image(id, target, src)
+          : await readDerivedImage(source, target, src)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
@@ -258,6 +300,9 @@ export async function dispatchRun(
           typeof target.item === 'number' && Number.isInteger(target.item) ? target.item : 0
         return { node, item }
       })
+      // 派生实例的展示卡也问「在不在」：内存实例直接 stat，不去磁盘实例里找。
+      const source = deps.graphs.instanceSourceOf(id)
+      if (source !== undefined) return ok(await readDerivedStat(source, targets))
       const outcome = await deps.runs.stat(id, targets)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
@@ -276,12 +321,27 @@ export async function dispatchRun(
     case 'run/latest': {
       const input = asRecord(payload)
       const workflow = requireString(input, 'workflow')
+      // 调用方带着会话：现场建实例时也能读触发集合（重启后实例还没建时，图不该只剩第一步）。
+      const session = optionalString(input, 'session')
       if (!Array.isArray(input.targets)) throw new Error('targets must be an array')
       if (input.targets.length > RUN_STAT_MAX) throw new Error(`at most ${RUN_STAT_MAX} targets`)
       const targets = input.targets.map((raw) => {
         const target = asRecord(raw)
         return { node: requireString(target, 'node'), value: requireString(target, 'value') }
       })
+      // 只读来源的图：实例只在内存里，`RunService` 的磁盘实例里找不到。
+      const known = deps.graphs.instanceIdOf(workflow)
+      if (known !== undefined) {
+        const source = deps.graphs.instanceSourceOf(known)
+        if (source !== undefined) return ok(await readDerivedLatest(source, known, targets))
+      }
+      // 模板视图可能在任何会话都没跟随这张图时打开（工作流中心直接开图）：让来源现场补一个实例，
+      // 让「上次执行」和随后的 `run/file` 都有东西可读。
+      const ensured = await deps.graphs.ensureInstance(workflow, session)
+      if (ensured !== undefined) {
+        const source = deps.graphs.instanceSourceOf(ensured)
+        if (source !== undefined) return ok(await readDerivedLatest(source, ensured, targets))
+      }
       return ok(await deps.runs.latest(workflow, targets))
     }
 
@@ -291,7 +351,12 @@ export async function dispatchRun(
       const node = requireString(input, 'node')
       const sub = optionalString(input, 'sub')
       const item = typeof input.item === 'number' && Number.isInteger(input.item) ? input.item : 0
-      const outcome = await deps.runs.dir(id, { node, item, ...(sub === undefined ? {} : { sub }) })
+      const request = { node, item, ...(sub === undefined ? {} : { sub }) }
+      const source = deps.graphs.instanceSourceOf(id)
+      const outcome =
+        source === undefined
+          ? await deps.runs.dir(id, request)
+          : await readDerivedDir(source, request)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }

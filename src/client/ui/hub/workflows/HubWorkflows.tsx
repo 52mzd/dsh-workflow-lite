@@ -1,8 +1,9 @@
 /**
- * dsh-workflow-lite — 工作流中心「工作流」页：左边全部工作流，右边选中那张的标签和版本（{@link VersionList}）。
+ * dsh-workflow-lite — 工作流中心「工作流」页：左边全部工作流，右边选中那张的标签和版本（{@link WorkflowDetail}）。
  *
  * 哪张都能直接看、存、切版本，打标签、改名（点标题或标题后的铅笔）、删除（标题栏末尾，确认卡浮在按钮旁）
  * 也都在右栏，不用先在编辑页打开它；要编辑就点「打开」。左栏只是列表（{@link WorkflowList}）。
+ * 只读来源的图没有图文件：右栏只给只读的名字、一行说明和「打开」。
  *
  * 左栏按视图选项分组（默认按标签，一个标签都还没有时不分组）、排序、筛选，另可按标签筛（多选）。
  * 标签是本机的整理用法（存在主机的 tags.json，见 shared/tags.ts）：打上、去掉、改名、删除、换颜色都立即生效，
@@ -29,11 +30,12 @@ import { claimRowKey, forgetRowKey, type RowKeys } from '../../../model/rowKeys.
 import { matchesWords, searchWords } from '../../../model/search.ts'
 import { shortTime } from '../../../model/time.ts'
 import {
+  type TagUse,
   WORKFLOW_VIEW,
   type WorkflowListView,
   workflowListSpec,
 } from '../../../model/workflowList.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../../../rpc.ts'
+import { errorMessage, type WorkflowLiteRpc, withSession } from '../../../rpc.ts'
 import { deleteDesc } from '../../chrome/WorkflowRow.tsx'
 import { cx } from '../../kit/cx.ts'
 import { Icon } from '../../kit/Icon.tsx'
@@ -75,6 +77,8 @@ export function HubWorkflows(props: {
   rpc: WorkflowLiteRpc
   /** 编辑页正开着的那张。 */
   current: string | null
+  /** 当前会话：派生图的步数要用它的触发集合算（P1-6）。 */
+  session?: string | undefined
   /** 看 skill 时站在哪个会话、哪个工作区（导入导出盘点 skill 用）。 */
   scope: PackScope
   flush(): Promise<boolean>
@@ -124,7 +128,17 @@ export function HubWorkflows(props: {
   const load = useCallback(
     async (pick?: string): Promise<void> => {
       try {
-        const list = putHubSnapshot(rpc, 'workflows', await rpc.call('graph/list', {}))
+        const list = putHubSnapshot(
+          rpc,
+          'workflows',
+          await rpc.call(
+            'graph/list',
+            withSession(
+              { ...(props.scope.cwd === undefined ? {} : { cwd: props.scope.cwd }) },
+              props.session,
+            ),
+          ),
+        )
         const sorted = [...list.workflows].sort((a, b) => b.updatedAt - a.updatedAt)
         setWorkflows((previous) =>
           previous !== null &&
@@ -140,7 +154,7 @@ export function HubWorkflows(props: {
         setWorkflows((previous) => previous ?? [])
       }
     },
-    [rpc, setImmediateWorkflow],
+    [rpc, props.session, setImmediateWorkflow],
   )
   useEffect(() => {
     if (!active) return
@@ -241,8 +255,6 @@ export function HubWorkflows(props: {
       setPane('versions')
     }, -1)
   }
-  // 换了一张：几样数字换了长短，后面那几样滑过去。
-  const factRow = useRowSlide()
 
   const view = useMemo<WorkflowListView>(() => {
     const start =
@@ -490,130 +502,39 @@ export function HubWorkflows(props: {
                   className={cx(hub.wfDetail, hub.pinned)}
                   data-detail-pane="versions"
                 >
-                  <WorkflowHead
-                    title={
-                      <>
-                        <TitleEdit
-                          t={t}
-                          value={selected.name}
-                          label={t('wf.rename')}
-                          testId="wl-hub-wf-title"
-                          onCommit={(to) => rename(selected.name, to)}
-                        />
-                        {/* 画布上正开着的这张：铅笔后面「当前」，和左栏那行一样。 */}
-                        {editing && (
-                          <span
-                            className={cx(hub.tag, hub.nameTag)}
-                            data-wl-tip={t('hub.wfEditing')}
-                            data-testid="wl-hub-wf-current"
-                          >
-                            {t('hub.current')}
-                          </span>
-                        )}
-                        <TagRow
-                          t={t}
-                          name={selected.name}
-                          tags={selected.tags ?? []}
-                          catalog={catalog}
-                          colors={tagColors}
-                          onChange={(next) => setTags(selected.name, next)}
-                          onColor={setTagColor}
-                        />
-                      </>
-                    }
-                    subtitle={
-                      <p ref={factRow} className={cx(hub.wfSub, hub.facts)}>
-                        <span className={hub.fact}>
-                          <Icon name="rows" size={12} />
-                          <SwapText
-                            text={t('ver.steps').replace('{n}', String(selected.nodeCount))}
-                            lead
-                          />
-                        </span>
-                        {(selected.versions ?? 0) > 0 && (
-                          <span className={hub.fact}>
-                            <Icon name="history" size={12} />
-                            <SwapText
-                              text={t('ver.count').replace('{n}', String(selected.versions))}
-                              lead
-                            />
-                          </span>
-                        )}
-                        <span className={hub.fact} data-wl-tip={t('hub.wfUpdated')}>
-                          <Icon name="clock" size={12} />
-                          <SwapText text={shortTime(selected.updatedAt)} />
-                        </span>
-                      </p>
-                    }
-                    actions={
-                      <>
-                        <button
-                          type="button"
-                          className={cx(ui.btn, ui.icon, ui.small)}
-                          aria-label={t('pack.export')}
-                          data-wl-tip={`${t('pack.export')} · ${t('pack.exportTip')}`}
-                          data-testid="wl-hub-wf-export"
-                          onClick={() => {
-                            const name = selected.name
-                            paneMotion.change(() => {
-                              selection.setImmediate(name)
-                              setNotice(null)
-                              setPane('export')
-                            }, 1)
-                          }}
-                        >
-                          <Icon name="download" size={14} />
-                        </button>
-                        <DeleteButton
-                          t={t}
-                          label={`${t('common.delete')} ${selected.name}`}
-                          testId="wl-hub-wf-delete"
-                          confirmTestId="wl-hub-wf-delete-confirm"
-                          title={t('wf.deleteTitle').replace('{name}', selected.name)}
-                          desc={deleteDesc(t, selected, editing)}
-                          onConfirm={() => {
-                            // 删掉之后选中挪到它下面一张（最后一张就挪到上面）。
-                            const name = selected.name
-                            const index = visible.indexOf(selected)
-                            const next = visible[index + 1] ?? visible[index - 1]
-                            void props.remove(name).then(async (ok) => {
-                              if (ok) selection.setImmediate(next?.name ?? null)
-                              await load()
-                            })
-                          }}
-                        />
-                        {/* 正开着的那张也留着：点了回到画布。 */}
-                        <button
-                          type="button"
-                          className={cx(ui.btn, ui.small, ui.soft)}
-                          data-wl-tip={t('hub.wfOpenTip')}
-                          data-testid="wl-hub-wf-open"
-                          onClick={() => props.onOpen(selected.name)}
-                        >
-                          <Icon name="external" size={14} />
-                          {t('hub.wfOpen')}
-                        </button>
-                      </>
-                    }
-                  />
-                  {notice !== null && (
-                    <Callout
-                      tone="ok"
-                      testId="wl-pack-notice"
-                      closeLabel={t('common.close')}
-                      onClose={() => setNotice(null)}
-                    >
-                      {notice}
-                    </Callout>
-                  )}
-                  <VersionList
-                    key={detailKey}
+                  <WorkflowDetail
                     t={t}
                     rpc={rpc}
-                    name={selected.name}
-                    subject={detailKey}
-                    signal={versionSignal(selected)}
-                    {...(editing ? { before: props.flush } : {})}
+                    entry={selected}
+                    catalog={catalog}
+                    colors={tagColors}
+                    editing={editing}
+                    detailKey={detailKey}
+                    notice={notice}
+                    onCloseNotice={() => setNotice(null)}
+                    onRename={rename}
+                    onTags={(next) => setTags(selected.name, next)}
+                    onTagColor={setTagColor}
+                    onExport={() => {
+                      // 切到导出页并选中这一张；`setImmediate` 会取消挂起的延迟选中，
+                      // 动画期间又点了别的也不会被这条覆盖。
+                      paneMotion.change(() => {
+                        selection.setImmediate(selected.name)
+                        setNotice(null)
+                        setPane('export')
+                      }, 1)
+                    }}
+                    onDelete={() => {
+                      // 删掉之后选中挪到它下面一张（最后一张就挪到上面）。
+                      const name = selected.name
+                      const index = visible.indexOf(selected)
+                      const next = visible[index + 1] ?? visible[index - 1]
+                      void props.remove(name).then(async (ok) => {
+                        if (ok) selection.setImmediate(next?.name ?? null)
+                        await load()
+                      })
+                    }}
+                    onOpen={() => props.onOpen(selected.name)}
                     onRestored={() => {
                       if (editing) props.onReload()
                       void load()
@@ -622,6 +543,7 @@ export function HubWorkflows(props: {
                       void load()
                       props.onChanged()
                     }}
+                    {...(editing ? { before: props.flush } : {})}
                   />
                 </div>
               </SwapScope>
@@ -630,6 +552,174 @@ export function HubWorkflows(props: {
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * 右栏：选中那张的标题（点名字或铅笔改名）、标签、版本，外加导出、删除、打开。
+ *
+ * 只读来源的图（`entry.readonly === true`）没有图文件：内容由来源自己算（任务事实与会话事件）
+ * 实时生成，版本 / 标签 / 改名 / 删除 / 导出都是文件图专属的操作。这里只给只读的名字、一行说明
+ * 和「打开」，别的都不渲染；文件图照旧。
+ */
+export function WorkflowDetail(props: {
+  t: T
+  rpc: WorkflowLiteRpc
+  entry: WorkflowEntry
+  catalog: readonly TagUse[]
+  colors: TagColors
+  /** 正开着的那张（画布上）：改名 / 切版本后让它跟着重载。 */
+  editing: boolean
+  /** 改名前后不变的身份（版本列表的键）。 */
+  detailKey: string
+  notice: string | null
+  onCloseNotice(): void
+  onRename(from: string, to: string): Promise<boolean>
+  onTags(next: string[]): void
+  onTagColor(tag: string, color: TagColor): void
+  onExport(): void
+  onDelete(): void
+  onOpen(): void
+  onRestored(): void
+  onChanged(): void
+  before?(): Promise<boolean>
+}): React.JSX.Element {
+  const { t, entry } = props
+  // 派生图的身份在 `source` 上（`followEntry` 给的），不靠名字猜。
+  const derived = entry.readonly === true
+  // 换了一张：几样数字换了长短，后面那几样滑过去。
+  const factRow = useRowSlide()
+  return (
+    <>
+      <WorkflowHead
+        title={
+          derived ? (
+            <p
+              className={hub.wfTitle}
+              data-wl-tip={t('hub.derivedNoVersion')}
+              data-testid="wl-hub-wf-derived-name"
+            >
+              {entry.name}
+            </p>
+          ) : (
+            <>
+              <TitleEdit
+                t={t}
+                value={entry.name}
+                label={t('wf.rename')}
+                testId="wl-hub-wf-title"
+                onCommit={(to) => props.onRename(entry.name, to)}
+              />
+              {/* 画布上正开着的这张：铅笔后面「当前」，和左栏那行一样。 */}
+              {props.editing && (
+                <span
+                  className={cx(hub.tag, hub.nameTag)}
+                  data-wl-tip={t('hub.wfEditing')}
+                  data-testid="wl-hub-wf-current"
+                >
+                  {t('hub.current')}
+                </span>
+              )}
+              <TagRow
+                t={t}
+                name={entry.name}
+                tags={entry.tags ?? []}
+                catalog={props.catalog}
+                colors={props.colors}
+                onChange={props.onTags}
+                onColor={props.onTagColor}
+              />
+            </>
+          )
+        }
+        subtitle={
+          derived ? (
+            <p className={hub.wfSub} data-testid="wl-hub-wf-derived-live">
+              {t('hub.derivedLive')}
+            </p>
+          ) : (
+            <p ref={factRow} className={cx(hub.wfSub, hub.facts)}>
+              <span className={hub.fact}>
+                <Icon name="rows" size={12} />
+                <SwapText text={t('ver.steps').replace('{n}', String(entry.nodeCount))} lead />
+              </span>
+              {(entry.versions ?? 0) > 0 && (
+                <span className={hub.fact}>
+                  <Icon name="history" size={12} />
+                  <SwapText text={t('ver.count').replace('{n}', String(entry.versions))} lead />
+                </span>
+              )}
+              <span className={hub.fact} data-wl-tip={t('hub.wfUpdated')}>
+                <Icon name="clock" size={12} />
+                <SwapText text={shortTime(entry.updatedAt)} />
+              </span>
+            </p>
+          )
+        }
+        actions={
+          <>
+            {!derived && (
+              <>
+                <button
+                  type="button"
+                  className={cx(ui.btn, ui.icon, ui.small)}
+                  aria-label={t('pack.export')}
+                  data-wl-tip={`${t('pack.export')} · ${t('pack.exportTip')}`}
+                  data-testid="wl-hub-wf-export"
+                  onClick={props.onExport}
+                >
+                  <Icon name="download" size={14} />
+                </button>
+                <DeleteButton
+                  t={t}
+                  label={`${t('common.delete')} ${entry.name}`}
+                  testId="wl-hub-wf-delete"
+                  confirmTestId="wl-hub-wf-delete-confirm"
+                  title={t('wf.deleteTitle').replace('{name}', entry.name)}
+                  desc={deleteDesc(t, entry, props.editing)}
+                  onConfirm={props.onDelete}
+                />
+              </>
+            )}
+            {/* 正开着的那张也留着：点了回到画布。 */}
+            <button
+              type="button"
+              className={cx(ui.btn, ui.small, ui.soft)}
+              data-wl-tip={t('hub.wfOpenTip')}
+              data-testid="wl-hub-wf-open"
+              onClick={props.onOpen}
+            >
+              <Icon name="external" size={14} />
+              {t('hub.wfOpen')}
+            </button>
+          </>
+        }
+      />
+      {props.notice !== null && (
+        <Callout
+          tone="ok"
+          testId="wl-pack-notice"
+          closeLabel={t('common.close')}
+          onClose={props.onCloseNotice}
+        >
+          {props.notice}
+        </Callout>
+      )}
+      {/* 派生图没有版本可存、可切：版本列表整块不给（内容实时生成，回滚对它没有意义）。 */}
+      {!derived && (
+        <VersionList
+          key={props.detailKey}
+          t={t}
+          rpc={props.rpc}
+          name={entry.name}
+          subject={props.detailKey}
+          signal={versionSignal(entry)}
+          {...(props.before === undefined ? {} : { before: props.before })}
+          onRestored={props.onRestored}
+          onChanged={props.onChanged}
+        />
+      )}
+    </>
   )
 }
 

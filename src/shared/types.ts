@@ -210,6 +210,11 @@ export interface ResourceData {
    * 不算计划的改动（改了不通知模型），但写它的步骤的任务描述里会带上展示尺寸（见 `adapt`）。
    */
   view?: ResourceView
+  /**
+   * 派生图专用：任务是终态（`phase === 'finish'`），这份产物是成品——没有下游读者是正常的。
+   * 校验据此跳过 `resource_unread`；不进计划。
+   */
+  final?: boolean
 }
 
 /** 图片在展示区里怎么放：适应（缺省，不写盘）、填满、按 `zoom` 的原大比例。 */
@@ -545,6 +550,8 @@ export interface NodeData {
    * - 字符串 = 一个产出文件；数组 = 一个或多个，每个可带生成规则；`false` = 不产出文件。
    */
   output?: string | false | OutputSpec[]
+  /** 派生图专用：这步是子代理会话跑的（给以后做徽标留数据；不参与计划，落盘时丢弃）。 */
+  via?: 'subagent'
 }
 
 /** 一个产出：文件路径（相对工作区根）+ 可选的生成规则。 */
@@ -711,6 +718,7 @@ export type ValidationCode =
   | 'resource_order'
   | 'resource_unread'
   | 'stray_entry'
+  | 'derived_shape'
   | 'position_filled'
   | 'legacy_structure'
   | 'invalid_template'
@@ -825,6 +833,25 @@ export interface WorkflowEntry {
   runState?: true
   /** 本机给它打的标签（有才给；存在 `tags.json`，不在工作流文件里，见 `shared/tags.ts`）。 */
   tags?: string[]
+  /** 图的来源身份（`GraphSource.id`）：缺省 = 磁盘上的文件图。 */
+  source?: string
+  /** 来源的展示名（界面上「跟随 XXX」那种文案用它；文件图没有）。 */
+  sourceLabel?: string
+  /**
+   * 这张图来自只读来源：内容不可改、不能执行（只留摆位与设置）。
+   *
+   * 界面的「跟随」标、只读判断、分组都看它，**不再看具体来源的名字**。
+   */
+  readonly?: true
+  /** 派生图来自哪个工作区（列表分组用；文件图没有）。 */
+  workspace?: string
+  /** 派生图对应任务的原始状态（`task.json` 的 `status`，如 `in_progress` / `completed`）。 */
+  status?: string
+  /**
+   * 派生图实例所属会话的 agent 是否在跑（暂停 / 继续按钮的启用条件）。
+   * `undefined` = 没有实例会话（不知道状态，两个按钮都不点）。
+   */
+  running?: boolean
 }
 
 /** 工作流的一个版本（`versions/<图名>/<序号>.json`）。 */

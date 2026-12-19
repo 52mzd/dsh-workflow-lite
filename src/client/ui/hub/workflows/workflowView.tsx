@@ -34,9 +34,11 @@ import type { TagColors } from './TagMark.tsx'
 export type WorkflowGroupKey = Exclude<WorkflowGroupBy, 'none'>
 
 const GROUP: Record<WorkflowGroupBy, { label: LocaleKey; icon: IconName }> = {
+  source: { label: 'hub.wfGroup.source', icon: 'overview' },
   tag: { label: 'hub.wfGroup.tag', icon: 'tag' },
   trigger: { label: 'hub.wfGroup.trigger', icon: 'bolt' },
   updated: { label: 'hub.wfGroup.updated', icon: 'clock' },
+  time: { label: 'hub.wfGroup.time', icon: 'history' },
   none: { label: 'hub.group.none', icon: 'overview' },
 }
 
@@ -56,6 +58,14 @@ const UPDATED_TEXT: Record<string, LocaleKey> = {
   today: 'hub.wfBucket.today',
   week: 'hub.wfBucket.week',
   older: 'hub.wfBucket.older',
+}
+
+/** 「按时间」分组的四段标题（J）。 */
+const TIME_TEXT: Record<string, LocaleKey> = {
+  today: 'hub.wfTime.today',
+  yesterday: 'hub.wfTime.yesterday',
+  thisWeek: 'hub.wfTime.thisWeek',
+  older: 'hub.wfTime.older',
 }
 
 /**
@@ -172,12 +182,16 @@ export function workflowGroupFace(
   group: ListGroup<WorkflowEntry, WorkflowGroupKey>,
   colors: TagColors,
 ): GroupFace {
+  if (group.by === 'source') {
+    return { label: t(group.key === 'follow' ? 'hub.wfSource.follow' : 'hub.wfSource.mine') }
+  }
   if (group.by === 'trigger') {
     return {
       label: t(group.key === 'with' ? 'hub.wfBucket.withTrigger' : 'hub.wfBucket.noTrigger'),
     }
   }
   if (group.by === 'updated') return { label: t(UPDATED_TEXT[group.key] ?? 'hub.wfBucket.older') }
+  if (group.by === 'time') return { label: t(TIME_TEXT[group.key] ?? 'hub.wfTime.older') }
   if (group.by !== 'tag') return { label: '' }
   if (group.key === NO_TAG) return { label: t('hub.noTag') }
   return {

@@ -411,7 +411,9 @@ const Scene = memo(function Scene(
               walked={walked}
               lit={lineLit(line)}
               active={lineActive(line)}
-              open={lineLit(line)}
+              // 换排回环始终展开：折叠成「只画两头」会被当成「线没连上」（用户反馈）。
+              // 悬停仍会加粗/垫光晕，只是中段不再藏起来。
+              open
               onHover={props.onHover}
               onLine={props.onLine}
             />

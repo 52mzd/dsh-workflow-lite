@@ -383,6 +383,7 @@ export async function inspectPack(
           exists,
           () => hostCatalog(deps),
           deps.repository,
+          deps.graphOf,
         )
 
   return {
@@ -589,7 +590,7 @@ export async function applyPack(
       try {
         // 仓储写锁内复核，避免两个导入都看见地址空着、再先后开启。
         const enabled = current.document.nodes.filter(isTrigger).filter((node) => node.data.enabled)
-        const hooks = await occupiedHttpHooks(deps.repository, enabled)
+        const hooks = await occupiedHttpHooks(deps.repository, enabled, deps.graphOf)
         for (const { data } of enabled) {
           const gap = importTriggerGaps(hookGaps(data, hooks), replacing)[0]
           if (gap?.kind === 'hook') {
