@@ -39,6 +39,7 @@ export function buildContext(
   facts: PlanFacts,
   analysis: GraphAnalysis,
   skill?: SkillPlan,
+  dialect: Dialect = skill === undefined ? DSH_DIALECT : PORTABLE_DIALECT,
 ): RenderContext {
   // 只认步骤：连着资源的线两端有一头不在这里，自然不进前置、分支与循环。
   const steps = facts.document.nodes.filter(isStep)
@@ -79,8 +80,8 @@ export function buildContext(
     root,
     document: facts.document,
     skill,
-    // 导出成 skill 就是通用口径；其余（插件里执行、预览、整卷版）都是 DSH 口径。
-    dialect: skill === undefined ? DSH_DIALECT : PORTABLE_DIALECT,
+    // 插件默认 DSH。导出 skill 和独立客户端内联执行共用通用口径。
+    dialect,
   }
 }
 

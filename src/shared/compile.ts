@@ -20,26 +20,23 @@
  *
  * 计划里的各节分在 `compile/` 下：`context`（渲染上下文与步骤顺序）、`preface`（概览、本次执行、开始之前）、
  * `rules`（怎么执行、约定）、`flow`（流程）、`resources`（资源）、`inputs`（用户输入）、`tasks`（任务描述与步骤正文）、
- * `problems`（编译级问题与注意事项）、`options`（可选入参的类型）、`format`（文字小工具）。这里只留对外的入口与段序。
+ * `problems`（编译级问题与注意事项）、`options`（可选入参的类型）、`format`（文字小工具）、`render`（计划正文与段序）。
  *
  * @module @xiaoso/dsh-workflow-lite/shared/compile
  */
 
 import { createHash } from 'node:crypto'
-import { buildContext, isSolo, stepOrder } from './compile/context.ts'
-import { flowSection } from './compile/flow.ts'
+import { buildContext } from './compile/context.ts'
 import type { PlanOptions } from './compile/options.ts'
-import { beforeSection, overviewSection, runSection } from './compile/preface.ts'
-import { compileProblemsOf, planNotes } from './compile/problems.ts'
-import { resourcesSection } from './compile/resources.ts'
-import { conventionsSection, executionSection } from './compile/rules.ts'
-import { bodySection, taskText } from './compile/tasks.ts'
+import { compileProblemsOf } from './compile/problems.ts'
+import { renderPlan } from './compile/render.ts'
+import { taskText } from './compile/tasks.ts'
 import type { GraphAnalysis } from './graph.ts'
-import { PLAN_SECTIONS } from './limits.ts'
 import { withoutWorkflowId, writeDocument } from './model.ts'
 import type { PlanFacts, PlanId, PlanResult, WorkflowDocument } from './types.ts'
 
 export type { PlanOptions, RunStateSection, SkillPlan } from './compile/options.ts'
+export { buildFullText } from './compile/render.ts'
 
 // ─────────────────────────────────────────────────────────────
 // 对外 API
@@ -59,22 +56,6 @@ export function buildPlan(
   const problems = compileProblemsOf(facts, options)
   if (problems.length > 0) return { plan: '', problems }
   return { plan: renderPlan(facts, analysis, options, false), problems: [] }
-}
-
-/**
- * 整卷版：**同一份段结构**，但把"路径引用"换成"内联正文"（给人和存档）。
- *
- * 「流程」表不再有「任务描述」列（路径是本机私有的、带不走），资源逐项带上说明，
- * 末尾追加「步骤正文」，按执行顺序逐步骤内联 `data.prompt` 原文。
- * 有编译级问题时返回空串（与派发版的失败姿态一致——不替它编内容、也不给空正文放行）。
- */
-export function buildFullText(
-  facts: PlanFacts,
-  analysis: GraphAnalysis,
-  options?: PlanOptions,
-): string {
-  if (compileProblemsOf(facts, options).length > 0) return ''
-  return renderPlan(facts, analysis, options, true)
 }
 
 /**
@@ -106,47 +87,4 @@ export function planIdOf(document: WorkflowDocument): PlanId {
     .update(writeDocument(withoutWorkflowId(document)), 'utf8')
     .digest('hex')
     .slice(0, 8)
-}
-
-// ─────────────────────────────────────────────────────────────
-// 段结构
-// ─────────────────────────────────────────────────────────────
-
-/**
- * 段序：先说这是什么（概览）、这次的事实（本次执行）、动手前要做的（开始之前），
- * 再给规矩与定义（怎么执行、约定），然后是图本身（流程）和供查阅的总览（资源），最后是警告与运行状态。
- * 定义都在用到它之前；同一件事只在一处说完。
- */
-function renderPlan(
-  facts: PlanFacts,
-  analysis: GraphAnalysis,
-  options: PlanOptions | undefined,
-  inline: boolean,
-): string {
-  const ctx = buildContext(facts, analysis, options?.skill)
-  const sections: string[] = [
-    overviewSection(facts, ctx, inline),
-    runSection(facts, ctx, inline),
-    beforeSection(facts, ctx, options),
-    executionSection(facts, ctx, inline),
-    conventionsSection(ctx, inline, options),
-    flowSection(facts, ctx, inline, options),
-    resourcesSection(ctx, inline),
-  ]
-  // 只放影响执行的警告；提示（hint）是写给画图的人的修图建议，执行者用不上。
-  const notes = planNotes(ctx.analysis, options).filter((note) => note.level === 'warning')
-  if (notes.length > 0) {
-    sections.push([PLAN_SECTIONS.notes, ...notes.map((note) => `- ${note.message}`)].join('\n'))
-  }
-  if (options?.runState !== undefined) {
-    const run = {
-      instance: options.runState.instance,
-      workflow: facts.name,
-      steps: stepOrder(ctx),
-      solo: isSolo(ctx),
-    }
-    sections.push(ctx.dialect.runState(run).join('\n'))
-  }
-  if (inline) sections.push(bodySection(ctx))
-  return `${sections.filter((section) => section !== '').join('\n\n')}\n`
 }

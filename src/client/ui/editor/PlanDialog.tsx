@@ -11,6 +11,7 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PlanBuildResponse } from '../../../shared/wire/plan.ts'
+import { downloadFile } from '../../app/download.ts'
 import type { T } from '../../i18n.ts'
 import { errorMessage } from '../../rpc.ts'
 import { Markdown } from '../files/Markdown.tsx'
@@ -78,12 +79,7 @@ export function PlanDialog(props: {
 
   const download = (): void => {
     const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `${props.name}${version === 'human' ? '.full' : ''}.plan.md`
-    anchor.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    downloadFile(blob, `${props.name}${version === 'human' ? '.full' : ''}.plan.md`)
   }
 
   const tree = (

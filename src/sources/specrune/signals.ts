@@ -14,6 +14,10 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 
+import { commandSegments } from './stepDefinitions.ts'
+
+export { commandSegments }
+
 /** 步骤来源（与 `workflowSteps.StepVia` 结构一致；不 import 它，避免循环依赖）。 */
 export type SignalVia = 'main' | 'subagent'
 
@@ -139,26 +143,6 @@ function stringArgument(data: unknown, key: string): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
 
-/** 去掉 heredoc 内容：`cat > f <<'EOF' … EOF` 只留 `cat > f `。 */
-function stripHeredocs(text: string): string {
-  const kept: string[] = []
-  let marker: string | null = null
-  for (const line of text.split('\n')) {
-    if (marker !== null) {
-      if (line.trim() === marker) marker = null
-      continue
-    }
-    const match = /<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/u.exec(line)
-    if (match === null) {
-      kept.push(line)
-      continue
-    }
-    marker = match[1] as string
-    kept.push(line.slice(0, match.index))
-  }
-  return kept.join('\n')
-}
-
 /**
  * 去掉 **`cat` / `tee` / `echo` / `printf` 的 heredoc 正文**（文档内容），保留 `python3` / `node`
  * 的 heredoc 正文（那是脚本，要扫 `open(...)`）。
@@ -181,19 +165,6 @@ function stripDocumentHeredocs(text: string): string {
     kept.push(line.slice(0, line.indexOf('<<')))
   }
   return kept.join('\n')
-}
-
-/** 去掉引号内的内容：`echo "specrune task add-context"` 不算执行过。 */
-function unquoted(text: string): string {
-  return text.replace(/'(?:[^'\\]|\\.)*'/gu, "''").replace(/"(?:[^"\\]|\\.)*"/gu, '""')
-}
-
-/** 命令按 `&&` / `||` / `;` / `|` / 换行切段（清洗 heredoc 与引号后）。 */
-export function commandSegments(text: string): string[] {
-  return unquoted(stripHeredocs(text))
-    .split(/&&|\|\||[;|\n]/u)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment !== '')
 }
 
 /** 命令里有没有一段真的以这个子命令开头。 */

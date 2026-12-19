@@ -9,6 +9,7 @@
 import { PACK_CHUNK_BYTES, type PackReadResponse } from '../../shared/pack.ts'
 import { fromBase64, toBase64 } from '../model/pack.ts'
 import type { WorkflowLiteRpc } from '../rpc.ts'
+import { downloadFile } from './download.ts'
 
 /** 进度：已经搬了多少、一共多少（字节）。 */
 export type Progress = (done: number, total: number) => void
@@ -46,16 +47,11 @@ export async function downloadPack(
 
 /** 交给浏览器存成文件。 */
 export function saveFile(bytes: Uint8Array, fileName: string): void {
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  link.style.display = 'none'
-  document.body.append(link)
-  link.click()
-  link.remove()
-  // 下载是异步开始的：等一会儿再收回地址。
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  const part =
+    bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : new Uint8Array(bytes)
+  downloadFile(new Blob([part], { type: 'application/zip' }), fileName)
 }
 
 /** 把用户选的文件传到主机暂存，回暂存编号。 */

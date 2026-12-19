@@ -134,16 +134,19 @@ export function conventionsSection(
   options?: PlanOptions,
 ): string {
   const lines: string[] = [PLAN_SECTIONS.conventions]
-  if (ctx.skill !== undefined) lines.push(...skillPathItems(ctx, options?.runState !== undefined))
+  if (ctx.dialect.id === 'portable')
+    lines.push(...portablePathItems(ctx, options?.runState !== undefined))
   else lines.push('- **路径**：相对路径都相对工作区。')
   // 记忆目录就在 dataDir（skill 里是 skill 目录）下，执行时要改它：不说除外，这句和记忆的说明就打架了。
   const home = `${ctx.skill === undefined ? code('dataDir') : 'skill 目录'}${hasMemory(ctx) ? '（记忆目录除外：它跨执行留着，照记忆的说明就地改）' : ''}`
+  const exclusion =
+    ctx.dialect.id === 'portable' && ctx.skill === undefined ? '' : `，不要写进 ${home}`
   if (ctx.root === undefined) {
-    lines.push(`- **产出写到哪**：工作区里，不要写进 ${home}。`)
+    lines.push(`- **产出写到哪**：工作区里${exclusion}。`)
   } else {
     const kind = isAbsoluteRoot(ctx.root) ? '绝对路径' : '相对工作区'
     lines.push(
-      `- **产出根目录**：${code(ctx.root)}（${kind}）。资源和任务描述里的产出路径都已拼好，原样使用；产出一律写到这里，不要写进 ${home}。`,
+      `- **产出根目录**：${code(ctx.root)}（${kind}）。资源和任务描述里的产出路径都已拼好，原样使用；产出一律写到这里${exclusion}。`,
     )
   }
   if (nonEmptyResources(ctx).length > 0) {
@@ -179,11 +182,9 @@ function hasStepMemory(ctx: RenderContext): boolean {
 }
 
 /**
- * skill 口径的路径约定。`{skill}` 一定有（任务描述在包里）；`{instance}` 只在真用到时才说——
- * 没配产出根目录时默认值里就有它，记运行状态时状态文件的路径里也有它；插件建实例时换成实例 id，
- * skill 里由执行者自己取。
+ * 通用口径的路径约定。只有打包成 skill 时才有 `{skill}`，`{instance}` 只在真用到时才说。
  */
-function skillPathItems(ctx: RenderContext, runState: boolean): string[] {
+function portablePathItems(ctx: RenderContext, runState: boolean): string[] {
   const usesInstance =
     runState ||
     hasInstanceVar(ctx.root ?? '') ||
@@ -196,13 +197,19 @@ function skillPathItems(ctx: RenderContext, runState: boolean): string[] {
     ? ''
     : `派给子代理或队员时，先把 ${code(SKILL_VAR)} 换成绝对路径再交出去——他们看不到这个目录。`
   return [
-    `- **${code(SKILL_VAR)}**：这个 skill 的目录（SKILL.md 所在的那一层，加载 skill 时给出的路径）。各步骤的任务描述、附带的资料${hasMemory(ctx) ? '、skill 和记忆' : '和 skill '}都写成 ${code(`${SKILL_VAR}/…`)}。${handOut}`,
+    ...(ctx.skill === undefined
+      ? []
+      : [
+          `- **${code(SKILL_VAR)}**：这个 skill 的目录（SKILL.md 所在的那一层，加载 skill 时给出的路径）。各步骤的任务描述、附带的资料${hasMemory(ctx) ? '、skill 和记忆' : '和 skill '}都写成 ${code(`${SKILL_VAR}/…`)}。${handOut}`,
+        ]),
     ...(usesInstance
       ? [
           `- **${code(INSTANCE_VAR)}**：这次执行的编号。开始执行时取当前时间（${code('YYYYMMDD-HHmmss')}），路径里的 ${code(INSTANCE_VAR)} 都换成它，整次执行用同一个${resumed}。`,
         ]
       : []),
-    '- **其余相对路径**：相对工作区（当前工作目录），不是相对 skill 目录。',
+    ctx.skill === undefined
+      ? '- **路径**：相对路径都相对工作区。'
+      : '- **其余相对路径**：相对工作区（当前工作目录），不是相对 skill 目录。',
   ]
 }
 

@@ -351,6 +351,13 @@ export function portableRunStateLines(facts: RunStateFacts): string[] {
     '',
     ...initial,
     '',
+    ...portableStateRules(),
+  ]
+}
+
+/** Portable state files use the same update rules for new and existing runs. */
+export function portableStateRules(): string[] {
+  return [
     '- **字段**：',
     `  - 整体 ${code('status')}：${code('pending')} / ${code('running')} / ${code('waiting')} / ${code('done')} / ${code('failed')} / ${code('cancelled')}；${code('note')} 在 ${code('waiting')} 时写等什么，${code('failed')} / ${code('cancelled')} 时写原因；${code('updatedAt')} 是最后一次改动的时间（ISO 8601，带时区）。`,
     `  - 每个步骤：${code('status')}（${code('pending')} / ${code('running')} / ${code('waiting')} / ${code('done')} / ${code('failed')} / ${code('skipped')}）、${code('round')}（第几轮，从 1 起，循环每回到这一步加 1）、${code('verdict')}（有条件出边的步骤做完必填，取「分支」里列出的值）、${code('summary')}（一两句结论，别贴原文）、${code('outputs')}（这一轮实际写出的文件，照任务描述里的路径写）、${code('error')}（${code('failed')} 时写原因）。`,

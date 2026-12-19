@@ -22,17 +22,8 @@ import {
   WORKFLOW_LITE_ENDPOINTS,
   type WorkflowLiteEndpoint,
 } from '../shared/wire.ts'
-import { dispatchConfig } from './rpc/config.ts'
-import { dispatchFollow } from './rpc/follow.ts'
-import { dispatchGraph } from './rpc/graph.ts'
-import { dispatchHost } from './rpc/hostAccess.ts'
-import { dispatchMemory } from './rpc/memory.ts'
-import { dispatchPack } from './rpc/pack.ts'
-import { dispatchPlan } from './rpc/plan.ts'
-import { dispatchRemote } from './rpc/remote.ts'
-import { dispatchRun } from './rpc/run.ts'
+import { dispatch } from './rpc/dispatch.ts'
 import { fail, type RpcDeps, type RpcResult } from './rpc/shared.ts'
-import { dispatchTrigger } from './rpc/trigger.ts'
 
 /**
  * 注册全部画布路由。
@@ -91,35 +82,4 @@ async function serve(
 
 function respond(rpcId: string, result: RpcResult<unknown>): Response {
   return Response.json({ type: 'server-response', rpcId: RpcId(rpcId), result })
-}
-
-// ─────────────────────────────────────────────────────────────
-// 分派
-// ─────────────────────────────────────────────────────────────
-
-/** endpoint 是否属于 `<group>/*` 这一组（同时把类型收窄到这一组）。 */
-function inGroup<Group extends string>(
-  endpoint: WorkflowLiteEndpoint,
-  group: Group,
-): endpoint is Extract<WorkflowLiteEndpoint, `${Group}/${string}`> {
-  return endpoint.startsWith(`${group}/`)
-}
-
-async function dispatch(
-  deps: RpcDeps,
-  endpoint: WorkflowLiteEndpoint,
-  payload: unknown,
-): Promise<RpcResult<unknown>> {
-  if (inGroup(endpoint, 'graph')) return dispatchGraph(deps, endpoint, payload)
-  if (inGroup(endpoint, 'follow')) return dispatchFollow(deps, endpoint, payload)
-  if (inGroup(endpoint, 'plan')) return dispatchPlan(deps, endpoint, payload)
-  if (inGroup(endpoint, 'run')) return dispatchRun(deps, endpoint, payload)
-  if (inGroup(endpoint, 'trigger')) return dispatchTrigger(deps, endpoint, payload)
-  if (inGroup(endpoint, 'memory')) return dispatchMemory(deps, endpoint, payload)
-  if (inGroup(endpoint, 'host')) return dispatchHost(deps, endpoint, payload)
-  if (inGroup(endpoint, 'config')) return dispatchConfig(deps, endpoint, payload)
-  if (inGroup(endpoint, 'pack')) return dispatchPack(deps, endpoint, payload)
-  if (inGroup(endpoint, 'remote')) return dispatchRemote(deps, endpoint, payload)
-  const exhaustive: never = endpoint
-  throw new Error(`unknown endpoint ${String(exhaustive)}`)
 }

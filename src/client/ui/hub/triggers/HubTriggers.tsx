@@ -77,7 +77,6 @@ export function HubTriggers(props: {
   )
   // 从「全部记录」进来直接看时间线。
   const [tab, setTab] = useState<DetailTab>(props.start === undefined ? 'overview' : 'timeline')
-  const pickRevision = useRef(0)
   const catalog = useCatalog(rpc, props.session, active)
   const list = hubData.list
 
