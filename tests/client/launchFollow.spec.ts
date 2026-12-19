@@ -91,7 +91,6 @@ describe('useLaunch：catalog 条目 → FollowControl 的映射', () => {
       props: {
         rpc: { call: vi.fn() } as unknown as WorkflowLiteRpc,
         session: undefined,
-        openView: () => {},
       },
       t,
       wf: {
