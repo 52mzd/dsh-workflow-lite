@@ -23,6 +23,7 @@ import type {
   WorkflowEdge,
   WorkflowNode,
 } from '../../../shared/types.ts'
+import type { EmbeddedView } from '../../app/embeddedView.ts'
 import type { HostAccess } from '../../app/host.ts'
 import type { T } from '../../i18n.ts'
 import { type Edit, type FocusFile, findNode, type Selection } from '../../model/editor.ts'
@@ -76,6 +77,7 @@ export interface InspectorProps {
   tabs?: React.ReactNode
   /** 工作流名（换引用的记忆时用）；实例视图不给。 */
   workflow?: string | null
+  templateFile?: EmbeddedView['templateFile']
   /** 换一条记忆、把资源卡换成记忆：弹「选已有的 / 新建」。 */
   onPickMemory?: PickMemory
 }
@@ -112,6 +114,7 @@ export function Inspector(props: InspectorProps): React.JSX.Element | null {
           onRemove={props.onRemoveNode}
           tabs={props.tabs}
           workflow={props.workflow ?? null}
+          templateFile={props.templateFile}
           {...(props.onPickMemory === undefined ? {} : { onPickMemory: props.onPickMemory })}
         />
       )

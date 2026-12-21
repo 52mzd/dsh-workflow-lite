@@ -77,7 +77,7 @@ export function useLaunch(input: LaunchInput): {
     state.name === null
       ? undefined
       : wf.catalog?.workflows.find((entry) => entry.name === state.name && entry.readonly === true)
-  const followOnly = followEntry !== undefined
+  const followOnly = state.readOnly || followEntry !== undefined
   const launchBlocked = launchBlockedReason({
     bridge: sessions?.available() === true,
     session: here,
@@ -188,16 +188,17 @@ export function useLaunch(input: LaunchInput): {
     },
     [state.doc, startRun],
   )
-  /** 派生图的暂停 / 继续：host 从实例记录解析所属会话，这里只传图名。 */
+  /** 会话由 host 解析。来源身份必须来自打开的图，不能随同名列表项变化。 */
   const followAction = useCallback(
     async (action: 'pause' | 'resume'): Promise<void> => {
       const name = state.name
-      if (name === null) return
+      if (name === null || state.view === 'definition') return
       try {
         // 没有当前会话也照样发：host 从派生实例记录里解析它属于哪个会话（R2-3）。
         const result = await rpc.call('follow/control', {
           action,
           workflow: name,
+          ...(state.sourceKey && { sourceKey: state.sourceKey }),
           ...(here === undefined ? {} : { session: here }),
         })
         wf.notify(result.message)
@@ -207,7 +208,7 @@ export function useLaunch(input: LaunchInput): {
         wf.notify(`${t('launch.failed')}：${errorMessage(error)}`, 'error')
       }
     },
-    [state.name, rpc, here, wf, t],
+    [state.name, state.sourceKey, state.view, rpc, here, wf, t],
   )
   const follow = useMemo(
     () => ({

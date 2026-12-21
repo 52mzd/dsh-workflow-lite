@@ -12,12 +12,13 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { isResource } from '../../../../shared/model.ts'
 import type { ResourceItem, ResourceNode } from '../../../../shared/types.ts'
 import type { RunLatestOutput } from '../../../../shared/wire/run.ts'
-import { displayKey, useLatestOutputs } from '../../../app/useDisplayStats.ts'
+import { displayKey, latestTarget, useLatestOutputs } from '../../../app/useDisplayStats.ts'
 import type { Workflow } from '../../../app/useWorkflow.ts'
 import { type WorkflowLiteRpc, withSession } from '../../../rpc.ts'
 
 export interface CanvasDisplayInput {
   rpc: WorkflowLiteRpc
+  scope?: string | undefined
   state: Workflow['state']
   runId: string | null
   openRun(id: string): void
@@ -39,6 +40,7 @@ export interface LatestOpen {
 
 export function useCanvasDisplay({
   rpc,
+  scope,
   state,
   runId,
   openRun,
@@ -54,19 +56,23 @@ export function useCanvasDisplay({
   const [latestOpen, setLatestOpen] = useState<LatestOpen | null>(null)
   const workflow = runId === null ? (state.name ?? null) : null
   /** 展示卡的「上次执行」：随画布轮询（看着实例时不问）。 */
-  const polled = useLatestOutputs(rpc, workflow, state.doc, quiet, session)
+  const sourceKey = state.sourceKey
+  const polled = useLatestOutputs(rpc, workflow, state.doc, quiet, session, scope, sourceKey)
+  const source = JSON.stringify([workflow, scope, sourceKey])
   /** 按需问来的（按工作流记，换了工作流作废）；问到没有是 `null`。 */
   const [asked, setAsked] = useState<{
-    workflow: string | null
+    source: string
     outputs: Record<string, RunLatestOutput | null>
-  }>({ workflow, outputs: {} })
+  }>({ source, outputs: {} })
   const pending = useRef(new Set<string>())
-  const extra = asked.workflow === workflow ? asked.outputs : NONE
+  const extra = asked.source === source ? asked.outputs : NONE
 
   const outputs = useMemo(() => {
     const merged: Record<string, RunLatestOutput> = {}
-    for (const [key, found] of Object.entries(extra)) if (found !== null) merged[key] = found
-    return { ...merged, ...polled }
+    for (const [key, found] of Object.entries({ ...extra, ...polled })) {
+      if (found !== null) merged[key] = found
+    }
+    return merged
   }, [extra, polled])
   const outputsRef = useRef(outputs)
   outputsRef.current = outputs
@@ -78,25 +84,28 @@ export function useCanvasDisplay({
       const entry = resourceOf(docRef.current, node)?.data.items[item]
       if (workflow === null || (entry?.kind !== 'file' && entry?.kind !== 'folder')) return
       const key = displayKey(node, item)
-      const ask = `${workflow}\n${key}`
+      const ask = `${source}\n${key}`
       if (key in outputsRef.current || key in askedRef.current || pending.current.has(ask)) return
       pending.current.add(ask)
       const done = (found: RunLatestOutput | null): void => {
         pending.current.delete(ask)
         setAsked((was) => ({
-          workflow,
-          outputs: { ...(was.workflow === workflow ? was.outputs : {}), [key]: found },
+          source,
+          outputs: { ...(was.source === source ? was.outputs : {}), [key]: found },
         }))
       }
       rpc
         .call(
           'run/latest',
-          withSession({ workflow, targets: [{ node, value: entry.value }] }, session),
+          withSession(
+            { workflow, sourceKey, targets: [latestTarget(node, entry, scope)] },
+            session,
+          ),
         )
         .then(({ latest }) => done(latest[0] ?? null))
         .catch(() => done(null))
     },
-    [rpc, workflow, session],
+    [rpc, workflow, session, source, sourceKey, scope],
   )
 
   const open = useCallback((node: string, item: number, sub?: string): void => {
@@ -116,13 +125,17 @@ export function useCanvasDisplay({
   const answered = useCallback(
     (node: string, item: number): boolean => {
       const key = displayKey(node, item)
-      return key in outputs || key in extra
+      return key in polled || key in extra
     },
-    [outputs, extra],
+    [polled, extra],
   )
   const canvasDisplay = useMemo(
-    () => ({ run: null, latest: { rpc, outputs, openRun, want, answered }, open }),
-    [rpc, outputs, openRun, want, answered, open],
+    () => ({
+      run: null,
+      latest: { rpc, outputs, openRun, want, answered, openByItem: scope !== undefined },
+      open,
+    }),
+    [rpc, outputs, openRun, want, answered, open, scope],
   )
   return { docRef, textView, setTextView, latestOpen, setLatestOpen, canvasDisplay }
 }

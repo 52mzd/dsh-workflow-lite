@@ -11,6 +11,8 @@ export interface FollowControlRequest {
   action: FollowAction
   /** 派生图的图名（`graph/list` 里的那一项）。 */
   workflow: string
+  /** 打开画布时的来源身份，同名换源后旧操作失效。 */
+  sourceKey?: string
   /** 哪个会话（没有实例记录时用它；有实例时以实例记录的会话为准）。 */
   session?: string
 }

@@ -26,6 +26,9 @@ import {
   AlertCircle,
 } from 'lucide-react'
 import { api, native, useSaved, useProject } from './client'
+import { attachShellActions, hasOverlayTitleBar, rememberLocation, workflowEntry } from './shell'
+import { useClose } from './close'
+import type { StageRef } from './sessions'
 import {
   type Host,
   withModels,
@@ -42,10 +45,11 @@ import {
   starter,
   uid,
   matches,
+  pending,
   newNode,
 } from './model'
 import { serializeWorkflow, parsePackage, parseWorkflow } from './workflow'
-import type { StudioLaunch } from './workflow/Studio'
+import type { EditorActions, EditorLocation, StudioLaunch } from './workflow/Studio'
 import { IconButton, Dialog, Segment } from './ui'
 import { motion, RollingNumber, SwapText } from './workflow/motion'
 import { Canvas } from './Canvas'
@@ -67,17 +71,28 @@ const nav = [
   ['panel', '项目管理', FolderGit2],
 ] as const
 const mac = /Mac/.test(navigator.platform)
-const drag = native && mac ? { 'data-tauri-drag-region': '' } : {}
+const overlay = hasOverlayTitleBar()
+const drag = overlay ? { 'data-tauri-drag-region': '' } : {}
 type Modal = 'hosts' | 'settings' | 'run' | 'delete' | Editor
 function App() {
   const [host, setHost] = useSaved<Host>('wl.studio.host', () => 'codex')
+  const editor = useRef<EditorActions | null>(null)
+  const initialWorkflow = useRef(workflowEntry?.Workflow)
+  useEffect(() => {
+    if (workflowEntry?.Host) setHost(workflowEntry.Host)
+  }, [setHost])
+  const [view, setView] = useState<EditorLocation>({
+    workflow: null,
+    instance: null,
+    readOnly: false,
+  })
   const [ready, setReady] = useState(false)
   const [flows, setFlows] = useSaved<Flow[]>('wl.flows.v1', () => [starter()])
   const [profile, setProfile] = useSaved<Profile>('wl.profile', () => defaults)
   const [current, focus] = useSaved('wl.flow', () => flows[0].id)
   const [root, setRoot] = useState(''),
     [settings, prefs] = useState<Settings>({ tools: {}, recent: [] })
-  const [page, go] = useState<Page>('studio'),
+  const [page, go] = useState<Page>(workflowEntry?.Page ?? 'studio'),
     [query, search] = useState(''),
     [filter, setFilter] = useState('active')
   const [sidebar, showSide] = useState(true),
@@ -85,9 +100,10 @@ function App() {
     [workspace, popup] = useState(false)
   const [modal, display] = useState<Modal>(),
     [selected, select] = useState(''),
-    [runId, selectRun] = useState(''),
+    [selection, setSelection] = useState<{ id: string; stage?: number }>({ id: '' }),
     [actionId, action] = useState(''),
-    [resume, setResume] = useState<Run>()
+    [resume, setResume] = useState<StageRef>()
+  const selectRun = (id: string, stage?: number) => setSelection({ id, stage })
   const [panelRevision, revise] = useState(0)
   const [toast, note] = useState(''),
     [busy, setBusy] = useState(false)
@@ -98,6 +114,19 @@ function App() {
     clearTimeout(timeout.current)
     timeout.current = window.setTimeout(() => note(''), 6500)
   }, [])
+  useEffect(() => {
+    const name = initialWorkflow.current
+    if (!name || !editor.current) return
+    initialWorkflow.current = undefined
+    if (name !== view.workflow || view.instance || view.readOnly)
+      void editor.current.openTemplate(name).catch((error) => notify(String(error)))
+  }, [view, notify])
+  useEffect(() => {
+    if (view.workflow)
+      rememberLocation(view.workflow, host)?.catch((error) => notify(String(error)))
+  }, [view.workflow, host, notify])
+  useClose(editor, notify)
+  useEffect(() => attachShellActions(notify), [notify])
   const flow = flows.find((f) => f.id === current) ?? flows[0]
   const [linked, link] = useState('')
   useEffect(() => link(''), [root])
@@ -120,6 +149,9 @@ function App() {
     panel: 0,
   }
   useEffect(() => showDetail(page === 'tasks' ? visible?.id || '' : ''), [page, visible?.id])
+  useEffect(() => {
+    if (native) api.clients(host, profile).catch((e) => notify(String(e)))
+  }, [host, profile, notify])
   useEffect(() => {
     api
       .prefs()
@@ -168,11 +200,16 @@ function App() {
   function update(f: Flow) {
     setFlows((old) => old.map((v) => (v.id === f.id ? f : v)))
   }
-  async function open(path?: string) {
+  async function open(path?: string, forExecution = false) {
     popup(false)
     try {
+      if (path !== root && editor.current && !(await editor.current.flush())) {
+        notify('当前工作流未能保存，请先处理画布中的错误再切换工作区。')
+        return null
+      }
       const result = path ? await api.open(path) : await api.pick()
       if (result) {
+        if (forExecution && result !== root) editor.current?.preferTemplate(result)
         setRoot(result)
         select('')
         search('')
@@ -247,13 +284,13 @@ function App() {
     action(id)
     display(mode)
   }
-  async function launch(t?: Task, old?: Run) {
+  async function launch(t?: Task, old?: StageRef) {
     if (busy) return
     setBusy(true)
     try {
       if (!root && !(await open())) return
       setResume(old)
-      action(t?.id || old?.plan.task || '')
+      action(t?.id || old?.run.plan.task || '')
       display('run')
     } finally {
       setBusy(false)
@@ -266,16 +303,24 @@ function App() {
     go('tasks')
   }
   async function runWorkflow(input: StudioLaunch) {
+    if (input.root !== root) throw Error('工作区已切换，请重新执行。')
     const name = input.workflow || 'Workflow Lite'
     if (input.instance && linked && !linkedTask) throw Error('任务已失效或归档，请重新选择关联任务')
     if (input.resume && linked && input.task !== linked)
       throw Error('会话与关联任务不匹配，请改用新会话')
     const bound = input.task ?? (input.instance && linkedTask ? linkedTask.id : null)
+    if (bound) {
+      const task = choices.find((row) => row.id === bound)
+      if (!task) throw Error('任务已失效、归档或完成，请重新选择关联任务。')
+      if (pending(task))
+        throw Error('请先在「SpecRune 任务」中拆分「' + task.title + '」或填写不拆分理由。')
+    }
     const id = await api.start({
       root: input.root,
       task: bound,
       name,
       resume: input.resume,
+      resumeStage: input.resumeStage,
       instance: input.instance,
       stages: withModels(
         [{ title: name, role: 'implement', host: input.host, prompt: input.prompt }],
@@ -287,10 +332,48 @@ function App() {
     refresh()
     go('runs')
   }
-  async function showRun(run: Run) {
+  async function showRun(run: Run, stage?: number) {
     if (root !== run.plan.root && !(await open(run.plan.root))) return
-    selectRun(run.id)
+    selectRun(run.id, stage)
     go('runs')
+  }
+  async function taskCanvas(task: Task, mode: 'follow' | 'compose') {
+    try {
+      const canvas = editor.current
+      if (!canvas) throw Error('画布还在加载，请稍后再试。')
+      if (!(await canvas.flush())) throw Error('请先处理画布中的保存错误。')
+      const entries = await canvas.workflows()
+      if (mode === 'follow') {
+        const source = entries.find(
+          (entry) => entry.readonly && entry.sourceRef === '.specrune/tasks/' + task.id,
+        )
+        if (!source) throw Error('未找到任务流。请检查当前项目的 SpecRune 工作流和任务文件。')
+        await canvas.openTemplate(source.name, source.sourceKey)
+        link('')
+      } else {
+        const editable = entries.filter((entry) => !entry.readonly && !entry.invalid)
+        const current = editable.find((entry) => entry.name === view.workflow)
+        const target = current ?? editable.sort((a, b) => b.updatedAt - a.updatedAt)[0]
+        if (!target) await canvas.create()
+        else if (!current || view.instance || view.readOnly) await canvas.openTemplate(target.name)
+        link(task.id)
+        notify('已关联「' + task.title + '」。请在画布确认工作流，再点击「执行」。')
+      }
+      go('studio')
+    } catch (e) {
+      notify(String(e))
+    }
+  }
+  async function showInstance(id: string) {
+    try {
+      if (!editor.current || !(await editor.current.openInstance(id))) {
+        notify('未找到该工作流实例，可能已在工作流中心删除。')
+        return
+      }
+      go('studio')
+    } catch (e) {
+      notify(String(e))
+    }
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -324,9 +407,7 @@ function App() {
   })
   return (
     <div
-      className={
-        motion.root + ' app ' + (native && mac ? 'mac ' : '') + (sidebar ? '' : 'collapsed')
-      }
+      className={motion.root + ' app ' + (overlay ? 'mac ' : '') + (sidebar ? '' : 'collapsed')}
       onClick={() => popup(false)}
     >
       {sidebar && (
@@ -432,7 +513,41 @@ function App() {
             <ChevronDown size={13} />
           </button>
           <div className="grow" {...drag} />
-          {page === 'studio' ? (
+          {page === 'studio' && (view.instance || view.readOnly) ? (
+            <>
+              <span className="hint studio-source">
+                {view.instance
+                  ? '运行实例'
+                  : view.view
+                    ? 'SpecRune · 只读'
+                    : '跟随进度 · 暂无流程定义'}
+              </span>
+              {view.view && view.workflow && view.sourceKey && (
+                <Segment
+                  value={view.view}
+                  change={(next) => {
+                    if (next !== view.view && view.workflow)
+                      void editor.current?.openTemplate(view.workflow, view.sourceKey, next)
+                  }}
+                  items={[
+                    ['progress', '跟随进度'],
+                    ['definition', '完整流程'],
+                  ]}
+                />
+              )}
+              {view.instance && view.workflow && (
+                <button
+                  className="secondary"
+                  onClick={() => editor.current?.openTemplate(view.workflow!, view.sourceKey)}
+                >
+                  返回工作流
+                </button>
+              )}
+              <button className="secondary" onClick={() => editor.current?.create()}>
+                <Plus size={14} /> 新建工作流
+              </button>
+            </>
+          ) : page === 'studio' ? (
             <>
               {(spec || linked) && (
                 <label
@@ -524,7 +639,7 @@ function App() {
         {waiting &&
           (page !== 'runs' ||
             waiting.plan.root !== root ||
-            waiting.id !== (runId || runs[0]?.id)) && (
+            waiting.id !== (selection.id || runs[0]?.id)) && (
             <button className="banner" onClick={() => showRun(waiting)}>
               {waiting.plan.name} 正在等待确认 · 查看请求
             </button>
@@ -533,12 +648,17 @@ function App() {
           <div className="studio-frame" hidden={page !== 'studio'} inert={page !== 'studio'}>
             <Suspense fallback={<div className="empty">正在打开工作流…</div>}>
               <Studio
+                actions={editor}
+                onLocation={setView}
+                openWorkspace={(path) => open(path, true)}
+                recent={settings.recent}
                 root={root}
                 active={page === 'studio'}
                 host={host}
+                linkedTask={linkedTask?.id}
                 runs={runs}
-                openRun={(id) => {
-                  selectRun(id)
+                openRun={(id, stage) => {
+                  selectRun(id, stage)
                   go('runs')
                 }}
                 launch={runWorkflow}
@@ -568,11 +688,8 @@ function App() {
         )}
         {page === 'tasks' && (
           <Tasks
-            compose={(t) => {
-              link(t.id)
-              go('studio')
-              notify('已关联「' + t.title + '」。从画布选择或新建工作流，再点击「执行」。')
-            }}
+            follow={(t) => taskCanvas(t, 'follow')}
+            compose={(t) => taskCanvas(t, 'compose')}
             {...{
               tasks,
               runs,
@@ -593,7 +710,9 @@ function App() {
         {page === 'runs' && (
           <Runs
             {...{ runs, notify, root }}
-            selected={runId}
+            showInstance={showInstance}
+            selected={selection.id}
+            stage={selection.stage}
             select={selectRun}
             reload={refresh}
             resume={(r) => launch(undefined, r)}
@@ -618,7 +737,8 @@ function App() {
         {page === 'clients' && (
           <Clients
             tasks={tasks}
-            liveRuns={active}
+            runs={runs}
+            showRun={showRun}
             prefs={settings}
             openSettings={() => display('settings')}
             showTask={showTask}

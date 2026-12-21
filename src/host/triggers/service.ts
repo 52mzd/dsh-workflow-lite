@@ -104,6 +104,8 @@ import {
   type DueFire,
   isActive,
   planRound,
+  recordFailure,
+  resetFailures,
   startRun,
   upcoming,
 } from './reconcile.ts'
@@ -330,7 +332,7 @@ export class TriggerService {
    * 卡片关掉了、删掉了的排着的都记成跳过；全部暂停时留着不发。
    */
   private async releaseQueued(runs: TriggerRuns, now: number, paused: boolean): Promise<void> {
-    for (const { workflow: key, node } of await this.store.queuedCounts()) {
+    for (const { workflow: key, node } of this.store.queuedCounts()) {
       const found = await this.definition(key, node, true)
       if (!found.ok) {
         // 找不到整张图时让显式删除处理记录。改名时旧路径可能暂时消失。
@@ -641,9 +643,7 @@ export class TriggerService {
   }
 
   private async clearFailures(ref: LiveRef): Promise<void> {
-    this.store.runs.updateOne(ref.workflow, ref.node, (run) => {
-      delete run.failures
-    })
+    this.store.runs.updateOne(ref.workflow, ref.node, resetFailures)
   }
 
   // ── 共用 ───────────────────────────────────────────────────
@@ -655,17 +655,13 @@ export class TriggerService {
   private async settle(workflowId: string, record: FireRecord, maxFailures: number): Promise<void> {
     this.store.runs.updateOne(workflowId, record.node, (run) => {
       if (record.outcome === 'sent') {
+        const pending = run.pending?.find((entry) => entry.fire === record.id)
+        if (pending) pending.streak = { before: run.failures ?? 0, limit: maxFailures }
         delete run.failures
         sentOn(run, record)
         return
       }
-      if (record.outcome !== 'failed') return
-      const failures = (run.failures ?? 0) + 1
-      run.failures = failures
-      if (!reachedLimit(failures, maxFailures)) return
-      run.stopped = `连续 ${String(failures)} 次失败：${record.reason ?? '原因不明'}`
-      delete run.due
-      delete run.failures
+      if (record.outcome === 'failed') recordFailure(run, maxFailures, record.reason)
     })
   }
 
@@ -673,44 +669,32 @@ export class TriggerService {
 
   /** 一个工作流里每张触发卡片现在的样子。 */
   async list(workflow: string): Promise<TriggerListResponse> {
-    const scene = await this.scene()
-    const cards = await this.views(workflow, scene)
+    const scene = await this.scene(workflow)
+    const [graph] = scene.graphs
+    const cards = graph ? await this.views(graph, scene) : []
     return { triggers: cards.map((card) => card.view), ...sceneHead(scene) }
   }
 
   /** 这台机器上所有工作流里的触发卡片（工作流中心「触发」页）。 */
   async all(): Promise<TriggerAllResponse> {
-    const names = [...(await this.graphs.names())].sort((a, b) => a.localeCompare(b))
-    const loaded = await mapLimited(names, READ_AHEAD, (workflow) => this.graphs.read(workflow))
-    const [scene, lastRows, failureRows] = await Promise.all([
-      this.scene(loaded),
-      this.store.lastAll(),
-      this.store.lastFailureAll(),
-    ])
-    const fullScene: Scene = {
-      ...scene,
-      last: new Map(lastRows.map((row) => [cardKey(row.workflow, row.node), row.record])),
-      lastFailure: new Map(failureRows.map((row) => [cardKey(row.workflow, row.node), row.at])),
-    }
-    const perWorkflow = await mapLimited(loaded, READ_AHEAD, (graph) =>
-      graph.kind === 'ok' ? this.views(graph.workflow, fullScene, graph) : Promise.resolve([]),
+    const scene = await this.scene()
+    const perWorkflow = await mapLimited(scene.graphs, READ_AHEAD, (graph) =>
+      this.views(graph, scene),
     )
     const triggers: TriggerEntry[] = []
-    for (let i = 0; i < loaded.length; i += 1) {
-      const graph = loaded[i]
-      if (graph?.kind !== 'ok') continue
+    for (const [i, graph] of scene.graphs.entries()) {
       for (const { trigger, view } of perWorkflow[i] ?? []) {
         triggers.push({ workflow: graph.workflow, name: trigger.name, data: trigger.data, view })
       }
     }
-    return { triggers, ...sceneHead(fullScene) }
+    return { triggers, ...sceneHead(scene) }
   }
 
   /** HTTP 触发的端口现在的样子（设置页「监听状态」）。 */
   async httpStatus(): Promise<TriggerHttpStatus> {
     const owner = await this.lock.current()
     if (owner === undefined) return { state: 'away' }
-    const port = (await this.ownerLive(owner))?.port
+    const port = this.ownerLive(owner)?.port
     if (port === undefined || port.kind === 'closed') return { state: 'idle' }
     if (port.kind === 'error') return { state: 'error', problem: port.problem }
     // 早先写下的运行情况没有监听地址：那时只监听本机。
@@ -724,7 +708,7 @@ export class TriggerService {
   }
 
   /** 负责的进程写下的运行情况；写它的不是现在负责的进程就不作数。 */
-  private async ownerLive(owner: TriggerOwner | undefined): Promise<LiveFile | null> {
+  private ownerLive(owner: TriggerOwner | undefined): LiveFile | null {
     if (owner === undefined) return null
     const liveFile = this.store.runs.live()
     return liveFile?.pid === owner.pid ? liveFile : null
@@ -760,20 +744,46 @@ export class TriggerService {
     })
   }
 
-  /** 列卡片要用的、与具体工作流无关的那些（一次读好，「触发」页列很多工作流时不重复读）。 */
-  private async scene(preloaded?: readonly WorkflowTriggers[]): Promise<Scene> {
-    const [owner, activeCards, queuedRows] = await Promise.all([
+  /** 单图也要看全部开着的 HTTP 地址。每张图只读一次，读完再取本机记录。 */
+  private async scene(workflow?: string): Promise<Scene> {
+    const names = [...(await this.graphs.names())]
+    if (workflow === undefined) names.sort((a, b) => a.localeCompare(b))
+    else if (!names.includes(workflow)) names.push(workflow)
+    const [owner, loaded] = await Promise.all([
       this.lock.current(),
-      preloaded === undefined
-        ? enabledTriggerCards(this.graphs)
-        : Promise.resolve(enabledCardsFrom(preloaded)),
-      this.store.queuedCounts(),
+      mapLimited(names, READ_AHEAD, (name) => this.graphs.read(name)),
     ])
+    const graphs = loaded.filter(
+      (graph, i): graph is Extract<WorkflowTriggers, { kind: 'ok' }> =>
+        graph.kind === 'ok' && (workflow === undefined || names[i] === workflow),
+    )
+    // 桌面宿主查队列时会清理过期投递。此后同步取齐运行记录和历史，
+    // 避免列表在读图或查实例期间把新一次发送和上次的失败次数拼在一起。
+    const queuedRows = this.store.queuedCounts()
+    const runs = this.store.runs.all()
+    const last = new Map<string, FireRecord>()
+    const lastFailure = new Map<string, number>()
+    if (workflow === undefined) {
+      for (const row of this.store.lastAll()) last.set(cardKey(row.workflow, row.node), row.record)
+      for (const row of this.store.lastFailureAll())
+        lastFailure.set(cardKey(row.workflow, row.node), row.at)
+    } else {
+      for (const { workflowId, node } of graphs[0]?.triggers ?? []) {
+        const key = cardKey(workflowId, node)
+        const recent = this.store.last(workflowId, node)
+        const failed = this.store.lastFailure(workflowId, node)
+        if (recent !== undefined) last.set(key, recent)
+        if (failed !== undefined) lastFailure.set(key, failed)
+      }
+    }
     return {
+      graphs,
       owner,
-      runs: this.store.runs.all(),
-      clashes: hookClashes(activeCards),
-      live: await this.ownerLive(owner),
+      runs,
+      last,
+      lastFailure,
+      clashes: hookClashes(enabledCardsFrom(loaded)),
+      live: this.ownerLive(owner),
       unavailable: this.sessions.unavailable(),
       paused: this.store.runs.paused(),
       queued: new Map(queuedRows.map((row) => [cardKey(row.workflow, row.node), row.count])),
@@ -783,13 +793,10 @@ export class TriggerService {
   }
 
   private async views(
-    workflow: string,
+    graph: Extract<WorkflowTriggers, { kind: 'ok' }>,
     scene: Scene,
-    preloaded?: Extract<WorkflowTriggers, { kind: 'ok' }>,
   ): Promise<{ trigger: WorkflowTrigger; view: TriggerView }[]> {
-    const graph = preloaded ?? (await this.graphs.read(workflow))
-    if (graph.kind !== 'ok') return []
-    const key = graph.workflowId
+    const { workflow, workflowId: key } = graph
     const runs = scene.runs[key] ?? {}
     const { owner, live, unavailable, paused, now } = scene
     const cards: { trigger: WorkflowTrigger; view: TriggerView }[] = []
@@ -797,14 +804,8 @@ export class TriggerService {
       const { data } = trigger
       const run = runs[trigger.node] ?? {}
       const lookupKey = cardKey(key, trigger.node)
-      const recent =
-        scene.last !== undefined
-          ? scene.last.get(lookupKey)
-          : await this.store.last(key, trigger.node)
-      const lastFailure =
-        scene.lastFailure !== undefined
-          ? scene.lastFailure.get(lookupKey)
-          : await this.store.lastFailure(key, trigger.node)
+      const recent = scene.last.get(lookupKey)
+      const lastFailure = scene.lastFailure.get(lookupKey)
       const { source } = data
       const base = {
         node: trigger.node,
@@ -1381,6 +1382,7 @@ export class TriggerService {
 
 /** 列卡片时一次读好的东西。 */
 interface Scene {
+  graphs: Extract<WorkflowTriggers, { kind: 'ok' }>[]
   owner: TriggerOwner | undefined
   runs: TriggerRuns
   /** 地址和别的开着的卡片重了的 HTTP 卡片（{@link cardKey}）。 */
@@ -1390,9 +1392,9 @@ interface Scene {
   paused: number | undefined
   /** 各卡片排着几个（{@link cardKey} → 个数，没有排着的不在里面）。 */
   queued: Map<string, number>
-  /** `trigger/all` 一次批量读好的最近一次触发与最近一次失败时刻（缺省时按卡片单查）。 */
-  last?: ReadonlyMap<string, FireRecord>
-  lastFailure?: ReadonlyMap<string, number>
+  /** 单图只查图上的卡片，`trigger/all` 批量查全部卡片。 */
+  last: ReadonlyMap<string, FireRecord>
+  lastFailure: ReadonlyMap<string, number>
   /** HTTP 触发的监听地址与端口。 */
   listen: HookBind
   now: number

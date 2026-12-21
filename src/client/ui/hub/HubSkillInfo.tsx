@@ -171,9 +171,13 @@ export function HubSkillInfo(props: {
         ),
       )
       const file = out.fileName ?? `${meta.name}.zip`
-      saveFile(bytes, file)
+      const saved = await saveFile(bytes, file)
+      if (saved === null) {
+        props.onBusy(null)
+        return
+      }
       props.onDone(
-        t('pack.exported').replace('{file}', file).replace('{size}', formatBytes(out.bytes)),
+        t('pack.exported').replace('{file}', saved).replace('{size}', formatBytes(out.bytes)),
       )
     } catch (caught) {
       props.onError(errorMessage(caught))

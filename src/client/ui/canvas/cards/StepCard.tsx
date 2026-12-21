@@ -104,7 +104,7 @@ export const StepCard = memo(function StepCard(props: NodeProps<StepFlowNode>): 
           place="edge"
           className="nodrag"
           testId="wl-run-chip"
-          onOpen={(anchor) => data.onRunStatus(id, anchor)}
+          onOpen={data.onRunStatus && ((anchor) => data.onRunStatus?.(id, anchor))}
         />
       )}
       {data.role === null && data.run?.mark !== undefined && (
@@ -134,7 +134,9 @@ export const StepCard = memo(function StepCard(props: NodeProps<StepFlowNode>): 
       />
       <div className={face.head}>
         <StepMark look={data.look} />
-        <span className={face.title}>{data.title}</span>
+        <span className={face.title} data-wl-tip={data.title} data-wl-tip-overflow>
+          {data.title}
+        </span>
         {data.tone !== 'ok' && (
           <span className={shared.cardFlag} data-tone={data.tone}>
             <Icon name="alert" size={13} />

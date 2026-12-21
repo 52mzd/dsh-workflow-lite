@@ -1,0 +1,16 @@
+name: Workflow Lite Go
+id: app.workflowlite.native
+version: 0.1.0
+
+icon:
+  apple: assets/AppIcon.icon
+  png: internal/launcher/emblem.png
+
+dev:
+  target: native
+
+build:
+  output: dist
+  targets: [macos_arm64, windows_x64, windows_arm64, linux_x64, linux_arm64, web]
+  jobs: 1
+  open: false

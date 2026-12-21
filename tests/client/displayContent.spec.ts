@@ -57,6 +57,14 @@ describe('displayContent', () => {
     expect(got.canOpen).toBe(false)
   })
 
+  it('能按实例与资源项定位的模板可以打开全文，缺文件时仍不可打开', () => {
+    for (const available of [false, true]) {
+      const env = template(available)
+      if (env.latest) env.latest.openByItem = true
+      expect(displayContent(env, 'res', 0, FILE, null).canOpen).toBe(available)
+    }
+  })
+
   it('实例里文件还没生成：草图，不能打开', () => {
     expect(displayContent(instance(null), 'res', 0, FILE, false).filled).toBe(false)
     expect(displayContent(instance(null), 'res', 0, FILE, false).canOpen).toBe(false)

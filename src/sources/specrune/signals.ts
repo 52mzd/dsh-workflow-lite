@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 
+import type { ProjectFiles } from './projectFiles.ts'
 import { commandSegments } from './stepDefinitions.ts'
 
 export { commandSegments }
@@ -435,12 +436,14 @@ export function collectStepSignals(
   since: number | null,
   via: SignalVia,
   taskDir?: string,
+  onSignal?: (id: string, at: number) => void,
 ): StepSignal[] {
   const own = log.boundary < 0 ? null : eventTime(log.events[log.boundary])
   const floor = own === null ? since : since === null ? own : Math.max(own, since)
   const signals: StepSignal[] = []
   const seen = new Set<string>()
   const add = (id: string, inferred?: true, at?: number): void => {
+    if (!inferred && at !== undefined) onSignal?.(id, at)
     if (seen.has(id)) return
     seen.add(id)
     signals.push({
@@ -593,9 +596,9 @@ export function collectStepSignals(
 }
 
 /** 一个 jsonl 文件里的非空条目数；读不到回 0。 */
-async function jsonlCount(path: string): Promise<number> {
+async function jsonlCount(path: string, read: ProjectFiles['readText']): Promise<number> {
   try {
-    const text = await readFile(path, 'utf8')
+    const text = await read(path, 'utf8')
     return text.split(/\r?\n/u).filter((line) => line.trim() !== '').length
   } catch {
     return 0
@@ -608,16 +611,21 @@ async function jsonlCount(path: string): Promise<number> {
  *
  * 任务还没开始（没有 1.0/1.4 信号）时调用方不该调它——规划期的空壳 prd 不该算完成标准。
  */
-export async function inferCompletionCriteria(taskDir: string): Promise<boolean> {
+export async function inferCompletionCriteria(
+  taskDir: string,
+  files?: ProjectFiles,
+): Promise<boolean> {
   // 任务目录没有 prd.md（规划空壳 / 目录不存在）：同步跳过，不做一次注定失败的异步读。
-  if (!existsSync(join(taskDir, 'prd.md'))) return false
+  const path = join(taskDir, 'prd.md')
+  if (files ? files.size(path) === undefined : !existsSync(path)) return false
+  const read = files?.readText ?? readFile
   try {
-    const prd = await readFile(join(taskDir, 'prd.md'), 'utf8')
+    const prd = await read(path, 'utf8')
     if (!/^##\s+(?:验收标准|Acceptance Criteria)\s*$/mu.test(prd)) return false
     if (!/^-\s*\[\s*\]\s*(?!TBD\b)\S/mu.test(prd)) return false
     const [implement, check] = await Promise.all([
-      jsonlCount(join(taskDir, 'implement.jsonl')),
-      jsonlCount(join(taskDir, 'check.jsonl')),
+      jsonlCount(join(taskDir, 'implement.jsonl'), read),
+      jsonlCount(join(taskDir, 'check.jsonl'), read),
     ])
     return implement > 0 && check > 0
   } catch {

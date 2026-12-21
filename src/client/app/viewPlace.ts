@@ -13,7 +13,7 @@ export type ViewPlace =
   /** 会话页的 tab：执行默认在本工作区新建会话，实例列本会话的。 */
   | { kind: 'session'; session: string }
   /** 侧边栏页面：执行时选工作区，实例列全部。 */
-  | { kind: 'page' }
+  | { kind: 'page'; workspace?: string }
 
 export const PAGE_PLACE: ViewPlace = { kind: 'page' }
 
@@ -25,8 +25,9 @@ export function placeSession(place: ViewPlace): string | undefined {
 /** 同一个地方给同一个对象（入口每次渲染都可能新给一个，按值认，免得下游的依赖白白变）。 */
 export function useStablePlace(place: ViewPlace): ViewPlace {
   const session = placeSession(place)
-  return useMemo(
-    () => (session === undefined ? PAGE_PLACE : { kind: 'session', session }),
-    [session],
-  )
+  const workspace = place.kind === 'page' ? place.workspace : undefined
+  return useMemo(() => {
+    if (session !== undefined) return { kind: 'session', session }
+    return workspace === undefined ? PAGE_PLACE : { kind: 'page', workspace }
+  }, [session, workspace])
 }

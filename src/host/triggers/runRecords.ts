@@ -15,6 +15,13 @@ import type { DatabasePart, PluginDatabase } from '../store/database.ts'
 import type { HookPortState } from './hooks.ts'
 import type { Probe } from './poller.ts'
 
+/** 异步宿主已启动、客户端还没回报结果的派发，按放行顺序排列。 */
+interface PendingDelivery {
+  fire: string
+  /** 自动触发在派发时暂时清掉的失败计数。手动触发和已经重置的计数不参与。 */
+  streak?: { before: number; limit: number }
+}
+
 /** 一张触发卡片跑起来之后的记录。 */
 export interface TriggerRun {
   /** 这一回开始跑的时刻（开关打开、定时规则改了重新算起）：「每隔多久」从这里数；关着的没有。 */
@@ -31,6 +38,7 @@ export interface TriggerRun {
   waived?: string
   /** 连续没发出去的次数。 */
   failures?: number
+  pending?: PendingDelivery[]
   /** 被自动停用时的原因：图里的开关不动，停用期间不跑；用户再打开时清掉。 */
   stopped?: string
   /** 定时检查：上一次检查的结果。 */
@@ -124,6 +132,22 @@ export function readRun(raw: unknown): TriggerRun {
   }
   const failures = whole(raw.failures)
   if (failures !== undefined && failures > 0) run.failures = failures
+  if (Array.isArray(raw.pending)) {
+    const pending: PendingDelivery[] = []
+    for (const entry of raw.pending) {
+      if (!isRecord(entry)) continue
+      const fire = text(entry.fire)
+      if (!fire) continue
+      const item: PendingDelivery = { fire }
+      if (isRecord(entry.streak)) {
+        const before = whole(entry.streak.before)
+        const limit = whole(entry.streak.limit)
+        if (before !== undefined && limit !== undefined) item.streak = { before, limit }
+      }
+      pending.push(item)
+    }
+    if (pending.length) run.pending = pending
+  }
   if (isRecord(raw.probe)) {
     const probe: Probe = {}
     if (typeof raw.probe.ok === 'boolean') probe.ok = raw.probe.ok

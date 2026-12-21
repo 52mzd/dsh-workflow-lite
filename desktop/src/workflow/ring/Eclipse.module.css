@@ -1,0 +1,17 @@
+.eclipse {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  background: #03050a;
+  user-select: none;
+  touch-action: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eclipse {
+    visibility: hidden;
+  }
+}

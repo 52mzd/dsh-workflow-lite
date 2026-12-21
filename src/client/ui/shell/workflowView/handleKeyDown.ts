@@ -85,13 +85,13 @@ export function handleKeyDown(
   }
   if (mod && key === 'd') {
     event.preventDefault()
-    if (state.selection?.kind === 'node') duplicate(state.selection.id)
+    if (!state.readOnly && state.selection?.kind === 'node') duplicate(state.selection.id)
     return
   }
   // 其余修饰键组合留给宿主（浏览器查找之类）。
   if (mod || event.altKey) return
   if (key === 'delete' || key === 'backspace') {
-    if (state.selection === null) return
+    if (state.readOnly || state.selection === null) return
     event.preventDefault()
     removeSelection()
     return

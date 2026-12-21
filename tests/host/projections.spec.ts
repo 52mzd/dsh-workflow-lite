@@ -2,7 +2,7 @@
  * 投影缓存（J）：读写、坏文件回退、`graph/load` 读投影不读会话。
  */
 
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -116,6 +116,81 @@ const makeDeps = (readSession: () => Promise<unknown>) => {
 }
 
 describe('projections', () => {
+  it('旧文件未记目录身份时只恢复无歧义的任务，同路径重建不套用旧投影', async () => {
+    const value = projection()
+    const { task } = value
+    const generation = 'current'
+    const identity = {
+      generation,
+      key: projectionSlug(task, generation),
+      reused: false,
+      created: Date.parse(value.savedAt) - 1,
+    }
+    await saveProjection(dataDir, value)
+    expect((await readProjection(dataDir, task, undefined, identity))?.task).toEqual(task)
+    expect(await readProjection(dataDir, task, undefined, { ...identity, reused: true })).toBeNull()
+    expect(
+      await readProjection(dataDir, task, undefined, {
+        ...identity,
+        created: Date.parse(value.savedAt) + 1,
+      }),
+    ).toBeNull()
+    await saveProjection(dataDir, { ...value, generation, session: 'current' })
+    const other = {
+      ...identity,
+      generation: 'other',
+      key: projectionSlug(task, 'other'),
+      reused: true,
+    }
+    expect(await readProjection(dataDir, task, undefined, other)).toBeNull()
+    expect(
+      (await readProjection(dataDir, task, undefined, { ...identity, reused: true }))?.session,
+    ).toBe('current')
+  })
+
+  it('工作区别名读同一份投影，同名任务跨工作区互不覆盖', async () => {
+    const first = projection()
+    const alias = join(dataDir, 'alias')
+    await symlink(taskDir, alias, 'junction')
+    const second = { ...first, task: { ...first.task, repoRoot: dataDir }, session: 'second' }
+    await saveProjection(dataDir, first)
+    await saveProjection(dataDir, second)
+    const slugs = await listProjectionSlugs(dataDir)
+    expect(slugs.size).toBe(2)
+    expect((await readProjection(dataDir, second.task, slugs))?.session).toBe('second')
+    const viaAlias = { repoRoot: alias, taskRef: 'tasks/12-03-demo' }
+    expect((await readProjection(dataDir, viaAlias, slugs))?.task).toEqual(first.task)
+    expect((await readProjection(dataDir, { ...viaAlias, taskRef: '12-03-demo' }))?.task).toEqual(
+      first.task,
+    )
+  })
+
+  it('旧文件和新文件都要核对项目及引用，缺少归属时不采用', async () => {
+    const value = projection()
+    await mkdir(join(dataDir, 'projections'), { recursive: true })
+    for (const task of [
+      undefined,
+      { taskRef: value.task.taskRef },
+      { ...value.task, repoRoot: dataDir },
+      { ...value.task, taskRef: '.specrune/tasks/other' },
+    ]) {
+      const raw = JSON.stringify({ ...value, task })
+      await writeFile(projectionPath(dataDir, value.task.taskRef), raw)
+      await writeFile(projectionPath(dataDir, value.task), raw)
+      expect(await readProjection(dataDir, value.task)).toBeNull()
+    }
+  })
+
+  it('归档优先使用原项目更新的投影，仍有同名活跃任务时不借用', async () => {
+    const value = projection()
+    await saveProjection(dataDir, { ...value, session: 'latest' })
+    await writeFile(projectionPath(dataDir, value.task.taskRef), JSON.stringify(value))
+    const archived = { ...value.task, taskRef: '.specrune/tasks/archive/2026-12/12-03-demo' }
+    expect((await readProjection(dataDir, archived))?.session).toBe('latest')
+    await mkdir(join(taskDir, value.task.taskRef), { recursive: true })
+    expect(await readProjection(dataDir, archived)).toBeNull()
+  })
+
   it('slug 用完整 taskRef 归一：归档与活跃同名不冲突（需求 2）', () => {
     expect(projectionSlug('.specrune/tasks/12-03-demo')).toBe('12-03-demo')
     expect(projectionSlug('.specrune/tasks/archive/2026-12/12-03-demo')).toBe(
@@ -139,7 +214,10 @@ describe('projections', () => {
       JSON.stringify({ ...value, version: PROJECTION_VERSION, signals: SIGNALS_REV }),
       'utf8',
     )
-    const read = await readProjection(dataDir, '.specrune/tasks/archive/2026-12/12-03-demo')
+    const read = await readProjection(dataDir, {
+      ...value.task,
+      taskRef: '.specrune/tasks/archive/2026-12/12-03-demo',
+    })
     expect(read?.cursor).toEqual(value.cursor)
   })
 
@@ -147,7 +225,7 @@ describe('projections', () => {
     const value = projection()
     await mkdir(join(dataDir, 'projections'), { recursive: true })
     await writeFile(projectionPath(dataDir, value.task.taskRef), JSON.stringify(value), 'utf8')
-    const read = await readProjection(dataDir, value.task.taskRef)
+    const read = await readProjection(dataDir, value.task)
     // 整份作废会让跨会话打开归档任务退回 phase 单步（R1-1）：图与 steps 都仍可用，只是缺 `at`。
     expect(read).not.toBeNull()
     expect(read?.document).toEqual(value.document)
@@ -159,9 +237,7 @@ describe('projections', () => {
     expect(await listProjectionSlugs(dataDir)).toEqual(new Set())
     const value = projection()
     await saveProjection(dataDir, value)
-    expect(await listProjectionSlugs(dataDir)).toEqual(
-      new Set([projectionSlug(value.task.taskRef)]),
-    )
+    expect(await listProjectionSlugs(dataDir)).toEqual(new Set([projectionSlug(value.task)]))
   })
 
   it('信号版本不符（signals 缺失或过旧）也按「要重算」处理：改了识别逻辑旧缓存自动失效', async () => {
@@ -177,7 +253,7 @@ describe('projections', () => {
         }),
         'utf8',
       )
-      const read = await readProjection(dataDir, value.task.taskRef)
+      const read = await readProjection(dataDir, value.task)
       expect(read?.stale, String(signals)).toBe(true)
       expect(read?.steps).toEqual(value.steps)
     }
@@ -191,7 +267,7 @@ describe('projections', () => {
       JSON.stringify({ ...value, version: 2, signals: SIGNALS_REV }),
       'utf8',
     )
-    const read = await readProjection(dataDir, value.task.taskRef)
+    const read = await readProjection(dataDir, value.task)
     expect(read?.stale).toBe(true)
     expect(read?.steps).toEqual(value.steps)
   })
@@ -199,7 +275,7 @@ describe('projections', () => {
   it('新格式：saveProjection 写当前版本（PROJECTION_VERSION），读回 steps/document 正常（需求 1）', async () => {
     const value = projection()
     await saveProjection(dataDir, value)
-    const read = await readProjection(dataDir, value.task.taskRef)
+    const read = await readProjection(dataDir, value.task)
     expect(read?.version).toBe(PROJECTION_VERSION)
     expect(read?.steps).toEqual(value.steps)
     expect(read?.document).toEqual(value.document)
@@ -211,7 +287,7 @@ describe('projections', () => {
     await mkdir(join(dataDir, 'projections'), { recursive: true })
     await writeFile(projectionPath(dataDir, value.task.taskRef), JSON.stringify(value), 'utf8')
     // 读出带 `stale` 标记、但 steps 仍保留——`ensureDerived` 据此走重算（而不是当没有投影）。
-    const stale = await readProjection(dataDir, value.task.taskRef)
+    const stale = await readProjection(dataDir, value.task)
     expect(stale?.stale).toBe(true)
     expect(stale?.steps).toEqual(value.steps)
     // 会话游标与旧投影一致：没有版本校验时会被 fast path 直接复用（历史任务甘特条零宽）。
@@ -240,7 +316,7 @@ describe('projections', () => {
     expect(result?.steps.some((step) => step.at !== undefined)).toBe(true)
     expect(result?.steps.find((step) => step.id === '2.1')?.at).toBe(1796000000000)
     // 重算后写回新投影：下次打开走 fast path。
-    const saved = await readProjection(dataDir, value.task.taskRef)
+    const saved = await readProjection(dataDir, value.task)
     expect(saved?.version).toBe(PROJECTION_VERSION)
     expect(saved?.steps).toEqual(result?.steps)
   })
@@ -253,20 +329,23 @@ describe('projections', () => {
     }
     await saveProjection(dataDir, archived)
     const files = await readdir(join(dataDir, 'projections'))
-    expect(files).toContain('archive-2026-12-12-03-demo.json')
+    expect(files).toContain(`${projectionSlug(archived.task)}.json`)
+    expect(files).not.toContain(`${projectionSlug(value.task)}.json`)
     expect(files).not.toContain('12-03-demo.json')
   })
 
   it('save → read 往返；读不到 / 坏文件都回 null', async () => {
     const value = projection()
     await saveProjection(dataDir, value)
-    const read = await readProjection(dataDir, value.task.taskRef)
+    const read = await readProjection(dataDir, value.task)
     expect(read?.cursor).toEqual(value.cursor)
     expect(read?.document).toEqual(value.document)
-    expect(await readProjection(dataDir, '.specrune/tasks/12-99-none')).toBeNull()
+    expect(
+      await readProjection(dataDir, { ...value.task, taskRef: '.specrune/tasks/12-99-none' }),
+    ).toBeNull()
 
-    await writeFile(projectionPath(dataDir, value.task.taskRef), '{ broken', 'utf8')
-    expect(await readProjection(dataDir, value.task.taskRef)).toBeNull()
+    await writeFile(projectionPath(dataDir, value.task), '{ broken', 'utf8')
+    expect(await readProjection(dataDir, value.task)).toBeNull()
   })
 
   it('graph/load 读投影：有投影时 0 次 readSession，图就是投影里的图（J）', async () => {

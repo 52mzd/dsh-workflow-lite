@@ -32,6 +32,7 @@ import {
   type WorkflowNode,
   type WorkflowSettings,
 } from '../../shared/types.ts'
+import type { ProjectFiles } from './projectFiles.ts'
 import {
   artifactEvidence as evidenceFromSizes,
   withArtifactEvidence as mergeArtifacts,
@@ -84,10 +85,11 @@ function artifactId(file: string): string {
 }
 
 /** 插件读取任务目录，产物判定与桌面端共用。 */
-export function artifactEvidence(task: { taskDir: string }): TriggeredStep[] {
+export function artifactEvidence(task: { taskDir: string }, files?: ProjectFiles): TriggeredStep[] {
   return evidenceFromSizes((name) => {
     try {
-      return statSync(join(task.taskDir, name)).size
+      const path = join(task.taskDir, name)
+      return files ? (files.size(path) ?? 0) : statSync(path).size
     } catch {
       return 0
     }
@@ -96,10 +98,11 @@ export function artifactEvidence(task: { taskDir: string }): TriggeredStep[] {
 
 export interface ResolveStepsInput extends Omit<StepFacts, 'artifacts'> {
   taskDir: string
+  files?: ProjectFiles
 }
 
 export function resolveSteps(input: ResolveStepsInput): ShownStep[] {
-  return resolveFromFacts({ ...input, artifacts: artifactEvidence(input) })
+  return resolveFromFacts({ ...input, artifacts: artifactEvidence(input, input.files) })
 }
 
 /**
@@ -149,15 +152,23 @@ export function withArtifactEvidence(
 /** 出边完全由条件决定（审查 / 修复）：不参与「相邻步骤连成链」。 */
 const BRANCH_STEPS = new Set(['2.2', '2.3'])
 
+/** null 表示修复正在进行、尚未观察到下一步，省略参数时仍使用默认回环。 */
+type FixReturn = '2.1' | '2.2' | null
+
 /**
- * 条件分支出边：审查未通过去修复、通过去更新规范；修好了重做实现（回环）、
- * 修不好回滚。两端都在图里才画。
+ * 完整定义与无时序证据的图保持默认回环。真实会话可能在修复后直接复审。
+ * 仅替换这一条 pass 边，避免把两条互斥的回路同时画在图上。
  */
-const STEP_BRANCHES: Readonly<Record<string, string>> = {
-  '2.2->2.3': 'fail',
-  '2.2->3.2': 'pass',
-  '2.3->2.1': 'pass',
-  '2.3->2.4': 'fail',
+function stepBranches(
+  fixReturn: FixReturn = '2.1',
+  reviewExit: '3.2' | '3.4' = '3.2',
+): Readonly<Record<string, string>> {
+  return {
+    '2.2->2.3': 'fail',
+    [`2.2->${reviewExit}`]: 'pass',
+    ...(fixReturn === null ? {} : { [`2.3->${fixReturn}`]: 'pass' }),
+    '2.3->2.4': 'fail',
+  }
 }
 
 /** 资源读写边（步骤 → 资源 = 写，资源 → 步骤 = 读）；两端都在才画。 */
@@ -268,13 +279,16 @@ function artifactValue(task: TaskFact, file: string): string {
 }
 
 /** 任务目录里存在的产物文件 → 资源节点（中文名，按存在顺序排一列，相邻间隔 256）。 */
-function artifactNodes(task: TaskFact): { nodes: WorkflowNode[]; ids: Map<string, string> } {
+function artifactNodes(
+  task: TaskFact,
+  files?: ProjectFiles,
+): { nodes: WorkflowNode[]; ids: Map<string, string> } {
   const nodes: WorkflowNode[] = []
   const ids = new Map<string, string>()
   let index = 0
   for (const artifact of ARTIFACTS) {
     const path = join(task.taskDir, artifact.file)
-    if (!existsSync(path)) continue
+    if (files ? files.size(path) === undefined : !existsSync(path)) continue
     const id = artifactId(artifact.file)
     const items: ResourceItem[] = [
       {
@@ -354,8 +368,11 @@ const STEP_SUBSTITUTE: Readonly<Record<string, { from: string; when: string }>> 
 
 export function deriveDocument(input: {
   task: TaskFact
+  files?: ProjectFiles
   steps: readonly ShownStep[]
   settings?: WorkflowSettings
+  fixReturn?: FixReturn
+  reviewExit?: '3.4'
 }): WorkflowDocument {
   const task = input.task
   const steps = input.steps
@@ -397,19 +414,24 @@ export function deriveDocument(input: {
     // 相邻步骤连成链；分支步骤（审查 / 修复）不参与——它们的出边完全由条件决定。
     // **但条件目标一个都不在图里时必须回落到相邻链**，否则它没有出边、后面的步骤全断链
     // （实测：2.2 有 pass→3.2 而 3.2 没触发时，3.4 变成孤立节点）。
+    // A confirmed hand-back can skip spec/commit. In that case wrap-up
+    // follows the recheck, never the adjacent repair's failure branch.
+    const direct = input.reviewExit && stepIds.has('2.2') && stepIds.has(input.reviewExit)
+    const branches = stepBranches(input.fixReturn, direct ? input.reviewExit : undefined)
     const branchLive = new Set<string>()
-    for (const key of Object.keys(STEP_BRANCHES)) {
+    for (const key of Object.keys(branches)) {
       const [from, to] = key.split('->') as [string, string]
       if (stepIds.has(from) && stepIds.has(to)) branchLive.add(from)
     }
     for (let index = 1; index < steps.length; index += 1) {
       const source = steps[index - 1] as WorkflowStep
       const target = steps[index] as WorkflowStep
+      if (direct && target.id === input.reviewExit) continue
       if (BRANCH_STEPS.has(source.id) && branchLive.has(source.id)) continue
-      addEdge(source.id, target.id, STEP_BRANCHES[`${source.id}->${target.id}`])
+      addEdge(source.id, target.id, branches[`${source.id}->${target.id}`])
     }
     // 条件分支：两端都在才画（相邻链跳过了分支步骤，这里补上带条件的边）。
-    for (const [key, when] of Object.entries(STEP_BRANCHES)) {
+    for (const [key, when] of Object.entries(branches)) {
       const [source, target] = key.split('->') as [string, string]
       if (stepIds.has(source) && stepIds.has(target)) addEdge(source, target, when)
     }
@@ -420,7 +442,7 @@ export function deriveDocument(input: {
       // 已经有入边（相邻链连上了）就不要再加：否则同一条 2.2→2.4 会出现「无条件 + fail」两条，
       // 变成 mixed_conditional_edges 和重复 predecessor（实测回归）。
       if (edges.some((edge) => edge.target === id)) continue
-      const prereq = Object.keys(STEP_BRANCHES).find((key) => key.endsWith(`->${id}`))
+      const prereq = Object.keys(branches).find((key) => key.endsWith(`->${id}`))
       const prereqIn = prereq !== undefined && stepIds.has(prereq.split('->')[0] as string)
       if (prereqIn) continue
       addEdge(rule.from, id, rule.when)
@@ -451,7 +473,7 @@ export function deriveDocument(input: {
     }
   }
 
-  const artifacts = artifactNodes(task)
+  const artifacts = artifactNodes(task, input.files)
   nodes.push(...artifacts.nodes)
   // 资源读写边只连已触发的步骤与存在的产物。
   for (const rule of RESOURCE_EDGES) {

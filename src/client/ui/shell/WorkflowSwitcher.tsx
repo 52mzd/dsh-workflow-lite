@@ -83,6 +83,8 @@ export interface WorkflowSwitcherProps {
   runs: Runs
   /** 哪几张工作流有触发开着（名字后面的小闪电）。 */
   triggerMarks: WorkflowTriggerMarks
+  /** 在延迟换图前记录手动选择，包括重新点选当前行。 */
+  onSwitchStart(): void
   onOpenRun(id: string): void
   /** 打开一张工作流：模板编辑里切图，实例视图里先回到模板编辑再切。 */
   onOpenWorkflow(name: string): void
@@ -155,6 +157,10 @@ export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Elemen
    * 避免中间图把主线程卡死、把高亮条过渡吞掉或拉回旧行。
    */
   const selectTarget = (target: SwitchTarget): void => {
+    // 同一目标还在排队或读取时，沿用它的导航序号。若中途排了别的目标，
+    // 原来的读取已失效，再点回来要重新打开。
+    if (sameSwitchTarget(target, queued.current?.target ?? pending)) return
+    props.onSwitchStart()
     const now = performance.now()
     const busy = pending !== null || switching || state.phase === 'loading'
     const delayMs = switchDeferMs({ now, lastPickAt: lastPickAt.current, busy })
@@ -169,8 +175,7 @@ export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Elemen
       cancelledLoad.current = true
     }
 
-    const active = pending ?? committed
-    if (sameSwitchTarget(target, active) && !cancelledLoad.current) {
+    if (pending === null && sameSwitchTarget(target, committed) && !cancelledLoad.current) {
       thumb.current?.settle()
       return
     }

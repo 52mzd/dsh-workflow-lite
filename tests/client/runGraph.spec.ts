@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { initialState, reduce } from '../../src/client/model/editor.ts'
-import { lockedSteps, revertChange } from '../../src/client/model/runGraph.ts'
+import { lockedSteps, revertChange, visibleRunProblems } from '../../src/client/model/runGraph.ts'
 import { graphChanges } from '../../src/shared/graphDiff.ts'
 import { initialRunState } from '../../src/shared/runState.ts'
 import { NODE_TYPE, type WorkflowDocument, type WorkflowEdge } from '../../src/shared/types.ts'
+import { validateDocument } from '../../src/shared/validate.ts'
 
 function edge(source: string, target: string, when?: string): WorkflowEdge {
   return {
@@ -27,6 +28,24 @@ const BASE: WorkflowDocument = {
 }
 
 describe('runGraph', () => {
+  it('仅在未编辑的实时派生图上略去尚未观察到出口的回环警告', () => {
+    const loop = {
+      ...BASE,
+      edges: [edge('a', 'b'), edge('b', 'c', 'fail'), edge('c', 'a', 'pass')],
+    }
+    const checked = validateDocument(loop, { workflowName: 'review', maxNodes: 10 })
+    expect(checked.warning.map((p) => p.code)).toEqual(['loop_without_exit'])
+    const other = { level: 'warning', code: 'shared_output', message: '输出重复' } as const
+    const report = [...checked.warning, other, ...checked.hint]
+    const live = { sourceKey: 'project/task', status: 'running' } as const
+    expect(visibleRunProblems(report, live, false)).toEqual([other, ...checked.hint])
+    expect(visibleRunProblems(report, live, true)).toBe(report)
+    expect(visibleRunProblems(report, { status: 'running' }, false)).toBe(report)
+    expect(visibleRunProblems(report, { ...live, restored: true }, false)).toBe(report)
+    expect(visibleRunProblems(report, { ...live, status: 'done' }, false)).toBe(report)
+    expect(report[0]?.code).toBe('loop_without_exit')
+  })
+
   it('revertChange 逐处撤回节点与条件连线改动并恢复删掉的步骤连线', () => {
     const edited: WorkflowDocument = {
       ...BASE,

@@ -1,6 +1,6 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from '../shell'
+import { uid } from '../uid'
 import type { Desktop, DesktopApp } from '../../../src/client/app/desktop'
-import { readRunWorkspace, writeRunWorkspace } from '../../../src/client/app/runWorkspace'
 import type { SessionBridge, SessionRow } from '../../../src/client/app/sessions'
 import { toBase64 } from '../../../src/client/model/pack'
 import { createWorkflowLiteRpc, errorMessage, type RpcCarrier } from '../../../src/client/rpc'
@@ -11,12 +11,14 @@ import type {
 } from '../../../src/shared/wire/host'
 import type { RunStartRequest, RunStartResponse } from '../../../src/shared/wire/run'
 import type { Host, Run } from '../model'
+import { clientSessions } from '../sessions'
 
 export interface StudioLaunch {
   root: string
   host: Host
   session: string
   resume: string | null
+  resumeStage?: number
   prompt: string
   instance?: string
   workflow?: string
@@ -27,39 +29,44 @@ export interface StudioProps {
   root: string
   active: boolean
   host: Host
+  linkedTask?: string | undefined
   runs: readonly Run[]
   launch(input: StudioLaunch): Promise<void>
   notify(message: string): void
-  openRun?(id: string): void
+  openRun?(id: string, stage: number): void
 }
 
 interface Target {
   host: Host
   resume: string | null
+  resumeStage?: number
   task?: string
   workflow?: string
   instance?: string
+  selection?: string | undefined
 }
 
 type Reply = Awaited<ReturnType<RpcCarrier['rpc']['call']>>
 const apps: readonly DesktopApp[] = [{ id: 'default', name: '系统程序', icon: null, default: true }]
 
-// Rust resumes the last stage of a local run. An older stage's session id alone
-// is not sufficient, even if it is still visible in the history panel.
+// Resume by local report and stage. The native process checks the client,
+// workspace and task before looking up the session ID on disk.
 function sessionIndex(root: string, runs: readonly Run[]) {
   const targets = new Map<string, Target>()
   const rows: SessionRow[] = []
-  for (const run of [...runs].sort((a, b) => b.updated - a.updated)) {
-    if (run.plan.root !== root) continue
-    const session = run.outputs[run.index]?.session
-    const host = run.plan.stages[run.index]?.host
-    if (!session || !host || targets.has(session)) continue
-    targets.set(session, { host, resume: run.id, task: run.plan.task ?? undefined })
+  const recent = clientSessions(runs.filter((run) => run.plan.root === root))
+  for (const { run, index, session, host, title, status } of recent) {
+    targets.set(session, {
+      host,
+      resume: run.id,
+      resumeStage: index,
+      task: run.plan.task ?? undefined,
+    })
     rows.push({
       id: session,
-      title: (host === 'dsh' ? 'DSH' : 'Codex') + ' · ' + run.plan.name,
+      title: (host === 'dsh' ? 'DSH' : 'Codex') + ' · ' + title,
       cwd: root,
-      running: run.status === 'running' || run.status === 'waiting',
+      running: status === 'running' || status === 'waiting',
       updatedAt: run.updated,
       blank: false,
       subagent: false,
@@ -93,7 +100,7 @@ export function studioHost(initial: StudioProps) {
     },
     async create(_from, cwd) {
       if (!sameWorkspace(root, cwd)) throw Error('请先在桌面应用中打开所选工作区')
-      const session = crypto.randomUUID()
+      const session = uid()
       pending.set(session, { host: current.host, resume: null })
       return session
     },
@@ -101,9 +108,12 @@ export function studioHost(initial: StudioProps) {
       const target = pending.get(session)
       if (!target) throw Error('会话已失效，请重新选择')
       pending.delete(session)
+      const { selection, ...launch } = target
+      if (target.instance && selection !== current.linkedTask)
+        throw Error('关联任务已切换，请重新执行')
       // Rejections propagate to the original launch handler, which rolls back
       // the newly created instance. "Fix with model" has no instance.
-      await current.launch({ ...target, root, session, prompt })
+      await current.launch({ ...launch, root, session, prompt })
       sent = session
     },
     open(session) {
@@ -112,9 +122,9 @@ export function studioHost(initial: StudioProps) {
         sent = undefined
         return true
       }
-      const id = index.targets.get(session)?.resume
-      if (!id || !current.openRun) return false
-      current.openRun(id)
+      const target = index.targets.get(session)
+      if (!target?.resume || target.resumeStage === undefined || !current.openRun) return false
+      current.openRun(target.resume, target.resumeStage)
       return true
     },
   }
@@ -122,23 +132,38 @@ export function studioHost(initial: StudioProps) {
   const rpc = createWorkflowLiteRpc({
     rpc: {
       async call(channel, endpoint, args) {
-        const request = { method: 'rpc', target: { channel, endpoint }, args }
-        const send = () => invoke<Reply>('workflow_request', { root, request })
+        const send = (linkedTask?: string) => {
+          const payload = linkedTask ? { ...(args as object), linkedTask } : args
+          const request = { method: 'rpc', target: { channel, endpoint }, args: payload }
+          return invoke<Reply>('workflow_request', { root, request })
+        }
         if (endpoint === endpointName('run/start')) {
           const { session, workflow, cwd } = args as RunStartRequest
           const target = pending.get(session) ?? index.targets.get(session)
           if (!target) throw Error('会话已失效，请重新选择')
           pending.delete(session)
           if (!sameWorkspace(root, cwd)) throw Error('请先在桌面应用中打开所选工作区')
-          const reply = await send()
+          const selection = current.linkedTask
+          if (target.resume && selection && target.task !== selection)
+            throw Error('会话与关联任务不匹配，请改用新会话')
+          const task = target.task ?? selection
+          const reply = await send(task)
           if (reply.ok) {
             const { instance } = reply.value as RunStartResponse
-            pending.set(session, { ...target, workflow, instance: instance.id })
+            pending.set(session, {
+              ...target,
+              ...(task && { task }),
+              selection,
+              workflow,
+              instance: instance.id,
+            })
           }
           return reply
         }
 
-        const reply = await send()
+        const preview =
+          endpoint === endpointName('run/latest') || endpoint === endpointName('plan/build')
+        const reply = await send(preview ? current.linkedTask : undefined)
         if (!reply.ok) return reply
         if (endpoint === endpointName('host/prepareSession')) {
           const { session, model } = args as HostPrepareSessionRequest
@@ -154,14 +179,6 @@ export function studioHost(initial: StudioProps) {
             )
           )
             target.host = host
-        } else if (
-          endpoint === endpointName('graph/load') ||
-          endpoint === endpointName('graph/rename')
-        ) {
-          // The upstream page remembers the last workspace per workflow name.
-          // Rebase that default when opening the same graph in a different project.
-          const { name } = reply.value as { name: string }
-          if (root && readRunWorkspace(name) !== root) writeRunWorkspace(name, root)
         }
         return reply
       },
@@ -193,10 +210,9 @@ export function studioHost(initial: StudioProps) {
     async download(blob: Blob, name: string) {
       try {
         const data = toBase64(new Uint8Array(await blob.arrayBuffer()))
-        const saved = await invoke<boolean>('workflow_save', { name, data })
-        if (!saved) current.notify('已取消保存')
+        return await invoke<string | null>('workflow_save', { name, data })
       } catch (error) {
-        current.notify('保存失败，' + errorMessage(error))
+        throw Error('保存失败，' + errorMessage(error))
       }
     },
     update(next: StudioProps) {

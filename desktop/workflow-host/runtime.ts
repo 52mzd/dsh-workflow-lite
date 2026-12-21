@@ -27,10 +27,17 @@ import {
 import { OwnerLock } from '../../src/host/triggers/owner.ts'
 import { TriggerService } from '../../src/host/triggers/service.ts'
 import { pluginVersion } from '../../src/host/version.ts'
+import { planIdOf } from '../../src/shared/compile.ts'
 import { checkName } from '../../src/shared/naming.ts'
+import { takenEdges } from '../../src/shared/runState.ts'
 import type { WorkflowDocument } from '../../src/shared/types.ts'
 import { validateDocument } from '../../src/shared/validate.ts'
-import type { RunStartResponse } from '../../src/shared/wire/run.ts'
+import type { GraphListResponse, GraphLoadResponse } from '../../src/shared/wire/graph.ts'
+import type {
+  RunListResponse,
+  RunLoadResponse,
+  RunStartResponse,
+} from '../../src/shared/wire/run.ts'
 import {
   API_CHANNEL,
   endpointName,
@@ -38,10 +45,14 @@ import {
   type WorkflowLiteEndpoint,
 } from '../../src/shared/wire.ts'
 import { managedFollow } from './follow.ts'
+import { launcherGraph } from './launcher.ts'
 import { Plans } from './plans.ts'
 import { DesktopFires, sessionPorts, type Emit } from './sessions.ts'
 import { settings } from './settings.ts'
 import { skillsFor } from './skills.ts'
+import { bindArtifacts, latestArtifacts } from './taskArtifacts.ts'
+import { taskDefinition, withTaskCards } from './taskDefinition.ts'
+import { withTaskExample } from './taskExample.ts'
 import { Workspaces, type Context } from './workspaces.ts'
 
 type Request = Context & { method: string; target?: unknown; args?: unknown }
@@ -74,14 +85,19 @@ export async function runtime(home: string, emit: Emit) {
   const roots = new Workspaces()
   const sessions = sessionPorts(roots, emit)
   const database = new PluginDatabase(() => join(folder, DATABASE_FILE))
-  const workflows = createRepository({ dataDir: folder, validate })
+  const workflows = withTaskExample(createRepository({ dataDir: folder, validate }), validate)
   const store = new DesktopFires(workflows, database)
   const warn = (message: string) => console.warn('[workflow-lite]', message)
   const stored = followWorkflows(workflows, store, warn)
   const layout = await stored.ensureLayout()
   if (!layout.ok) throw new Error(layout.error.message)
   await upgradeWorkflowIdentity(folder)
-  const runs = new RunService({ dataDir, validate, origins: createFireClaims(store) })
+  const runs: RunService = new RunService({
+    dataDir,
+    validate,
+    origins: createFireClaims(store),
+    planFile: (record, document, answers) => plans.file(record, document, answers),
+  })
   const graphs = new GraphRegistry()
   const triggers = new TriggerService({
     dataDir,
@@ -108,7 +124,7 @@ export async function runtime(home: string, emit: Emit) {
     sessions.follow,
     warn,
   )
-  graphs.register(follow.source)
+  graphs.register(withTaskCards(follow.source, follow.task))
   const deps: RpcDeps = {
     repository,
     dataDir,
@@ -122,16 +138,66 @@ export async function runtime(home: string, emit: Emit) {
     skills: skillsFor(roots, live().installSkill),
     pack: { skillsRoot: join(homedir(), '.agents', 'skills'), plugin: pluginVersion(), validate },
   }
-  const plans = new Plans(deps, roots)
+  const plans = new Plans(deps, roots, store)
   store.prepare = (detail) => sessions.prepare(detail, plans)
   let started = false
+
+  // Registration allows background work in several projects. An interactive
+  // request can only address instances in the workspace that issued it.
+  function requireCurrent(root: string | undefined, owner: string | undefined) {
+    if (!root || owner !== root) throw new Error('此记录属于其他工作区，请先切换到对应项目')
+  }
+
+  async function requireInstance(root: string | undefined, id: string, path?: string) {
+    const source = graphs.instanceSourceOf(id)
+    const owner = source ?? (await plans.record(id))
+    requireCurrent(root, owner.cwd)
+    if (source) await follow.requireSource(id, path)
+  }
+
+  // A restored instance can still show a running step from its last session.
+  // Only project the live badges and edges, never the log or other run details.
+  function attachProgress(graph: GraphLoadResponse, id: string, workspace: string) {
+    const live = graphs.instance(id)
+    if (
+      !live?.state ||
+      live.summary.restored ||
+      live.summary.cwd !== workspace ||
+      !graph.sourceKey ||
+      live.summary.sourceKey !== graph.sourceKey
+    )
+      return
+    const taken = takenEdges(graph.document, live.state)
+    for (const edge of follow.observedEdges(live.summary.workflow, graph.document)) taken.add(edge)
+    graph.progress = {
+      nodes: Object.fromEntries(
+        Object.entries(live.state.nodes).map(([id, { status, round }]) => [
+          id,
+          { status, round: round ?? 0 },
+        ]),
+      ),
+      taken: [...taken],
+    }
+  }
 
   async function start(input: Record<string, unknown>, root?: string) {
     const session = requireString(input, 'session')
     const existing = roots.sessions.get(session)
     const cwd = roots.runRoot(optionalString(input, 'cwd') ?? existing?.cwd ?? root)
+    requireCurrent(root, cwd)
     if (existing && cwd !== existing.cwd) throw new Error('会话工作区不匹配')
-    const result = await dispatch(deps, 'run/start', { ...input, cwd })
+    const task = await follow.linked(root, optionalString(input, 'linkedTask'))
+    const scoped = {
+      ...repository,
+      async load(name: string) {
+        const loaded = await repository.load(name)
+        if (!loaded.document) return loaded
+        const document = bindArtifacts(loaded.document, task)
+        if (document === loaded.document) return loaded
+        return { ...loaded, document, problems: validate(document, name) }
+      },
+    }
+    const result = await dispatch({ ...deps, repository: scoped }, 'run/start', { ...input, cwd })
     if (!result.ok) return result
     const { instance } = result.value as RunStartResponse
     try {
@@ -156,6 +222,32 @@ export async function runtime(home: string, emit: Emit) {
       const reply = await start(input, root)
       return reply.ok ? { ok: true, value: reply.value } : reply
     }
+    if (key === 'trigger/of-instance') await requireInstance(root, requireString(input, 'instance'))
+    const named =
+      key === 'graph/load' || key === 'graph/save' || key === 'plan/build'
+        ? requireString(input, 'name')
+        : key === 'run/latest' || key === 'follow/control'
+          ? requireString(input, 'workflow')
+          : undefined
+    const task = named && follow.task(named)
+    const definition = key === 'graph/load' && input.view === 'definition'
+    if (definition && (!task || !task.identity || task.identity.key !== input.sourceKey))
+      return fail('blocked', '任务来源已变更，请重新打开任务流')
+    let sourceInstance: string | undefined
+    if (named) {
+      const expected = optionalString(input, 'sourceKey')
+      if (expected !== undefined && (!task || task.identity?.key !== expected))
+        return fail('blocked', '任务来源已变更，请重新打开任务流')
+      if (task) {
+        requireCurrent(root, task.workspace)
+        if (definition && !task.steps.length)
+          return fail('blocked', '未在项目的 .specrune/workflow.md 中找到步骤定义')
+        if ((key === 'graph/load' && !definition) || key === 'run/latest')
+          await follow.refreshArtifacts(task)
+      }
+      sourceInstance = graphs.instanceIdOf(named)
+      if (sourceInstance) await requireInstance(root, sourceInstance)
+    }
     if (key === 'trigger/try') {
       if (!roots.roots.size) throw new Error('请先选择工作区')
       for (const field of ['workflow', 'node']) {
@@ -171,72 +263,168 @@ export async function runtime(home: string, emit: Emit) {
     } else if (input.cwd) {
       roots.require(requireString(input, 'cwd'))
     }
+    const linked = () => follow.linked(root, optionalString(input, 'linkedTask'))
+    if (key === 'run/latest') {
+      if (task) return dispatch({ ...deps, runWorkspace: root ?? '' }, key, input)
+      return latestArtifacts({ ...deps, runWorkspace: root ?? '' }, input, linked)
+    }
+    if (key === 'plan/build') {
+      const result = await dispatch(deps, 'graph/load', { name: requireString(input, 'name') })
+      if (!result.ok) return result
+      const graph = result.value as GraphLoadResponse
+      if (!graph.readonly) graph.document = bindArtifacts(graph.document, await linked())
+      const invalid = graph.problems.filter((problem) => problem.level === 'save')
+      if (invalid.length)
+        return fail('blocked', invalid.map((problem) => problem.message).join('；'))
+      return {
+        ok: true as const,
+        value: plans.preview(graph, root, optionalString(input, 'goal'), input.full === true),
+      }
+    }
     if (key === 'follow/control') {
       const workflow = requireString(input, 'workflow')
       if (!follow.owner(workflow)) return fail('blocked', '没有可控制的受管任务会话')
+      if (!task || !task.identity || input.sourceKey !== task.identity.key)
+        return fail('blocked', '任务来源已失效，请重新打开任务流')
       return dispatch({ ...deps, sessions: sessions.follow }, key, input)
     }
     if (key === 'run/bind') {
       const id = requireString(input, 'id')
       const next = requireString(input, 'session')
       const summary = await plans.record(id)
+      requireCurrent(root, summary.cwd)
+      const expected = optionalString(input, 'expectedSession')
+      if (expected && summary.session !== expected) throw new Error('实例已转交其他会话')
       const peer = roots.sessions.get(next)
       if (peer && peer.cwd !== summary.cwd) throw new Error('会话工作区不匹配')
       const result = await dispatch(deps, key, input)
       if (result.ok && summary.session) {
         sessions.bind(summary.session, next)
         const node = summary.origin?.trigger?.id
-        if (node && summary.workflowId) {
-          store.runs.updateOne(summary.workflowId, node, (run) => {
-            if (run.lastSession === summary.session) run.lastSession = next
-          })
-        }
+        if (node && summary.workflowId) store.bindSession(id, summary.workflowId, node, next)
       }
       return result
     }
     if (key.startsWith('run/') && input.id !== undefined) {
-      const id = requireString(input, 'id')
-      if (!graphs.instance(id)) await plans.record(id)
+      await requireInstance(root, requireString(input, 'id'), optionalString(input, 'path'))
     }
-    const result = await dispatch(deps, key, input)
-    // An active client checks the plan ID on each step. Never auto-start a
-    // billable client turn simply because the user saved an instance.
-    if (key === 'run/save' && result.ok && input.graph) {
-      const id = requireString(input, 'id')
-      const [fire] = await store.ofInstance(id)
-      const detail = fire ? await store.detail(fire.id) : undefined
-      await plans.load(id, detail ?? undefined, true).catch((error) => warn(String(error)))
+    const result = await dispatch({ ...deps, runWorkspace: root ?? '' }, key, input)
+    if (result.ok && key === 'run/load') {
+      const view = result.value as RunLoadResponse
+      // A live task can gain steps without changing instance ID. RunView
+      // caches its graph by planId, which upstream leaves empty on derived runs.
+      if ('summary' in view && view.summary.sourceKey && view.summary.planId === '') {
+        view.summary.planId = planIdOf(view.document)
+      }
+    }
+    if (result.ok && key === 'graph/load' && task) {
+      const graph = result.value as GraphLoadResponse
+      if (graph.readonly) {
+        graph.sourceKey = task.identity?.key
+        if (definition) {
+          graph.document = taskDefinition(task)
+          graph.view = 'definition'
+          graph.warnings = []
+        } else {
+          if (task.steps.length) graph.view = 'progress'
+          if (sourceInstance && !task.archived)
+            attachProgress(graph, sourceInstance, task.workspace)
+        }
+      }
+    }
+    // Templates belong to the application. Task projections and run data
+    // belong to the active project, even if other projects remain registered.
+    if (result.ok && key === 'graph/list') {
+      const list = result.value as GraphListResponse
+      list.workflows = list.workflows.filter(
+        (entry) => !entry.workspace || entry.workspace === root,
+      )
+    }
+    if (result.ok && key === 'run/list') {
+      const list = result.value as RunListResponse
+      list.instances = list.instances.filter((entry) => entry.cwd === root)
+      if (!list.instances.some((entry) => entry.id === list.current)) delete list.current
     }
     return result
   }
 
   async function request(message: Request) {
+    if (message.method === 'launcher') {
+      const input = asRecord(message.args)
+      const ref = requireString(input, 'ref')
+      const generation = requireString(input, 'generation')
+      if (input.ring !== true) return launcherGraph(message, folder, ref, generation)
+      try {
+        return await launcherGraph(message, folder, ref, generation, { live: input.live === true })
+      } catch {
+        // Native filesystem errors can contain private absolute paths.
+        throw new Error('工作流来源已变更或不可用')
+      }
+    }
     const changed = roots.update(message)
     const root = message.root ? roots.require(message.root) : undefined
     if (!started) {
       triggers.start()
       started = true
     } else if (changed) triggers.graphsChanged()
-    await follow.sync(changed).catch((error) => warn(String(error)))
     const args = asRecord(
       Array.isArray(message.args) ? (message.args[0] ?? {}) : (message.args ?? {}),
     )
     switch (message.method) {
       case 'rpc':
         try {
-          return await rpc(endpoint(message.target), args, root)
+          const key = endpoint(message.target)
+          const refresh =
+            key === 'graph/list' ||
+            key === 'graph/load' ||
+            key === 'run/list' ||
+            key === 'follow/control' ||
+            !!args.sourceKey ||
+            (!!args.linkedTask &&
+              (key === 'plan/build' || key === 'run/start' || key === 'run/latest'))
+          await follow.sync(changed, refresh ? root : undefined)
+          return await rpc(key, args, root)
         } catch (error) {
           return fail('invalid_args', error instanceof Error ? error.message : String(error))
         }
       case 'launch': {
         const id = optionalString(args, 'instance')
-        if (id) return plans.load(id)
+        if (id) {
+          await requireInstance(root, id)
+          if (args.resume === true) return plans.resume(id, requireString(args, 'session'))
+          return plans.load(id)
+        }
+        await follow.sync(changed, root)
         const result = await start(args, root)
         if (!result.ok) throw new Error(result.error.message)
         return result.plan
       }
+      case 'notice/ack': {
+        const id = requireString(args, 'instance')
+        await requireInstance(root, id)
+        return plans.acknowledge(id, requireString(args, 'session'), requireString(args, 'receipt'))
+      }
+      case 'lifecycle': {
+        const id = requireString(args, 'instance')
+        const event = requireString(args, 'event')
+        const reason = optionalString(args, 'reason')
+        const fire = optionalString(args, 'fire')
+        const session = optionalString(args, 'session')
+        const record = await plans.owner(id, root, session)
+        // Only pre-acceptance failures carry a fire ID. Finish delivery
+        // bookkeeping independently of the client's editable state file.
+        if (fire && (event === 'failed' || event === 'cancelled')) {
+          const receipt = store.rejected(record, fire, reason ?? '客户端没有接收触发指令')
+          if (!receipt) return { ignored: true }
+          if (receipt.stopped) triggers.graphsChanged()
+        } else if (event === 'returned' || event === 'failed' || event === 'cancelled') {
+          store.accepted(record)
+        }
+        return plans.lifecycle(record, event, session, reason)
+      }
       case 'state': {
         const id = requireString(args, 'instance')
+        await requireInstance(root, id)
         const { summary } = await plans.view(id)
         if (!summary.statePath) return { tracked: false }
         const state = await runs.state(

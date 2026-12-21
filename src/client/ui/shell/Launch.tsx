@@ -209,7 +209,8 @@ function RunPicker(props: LaunchProps): React.JSX.Element {
             workspace={workspace}
             onOther={() => {
               close()
-              setPicking(true)
+              if (workspace.browse) workspace.browse()
+              else setPicking(true)
             }}
           />
         )}

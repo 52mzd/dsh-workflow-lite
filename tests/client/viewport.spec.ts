@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { easeOutCubic, PAN_TRANSITION, revealNode } from '../../src/client/app/reveal.ts'
 import { recallViewport, rememberViewport } from '../../src/client/app/viewport.ts'
-import { resolveTargetViewport } from '../../src/client/ui/canvas/hooks/useCanvasGeometry.ts'
+import { zh } from '../../src/client/i18n.ts'
+import { boundsOf } from '../../src/client/model/canvasGeometry.ts'
+import { tasksStarterGraph } from '../../src/client/model/library.ts'
+import {
+  atFit,
+  rememberFit,
+  resolveTargetViewport,
+  sizeTableOf,
+} from '../../src/client/ui/canvas/hooks/useCanvasGeometry.ts'
 import { publishZoom } from '../../src/client/ui/canvas/hooks/useWheelZoom.ts'
 import { isProgrammaticFlight, resetCanvasMoving } from '../../src/client/ui/motion/canvasMoving.ts'
 import { bigGraph } from '../perf/bigGraph.ts'
@@ -59,6 +67,37 @@ describe('resolveTargetViewport 与 publishZoom', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  it('跨模式只重算自动全图视口，手调、定位和换图都不能当作上次全图', () => {
+    const canvas = { getState: {} }
+    const sizes = sizeTableOf(canvas, 'one')
+    const viewport = { x: 80, y: 128, zoom: 0.58 }
+    rememberFit(sizes, viewport)
+    expect(atFit(sizeTableOf(canvas, 'one'), { ...viewport })).toBe(true)
+    expect(atFit(sizes, { ...viewport, zoom: 0.59 })).toBe(false)
+    expect(atFit(sizes, { ...viewport, x: 84 })).toBe(false)
+    expect(atFit(sizeTableOf(canvas, 'two'), viewport)).toBe(false)
+  })
+
+  it('嵌入式小图在最窄窗口露出首尾，保留顶栏与缩放条位置', () => {
+    const { nodes } = tasksStarterGraph((key) => zh[key])
+    const sizes = new Map()
+    const input = {
+      doc: { nodes, edges: [], viewport: { x: 0, y: 0, zoom: 1 } },
+      sizes,
+      viewKey: undefined,
+      insets: { left: 0, right: 0 },
+      containerSize: { width: 738, height: 582 },
+      fitSmall: true,
+    }
+    const result = resolveTargetViewport(input)
+    const rect = boundsOf(nodes, sizes)
+    if (!result || !rect) throw Error('未算出任务流程范围')
+    const { y, zoom } = result.viewport
+    expect(rect.y * zoom + y).toBeGreaterThanOrEqual(83)
+    expect((rect.y + rect.h) * zoom + y).toBeLessThanOrEqual(519)
+    expect(resolveTargetViewport({ ...input, fitSmall: false })?.viewport.zoom).toBe(0.55)
+  })
 
   it('resolveTargetViewport 优先使用显式/记忆/文档视口，否则按标称尺寸预估首帧全图视口', () => {
     const doc = bigGraph(1)

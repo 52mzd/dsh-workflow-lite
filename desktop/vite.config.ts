@@ -1,7 +1,14 @@
 import { specRunePanel } from './panel-adapter'
 import { defineConfig } from 'vite'
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+const version = (path: string) =>
+  JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')).version
 export default defineConfig({
+  define: {
+    'import.meta.env.DESKTOP_VERSION': JSON.stringify(version('./package.json')),
+    'import.meta.env.WORKFLOW_VERSION': JSON.stringify(version('../package.json')),
+  },
   clearScreen: false,
   plugins: [specRunePanel()],
   server: {

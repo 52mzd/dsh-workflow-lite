@@ -85,6 +85,7 @@ export function ResourceItemDialog(props: {
   written: boolean
   /** 产出根目录（还没换实例 id；写在工作区根时为 `undefined`）。 */
   root: string | undefined
+  locate?(item: ResourceItem): string | undefined
   /** 同一资源里的其它项（查重）。 */
   others: readonly ResourceItem[]
   onSave(item: ResourceItem): void
@@ -159,7 +160,7 @@ export function ResourceItemDialog(props: {
   const trimmed = value.trim()
   const located =
     pathLike && !blank && !isAbsoluteRoot(trimmed.replace(/\\/gu, '/'))
-      ? resolveItemPath(props.root, trimmed, props.written)
+      ? (props.locate?.(draft) ?? resolveItemPath(props.root, trimmed, props.written))
       : null
   const openable = kind === 'url' && /^https?:\/\/\S+$/iu.test(trimmed)
   const known =

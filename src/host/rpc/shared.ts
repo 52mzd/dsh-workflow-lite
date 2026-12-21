@@ -29,6 +29,8 @@ export interface RpcDeps {
   limits: () => { maxNodes: number; saveDebounceMs: number }
   /** 工作流实例（`run/*`）。 */
   runs: RunService
+  /** 宿主窗口限定「上次执行」和实例统计、清理的工作区。省略时按插件原有规则处理全部。 */
+  runWorkspace?: string
   /** 触发卡片（`trigger/*`）。 */
   triggers: TriggerService
   /** 图来源注册表：核心**只经它**取图、取实例、判只读。 */

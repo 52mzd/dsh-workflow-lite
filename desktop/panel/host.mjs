@@ -4,11 +4,19 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as fs from 'node:fs'
 import { registerHooks } from 'node:module'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { activeRepoFile, uiStateFile } from './vendor/state-dir.mjs'
-import { findWorktree, stopChildren, subprocess } from './subprocess.mjs'
+import {
+  findWorktree,
+  inspectAdditionalHosts,
+  installGlobalSkills,
+  runGlobalCodex,
+  stopChildren,
+  subprocess,
+} from './subprocess.mjs'
 
 const requests = new AsyncLocalStorage()
 const vendor = new URL('./vendor/panel/lib/index.js', import.meta.url)
@@ -76,6 +84,31 @@ class Scope {
     const real = canonical(path)
     requireValue(this.allowed(real))
     return real
+  }
+  checkCodexProject(dir) {
+    // A dotfiles repository can itself be HOME. Never let the project
+    // uninstaller treat the user-level hooks and agents as local copies.
+    const project = this.check(join(dir, '.codex'))
+    const user = canonical(process.env.CODEX_HOME || join(homedir(), '.codex'))
+    requireValue(!inside(project, user), '项目 .codex 与 Codex 用户目录重合，请在全局页管理')
+  }
+  // Recheck registered projects on both preview and apply. The UI only
+  // knows the selected project and a second copy would fire twice.
+  checkGlobalCodex() {
+    const user = canonical(process.env.CODEX_HOME || join(homedir(), '.codex'))
+    for (const root of this.roots) {
+      const project = join(root, '.codex')
+      if (!fs.lstatSync(project, { throwIfNoEntry: false }) || canonical(project) === user) continue
+      this.checkCodexProject(root)
+      const hooks = this.check(join(project, 'hooks.json'))
+      const info = fs.lstatSync(hooks, { throwIfNoEntry: false })
+      if (!info) continue
+      requireValue(info.isFile() && info.size <= 1024 * 1024, '请先核对项目 Hooks ' + hooks)
+      requireValue(
+        !/\bcodex-hook\b/.test(fs.readFileSync(hooks, 'utf8')),
+        '请先卸载项目中的 SpecRune Hooks，避免和全局插件重复注入。项目目录 ' + root,
+      )
+    }
   }
   discover(text) {
     for (const record of text.split(/\r?\n\r?\n/)) {
@@ -244,7 +277,7 @@ async function validate(scope, url) {
           '.specrune/.state',
         ])
           scope.check(join(dir, sub))
-      if (route === '/specrune/host')
+      if (route === '/specrune/host' || (route === '/specrune/hosts' && q.has('pscope')))
         for (const sub of ['.codex', '.agents', '.opencode', '.claude', '.pi'])
           scope.check(join(dir, sub))
     }
@@ -295,16 +328,68 @@ async function validate(scope, url) {
     if (root) requireValue(scope.roots.includes(root))
     requireValue(/^\d+$/.test(q.get('offset') || '0'), '无效日志位置')
   }
-  if (route === '/specrune/host') {
+  if (route === '/specrune/host' || route === '/specrune/skills') {
     requireValue(
       ['pi', 'opencode', 'claude', 'codex'].includes(q.get('host')) &&
         ['install', 'uninstall'].includes(q.get('verb')),
       '未知宿主或操作',
     )
+    if (route === '/specrune/skills') {
+      requireValue(
+        [...q.keys()].every((k) => ['host', 'verb', 'scope', 'dry'].includes(k)) &&
+          q.get('scope') === 'global' &&
+          q.get('verb') === 'install' &&
+          (!q.has('dry') || q.get('dry') === '1'),
+        '独立安装只支持全局 Skills',
+      )
+      return
+    }
+    const fields = ['host', 'verb', 'dir', 'pscope', 'force', 'dry', 'skills']
+    requireValue(
+      [...q.keys()].every((key) => fields.includes(key)),
+      '未知的宿主参数',
+    )
+    const legacy = !q.has('skills')
     for (const key of ['dry', 'force', 'pscope'])
-      if (q.has(key)) requireValue(['0', '1'].includes(q.get(key)), '无效的宿主操作')
+      if (q.has(key))
+        requireValue(q.get(key) === '1' || (legacy && q.get(key) === '0'), '无效的宿主操作')
+    // Old panel clients imply a project for Codex and omit the skills field.
+    // Both versions bind Skills to the verb, independently of the host scope.
+    const project = q.get('pscope') === '1' || (legacy && q.get('host') === 'codex')
+    const install = q.get('verb') === 'install'
+    const skills = install ? 'global' : 'none'
+    requireValue(project ? !!q.get('dir') : !q.has('dir'), '宿主范围与项目目录不匹配')
+    requireValue(!install || q.get('force') !== '1', '安装宿主不支持强制覆盖')
+    requireValue(
+      legacy || q.get('skills') === skills,
+      '安装宿主时自动安装全局 Skills，卸载时保留 Skills',
+    )
+    scope.hostAction = {
+      host: q.get('host'),
+      dir: q.get('dir'),
+      skills,
+      verb: q.get('verb'),
+      dry: q.get('dry') === '1',
+      force: q.get('force') === '1',
+    }
   }
 }
+
+// The stock installer would retry with the host's scope. Keep the CLI's
+// separate skills command and the original diagnostics in both error copies.
+function scopedHostFailure(action, result) {
+  const installed = action.verb === 'install' && !action.dry && result.status?.installed
+  const retry = installed
+    ? '宿主已安装。请排查后在「全局」页点击对应平台的「更新 Skills」，或使用上方的技能命令重试。'
+    : '请排查后在面板重新检查宿主，预览并重试。'
+  for (const item of [result, ...result.steps]) {
+    item.err = item.err.replace(
+      /(?:重跑|手动执行)[:：] *npx (?:--yes )?specrune-\S+ (?:un)?install\b.*/g,
+      retry,
+    )
+  }
+}
+
 async function dispatch(handler, message) {
   const { id, method, path } = message
   requireValue(
@@ -318,6 +403,27 @@ async function dispatch(handler, message) {
   const scope = new Scope(message, url.pathname)
   return requests.run(scope, async () => {
     await validate(scope, url)
+    const q = url.searchParams
+    if (scope.route === '/specrune/hosts' && (q.has('pscope') || q.has('codex'))) {
+      requireValue(
+        method === 'GET' && (!q.has('codex') || q.get('codex') === '1'),
+        '无效的宿主查询',
+      )
+      const dir = q.has('pscope') ? q.get('dir') : ''
+      requireValue(!q.has('pscope') || (dir && q.get('pscope') === '1'), '请选择项目')
+      scope.hostStatus = { dir, codex: q.has('codex'), packages: new Map() }
+    }
+    if (scope.route === '/specrune/skills') {
+      requireValue(method === 'POST', '无效的技能操作')
+      return { id, result: await installGlobalSkills(scope, q.get('host'), q.get('dry') === '1') }
+    }
+    if (scope.hostAction) requireValue(method === 'POST', '无效的宿主操作')
+    if (scope.hostAction?.host === 'codex' && !scope.hostAction.dir) {
+      if (scope.hostAction.verb === 'install') scope.checkGlobalCodex()
+      const result = await runGlobalCodex(scope)
+      if (!result.ok) scopedHostFailure(scope.hostAction, result)
+      return { id, result }
+    }
     let result
     const response = {
       writeHead() {},
@@ -327,6 +433,11 @@ async function dispatch(handler, message) {
     }
     await handler({ url: url.pathname + url.search, method }, response)
     requireValue(result, '面板没有返回结果')
+    if (scope.hostStatus && result.hosts)
+      result.hosts.push(...(await inspectAdditionalHosts(scope)))
+    if (scope.installerCommand && result.steps?.length === 1)
+      result.steps[0].step = scope.installerCommand
+    if (scope.hostAction && result.ok === false) scopedHostFailure(scope.hostAction, result)
     if (
       result.ok &&
       ['/specrune/project/create', '/specrune/project/clone'].includes(scope.route)
@@ -362,7 +473,31 @@ async function dispatch(handler, message) {
 async function main() {
   const handler = await load()
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
-  const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
+  // On disconnect, let in-flight filesystem work and child processes finish.
+  // Only an explicit SIGTERM cancels an upgrade already running in the background.
+  let outputClosed = false
+  const closeOutput = (error) => {
+    outputClosed = true
+    if (error && !['EPIPE', 'ECONNRESET', 'EOF'].includes(error.code)) {
+      console.error(error)
+      process.exitCode = 1
+    }
+    lines.close()
+  }
+  lines.once('close', () => process.stdin.destroy())
+  lines.on('error', closeOutput)
+  process.stdout.on('error', closeOutput)
+  process.stdout.once('close', () => closeOutput())
+  const send = (value) => {
+    if (outputClosed) return
+    if (!process.stdout.writable) return closeOutput()
+    const line = JSON.stringify(value) + '\n'
+    try {
+      process.stdout.write(line)
+    } catch (error) {
+      closeOutput(error)
+    }
+  }
   lines.on('line', async (line) => {
     let request
     try {
@@ -375,7 +510,6 @@ async function main() {
   process.once('SIGTERM', () => {
     stopChildren()
     lines.close()
-    process.stdin.destroy()
   })
 }
 main().catch(() => {

@@ -93,6 +93,8 @@ export interface RunWorkspace {
   unchosen: boolean
   choices: WorkspaceChoice[]
   choose(path: string): void
+  /** 宿主提供原生文件夹选择器时，选中和授权是同一次操作。 */
+  browse?(): void
 }
 
 export function useRunWorkspace(input: {

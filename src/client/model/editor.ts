@@ -66,6 +66,7 @@ import {
   type WorkflowNode,
   type WorkflowSettings,
 } from '../../shared/types.ts'
+import type { GraphProgress, GraphView } from '../../shared/wire/graph.ts'
 import { inputSpot, memorySpot, resourceSpot, triggerSpot } from './layout.ts'
 
 /** 选中态：步骤、连线，或什么都不选。用一个联合表达，互斥是结构上保证的。 */
@@ -86,6 +87,11 @@ export interface EditorState {
    * 但用户摆的节点位置是用户数据，仍可改（host 只把布局存进 `layouts/<图名>.json`）。
    */
   readOnly: boolean
+  /** 从打开的图取得；列表刷新不能替换画布的来源。 */
+  sourceKey?: string
+  view?: GraphView
+  /** 只读图上当前的步骤和连线进度，独立于可保存文档和撤销历史。 */
+  progress?: GraphProgress
   /** 本地文档所基于的磁盘内容哈希（保存时提交它做写前比对）。 */
   baseHash: string | null
   /** host 给的全部校验问题（四级）。 */
@@ -118,8 +124,9 @@ export const HISTORY_LIMIT = 60
 /** 这张图的**内容**能不能改：打开了、而且不是派生图（派生图内容只读）。 */
 export const canEdit = (state: EditorState): boolean => state.phase === 'ready' && !state.readOnly
 
-/** 这张图的**布局**（节点位置）能不能改：打开了就行——派生图内容只读，但用户摆的位置是用户数据。 */
-export const canLayout = (state: EditorState): boolean => state.phase === 'ready'
+/** 跟随图可保存用户布局。定义用独立坐标，不能写回跟随图。 */
+export const canLayout = (state: EditorState): boolean =>
+  state.phase === 'ready' && state.view !== 'definition'
 
 export const initialState: EditorState = {
   phase: 'idle',
@@ -238,7 +245,7 @@ export type Edit =
 export function canApplyEdit(state: EditorState, edit: Edit): boolean {
   if (canEdit(state)) return true
   if (!canLayout(state)) return false
-  if (edit.type === 'moveNodes') return true
+  if (edit.type === 'moveNodes' || edit.type === 'setSettings') return true
   // 派生图：资源卡的**展示设置**（`view`：画布展示/大小/样式）是用户数据，随布局一起存；
   // 内容（items/label 等）仍只读。
   if (edit.type === 'patchResource') {
@@ -259,6 +266,9 @@ export type Action =
       problems: ValidationProblem[]
       /** 派生图：画布只读（缺省 = 可编辑）。 */
       readOnly?: boolean
+      sourceKey?: string
+      view?: GraphView
+      progress?: GraphProgress
     }
   | {
       type: 'broken'
@@ -287,6 +297,7 @@ export type Action =
       type: 'refreshed'
       problems: ValidationProblem[]
       doc?: WorkflowDocument
+      progress?: GraphProgress
       baseHash?: string
       external?: boolean
     }
@@ -868,6 +879,11 @@ export function reduce(state: EditorState, action: Action): EditorState {
         name: action.name,
         doc: action.doc,
         readOnly: action.readOnly === true,
+        ...(action.sourceKey && { sourceKey: action.sourceKey }),
+        ...(action.view && { view: action.view }),
+        ...(action.readOnly &&
+          action.view !== 'definition' &&
+          action.progress && { progress: action.progress }),
         baseHash: action.baseHash,
         problems: action.problems,
         loadSeq: state.loadSeq + 1,
@@ -949,12 +965,19 @@ export function reduce(state: EditorState, action: Action): EditorState {
       return { ...state, saving: false, saveError: action.message }
 
     case 'refreshed': {
-      if (action.doc === undefined) return { ...state, problems: action.problems }
-      return {
+      // 只回读校验结果时保留进度。明确传入 undefined 表示来源已不再运行。
+      const updated = {
         ...state,
+        problems: action.problems,
+        ...(state.readOnly &&
+          state.view !== 'definition' &&
+          'progress' in action && { progress: action.progress }),
+      }
+      if (action.doc === undefined) return updated
+      return {
+        ...updated,
         doc: action.doc,
         baseHash: action.baseHash ?? state.baseHash,
-        problems: action.problems,
         selection: keepSelection(action.doc, state.selection),
         ...(action.external === true ? { past: [], future: [], mergeKey: null } : {}),
       }

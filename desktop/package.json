@@ -13,7 +13,10 @@
     "upstream": "node scripts/upstream.mjs",
     "specrune": "node scripts/specrune.mjs",
     "build:host": "node scripts/build-host.mjs",
-    "typecheck:host": "tsc --noEmit -p tsconfig.host.json"
+    "typecheck:host": "tsc --noEmit -p tsconfig.host.json",
+    "package:go-studio": "node scripts/package-go-studio.mjs",
+    "check:go-studio": "npm run build:go-studio && npm run typecheck:host && tsc --noEmit && npm test && cd ../native && go test -count=1 -tags=upstream ./internal/ring ./internal/webstudio ./internal/panel ./internal/projects ./internal/upstream ./internal/follow ./internal/evidence ./internal/runner",
+    "build:go-studio": "node scripts/build-go-studio.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.0",
@@ -25,6 +28,7 @@
     "pathe": "^2.0.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "three": "0.147.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

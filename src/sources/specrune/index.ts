@@ -26,7 +26,7 @@ import {
 import { isStep } from '../../shared/model.ts'
 import type { InstanceSummary } from '../../shared/runState.ts'
 import type { WorkflowEntry } from '../../shared/types.ts'
-import { readProjection } from './cache.ts'
+import { listProjectionSlugs, readProjection } from './cache.ts'
 import {
   assertGraphShape,
   deriveDocument,
@@ -48,6 +48,8 @@ export interface SpecruneSourceDeps {
   derived: DerivedRuns
   dataDir: () => string
   sessionQuery?: () => SessionQueryLike | undefined
+  /** 只读恢复已脱离受管会话的历史投影。 */
+  restoreAsHistory?: boolean
   /** 会话服务：`running` 给列表的暂停 / 继续按钮判状态。 */
   sessions?: { running(session: string): Promise<boolean> }
   warn?: (message: string) => void
@@ -73,6 +75,11 @@ export function createSpecruneSource(
       return undefined
     }
   }
+  // 独立宿主在每次控制前核对目录。提示词和完成状态也必须来自同一份新索引。
+  const controlTask = async (name: string) => {
+    const cached = specruneTasks.get(deps)?.get(name)
+    return cached && !cached.identity ? cached : (await deps.follow.index()).byName.get(name)
+  }
 
   return {
     id: FOLLOW_SOURCE,
@@ -82,12 +89,16 @@ export function createSpecruneSource(
       const names = reserved === undefined ? undefined : await reserved()
       const follow = await deps.follow.index(names, query?.cwd)
       specruneTasks.set(deps, follow.byName)
+      if (follow.tasks.length === 0) return []
+      const slugs = await listProjectionSlugs(deps.dataDir())
       const entries = await Promise.all(
         follow.tasks.map(async (task) => {
           const document = deps.derived.documentOf(task.name)
           // 无实例时读投影的图（与打开图一致，不逐任务读会话）；没投影才 phase 回退。
           const projection =
-            document === undefined ? await readProjection(deps.dataDir(), task.fact.taskRef) : null
+            document === undefined
+              ? await readProjection(deps.dataDir(), task.fact, slugs, task.identity)
+              : null
           const nodeCount =
             document?.nodes.filter(isStep).length ??
             projection?.document.nodes.filter(isStep).length ??
@@ -186,16 +197,13 @@ export function createSpecruneSource(
     },
 
     async workflowClosedOf(name: string): Promise<boolean> {
-      // 先在缓存里找（`graphOf` / `list` 会填），没有就扫一次：这只是暂停 / 继续的一道门，不在热路径。
-      const cached = specruneTasks.get(deps)?.get(name)
-      const found = cached ?? (await deps.follow.index()).byName.get(name)
+      const found = await controlTask(name)
       if (found === undefined) return false
       return found.fact.status === 'completed' || found.fact.phase === 'finish'
     },
 
     async hintOf(name: string, session: string): Promise<string | undefined> {
-      const found =
-        specruneTasks.get(deps)?.get(name) ?? (await deps.follow.index()).byName.get(name)
+      const found = await controlTask(name)
       if (found === undefined) return undefined
       const step = await readCurrentStep(deps.sessionQuery?.(), session, found.fact.taskDir)
       if (step === null) return `继续。当前任务 ${found.fact.taskRef}。`
@@ -222,6 +230,7 @@ export function createSpecruneSource(
       const document = ensured?.document ?? deriveDocument({ task: task.fact, steps })
       const instance = deps.derived.ensure({
         workflow: task.name,
+        sourceKey: task.identity?.key,
         document,
         ...(session === undefined ? {} : { session }),
         cwd: task.fact.repoRoot,
@@ -256,7 +265,7 @@ async function documentOf(
 ): Promise<ReadonlyGraph['document']> {
   const instanceDoc = deps.derived.documentOf(task.name)
   if (instanceDoc !== undefined) return withDerivedSettings(instanceDoc, settings)
-  const projection = await readProjection(deps.dataDir(), task.fact.taskRef)
+  const projection = await readProjection(deps.dataDir(), task.fact, undefined, task.identity)
   // 投影里的图可能是任务归档**之前**生成的（资源路径还是活跃目录）：按当前 `taskDir` 重建结构。
   const stepDefs = task.steps
   if (projection !== null) {

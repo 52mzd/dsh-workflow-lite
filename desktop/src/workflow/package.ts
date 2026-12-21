@@ -7,6 +7,8 @@ import {
 } from '../../../src/shared/pack.ts'
 import { maxDocumentBytes, parseWorkflow, readJson, type Workflow } from './document'
 
+export { fromBase64 } from '../../../src/client/model/pack'
+
 /**
  * Read only the selected version into memory. No scripts, keys, skills or assets
  * are extracted. Both the original single-folder bundle and a flat ZIP work.

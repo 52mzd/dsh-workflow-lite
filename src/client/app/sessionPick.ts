@@ -8,6 +8,7 @@
  * @module @xiaoso/dsh-workflow-lite/client/app/sessionPick
  */
 
+import type { GraphView } from '../../shared/wire/graph.ts'
 import type { ViewPlace } from './viewPlace.ts'
 
 const KEY = 'workflow-lite.sessionPick'
@@ -22,6 +23,9 @@ const KEEP = 200
 export interface SessionPick {
   /** 上次打开的工作流（看实例时也记着底下那张）。 */
   workflow?: string
+  /** 只读来源可改名，不能把旧标题当作稳定身份。 */
+  sourceKey?: string
+  view?: GraphView
   /** 正在看的实例；在编辑工作流时没有。 */
   run?: string
 }
@@ -50,16 +54,22 @@ const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined
 
 /** 按视图挂在哪记：会话页 tab 按会话，侧边栏页面一份。 */
-const keyOf = (place: ViewPlace): string => (place.kind === 'session' ? place.session : PAGE)
+const keyOf = (place: ViewPlace): string => {
+  if (place.kind === 'session') return place.session
+  return place.workspace ? `${PAGE}:${place.workspace}` : PAGE
+}
 
 /** 这里上次看的；没记过是 `null`。 */
 export function readSessionPick(place: ViewPlace): SessionPick | null {
   const stored = read()[keyOf(place)]
   if (stored === undefined) return null
   const workflow = text(stored.workflow)
+  const sourceKey = text(stored.sourceKey)
   const run = text(stored.run)
   return {
     ...(workflow === undefined ? {} : { workflow }),
+    ...(sourceKey && { sourceKey }),
+    ...(sourceKey && stored.view === 'definition' && { view: 'definition' as const }),
     ...(run === undefined ? {} : { run }),
   }
 }
@@ -70,7 +80,13 @@ export function writeSessionPick(place: ViewPlace, pick: SessionPick): void {
   try {
     const all = read()
     const before = all[key]
-    if (before?.workflow === pick.workflow && before.run === pick.run) return
+    if (
+      before?.workflow === pick.workflow &&
+      before?.sourceKey === pick.sourceKey &&
+      before?.view === pick.view &&
+      before?.run === pick.run
+    )
+      return
     all[key] = { ...pick, at: Date.now() }
     const kept = Object.entries(all)
       .sort((a, b) => b[1].at - a[1].at)
@@ -79,6 +95,11 @@ export function writeSessionPick(place: ViewPlace, pick: SessionPick): void {
   } catch {
     // 存不下：下次进来照没记过的来。
   }
+}
+
+/** 上次停在工作流图上。旧版只保存了名称，派生图可按来源标识恢复。 */
+export function pickedWorkflow(pick: SessionPick | null): boolean {
+  return pick?.run === undefined && (pick?.workflow !== undefined || pick?.sourceKey !== undefined)
 }
 
 /**
@@ -93,8 +114,6 @@ export function restoredRun(
   current: string | undefined,
 ): string | undefined {
   if (pick?.run !== undefined && found.run) return pick.run
-  if (pick !== null && pick.run === undefined && pick.workflow !== undefined && found.workflow) {
-    return undefined
-  }
+  if (pickedWorkflow(pick) && found.workflow) return undefined
   return current
 }

@@ -1,0 +1,343 @@
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(20px, 3cqw, 36px) var(--gutter);
+  overscroll-behavior: contain;
+}
+.group {
+  max-width: 1080px;
+  margin-inline: auto;
+}
+.group + .group {
+  margin-top: 34px;
+}
+.group h2,
+.row,
+.meta,
+.id,
+.dialog header,
+.dialog footer,
+.dialog button,
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group h2 {
+  margin: 0 0 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.group h2 svg,
+.group h2 span,
+.group h2 small,
+.context,
+.row time,
+.meta,
+.id {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+.group h2 small {
+  margin-left: auto;
+  letter-spacing: normal;
+  text-align: right;
+}
+.group ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.row {
+  gap: 12px;
+  margin-inline: -12px;
+  padding: 15px 12px;
+  position: relative;
+  border-radius: 13px;
+}
+.row + .row:before {
+  content: '';
+  position: absolute;
+  inset: 0 12px auto 64px;
+  height: 1px;
+  background: var(--hairline);
+}
+.description {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+.description strong {
+  font-weight: 570;
+  font-size: 14px;
+}
+.row strong,
+.row .context,
+.row .task span,
+.id code {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.meta > span {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.meta > span::after {
+  content: '';
+  height: 3px;
+  width: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.58;
+}
+.row time {
+  margin-inline: 6px;
+  white-space: nowrap;
+}
+.reason {
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.row button,
+.dialog button {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.row .start {
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 18px;
+  padding-inline: 14px;
+}
+.row button.task {
+  height: 21px;
+  padding: 0;
+  gap: 3px;
+  justify-self: start;
+  max-width: 100%;
+  color: var(--accent);
+}
+.row .start[title]:disabled {
+  background: var(--wash-strong);
+  color: var(--muted);
+  opacity: 1;
+}
+.id {
+  min-width: 0;
+  position: relative;
+  gap: 4px;
+}
+.id code {
+  min-width: 0;
+  font:
+    11.5px/1.5 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  -webkit-user-select: all;
+  user-select: all;
+}
+.dialog .id code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.id button {
+  padding: 0;
+  width: 23px;
+  height: 23px;
+  flex: none;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 6px;
+}
+.id [role='status']:not(:empty) {
+  font: inherit;
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  bottom: calc(100% + 4px);
+  background: var(--ink);
+  color: var(--panel);
+  border-radius: 8px;
+  padding: 5px 9px;
+  pointer-events: none;
+}
+.art {
+  width: 105px;
+  height: 86px;
+  margin-bottom: 10px;
+}
+
+.dialog {
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  box-sizing: border-box;
+  width: min(510px, calc(100vw - 52px));
+  max-height: calc(100vh - 40px);
+  padding: 23px;
+  box-shadow: 0 16px 56px #0003;
+  overflow-wrap: anywhere;
+}
+.dialog::backdrop {
+  background: #09112654;
+  backdrop-filter: blur(5px);
+}
+.dialog header {
+  justify-content: space-between;
+}
+.dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 620;
+  letter-spacing: -0.025em;
+}
+.dialog header button {
+  padding: 6px;
+  border-radius: 50%;
+  background: var(--soft);
+}
+.summary {
+  gap: 12px;
+  margin-top: 18px;
+  padding: 15px 0;
+  border-block: 1px solid var(--hairline);
+}
+.summary .description {
+  gap: 5px;
+}
+.dialog p {
+  margin: 14px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.dialog p[role='alert'] {
+  color: var(--danger);
+}
+.dialog textarea {
+  display: block;
+  font: inherit;
+  line-height: 1.6;
+  resize: vertical;
+  min-height: 120px;
+  max-height: 45vh;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 11px 13px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.dialog footer {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.dialog footer button {
+  font: inherit;
+  font-weight: 510;
+  color: var(--ink);
+  border-radius: 18px;
+  background: var(--soft);
+  padding: 8px 15px;
+}
+.dialog button:focus-visible,
+.dialog textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  outline-offset: 1px;
+}
+.dialog button:disabled {
+  opacity: 0.48;
+}
+.dialog button:enabled:active {
+  opacity: 0.75;
+}
+.dialog button.primary {
+  color: var(--panel);
+  background: var(--accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .row:hover {
+    background-color: var(--wash-strong);
+  }
+  .row button:enabled:hover,
+  .dialog button:enabled:hover {
+    background-color: var(--edge);
+    color: var(--ink);
+  }
+  .row .start:enabled:hover,
+  .dialog button.primary:enabled:hover {
+    background-color: var(--accent);
+    color: var(--panel);
+  }
+  .row button.task:enabled:hover {
+    color: var(--accent);
+    text-decoration: underline;
+    background: transparent;
+  }
+}
+@container (max-width:795px) {
+  .row {
+    gap: 7px;
+  }
+  .row time {
+    margin-inline: 2px;
+    font-size: 11px;
+  }
+  .row button {
+    padding-inline: 8px;
+  }
+  .id button {
+    padding: 0;
+  }
+}
+@container (max-width:790px) {
+  .row {
+    flex-wrap: wrap;
+  }
+  .row .description {
+    flex-basis: calc(100% - 55px);
+  }
+  .row time {
+    margin-left: 47px;
+    margin-right: auto;
+  }
+  .row:not(:has(time)) > button:first-of-type {
+    margin-left: 47px;
+  }
+}
+@container (max-width:525px) {
+  .group h2 {
+    flex-wrap: wrap;
+  }
+  .group h2 small {
+    flex-basis: 100%;
+    text-align: left;
+  }
+  .row time {
+    flex-basis: calc(100% - 55px);
+  }
+  .row > button:first-of-type {
+    margin-inline-start: 47px;
+  }
+}

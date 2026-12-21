@@ -1,0 +1,123 @@
+//go:build windows || (darwin && !ios) || (linux && !android)
+
+package webstudio
+
+import (
+	"context"
+	"path/filepath"
+	"reflect"
+	"time"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+)
+
+// The registry, not a WebView's active tab or visibility, owns the readers.
+// Only this goroutine publishes complete, ordered, immutable snapshots.
+func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []launcherTarget, publish func([]launcher.Project)) {
+	type subscription struct {
+		target  launcherTarget
+		project launcher.Project
+		stop    context.CancelFunc
+	}
+	type result struct {
+		source  *subscription
+		project launcher.Project
+	}
+	active := map[string]*subscription{}
+	defer func() {
+		for _, sub := range active {
+			sub.stop()
+		}
+	}()
+	// A disconnected volume must not stall all other projects. Also avoid
+	// queueing an entire large registry ahead of an interactive host request.
+	slots := make(chan struct{}, 3)
+	results := make(chan result)
+	var order []*subscription
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case roots, ok := <-changes:
+			if !ok {
+				return
+			}
+			next := make(map[string]*subscription, len(roots))
+			order = nil
+			for _, target := range roots {
+				root := target.root
+				sub := active[root]
+				if sub == nil || !sub.target.same(target) {
+					life, stop := context.WithCancel(ctx)
+					sub = &subscription{target: target, stop: stop, project: launcher.Project{
+						Root: root, Name: filepath.Base(root), Status: "chat", Host: target.host, Temporary: target.temporary,
+					}}
+					if target.host == "" {
+						sub.project.Status = "managed"
+					}
+					if !target.temporary || len(target.sessions) != 0 {
+						go pollLauncher(life, target, p, host, slots, func(project launcher.Project) {
+							select {
+							case results <- result{sub, project}:
+							case <-life.Done():
+							}
+						})
+					}
+				}
+				next[root] = sub
+				order = append(order, sub)
+			}
+			for root, sub := range active {
+				if next[root] != sub {
+					sub.stop()
+				}
+			}
+			active = next
+		case update := <-results:
+			sub := active[update.project.Root]
+			if sub != update.source || reflect.DeepEqual(sub.project, update.project) {
+				continue
+			}
+			sub.project = update.project
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		snapshot := make([]launcher.Project, len(order))
+		for i, sub := range order {
+			snapshot[i] = sub.project
+		}
+		publish(snapshot)
+	}
+}
+
+func pollLauncher(ctx context.Context, target launcherTarget, p paths, host service, slots chan struct{}, send func(launcher.Project)) {
+	reader := launcherReader{root: target.root, generation: target.generation, sessions: target.sessions, runs: filepath.Join(p.data, "runs"), host: host}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
+		}
+		project := reader.read(ctx)
+		<-slots
+		if ctx.Err() != nil {
+			return
+		}
+		// A historical graph can report a different host from today's conversation.
+		project.Host = target.host
+		project.Temporary = target.temporary
+		if target.host == "" {
+			project.Status = "managed"
+		}
+		send(project)
+		timer.Reset(launcherInterval)
+	}
+}

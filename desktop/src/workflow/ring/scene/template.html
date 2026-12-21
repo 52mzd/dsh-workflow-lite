@@ -1,0 +1,189 @@
+<canvas class="gl" id="gl" aria-label="符文星环：本机项目与步骤，拖动旋转，点选查看"></canvas>
+<div class="vig" aria-hidden="true"></div>
+<div class="nr" id="nr">
+<div class="fit"><div class="fit-in" id="fitIn">
+ <div class="board" id="board">
+  <header class="hd">
+   <div class="eb"><b>LOCAL</b> / WORKFLOW MONITOR</div>
+   <h1><span>SPECRUNE</span><span>RING<em>符文星环</em></span></h1>
+   <div class="sub">本机工作流 · 只读跟随</div>
+   <div class="sub2"><span id="connection">正在连接本机</span> · <b id="clock">--:--:--</b></div>
+  </header>
+
+  <div class="cap" id="cap">
+   <div class="cap-l">LAST SIGNAL · 最近执行</div>
+   <div class="cap-b"><span class="ck" id="capK">CHIEF</span><span class="cv" id="capV">派单</span><span class="ct" id="capT">—</span></div>
+   <div class="cap-line"></div>
+  </div>
+
+  <div class="tools pe">
+   <button class="tb" type="button" data-act="mode">视角<b data-f="mode">环绕</b></button>
+   <button class="tb" type="button" data-act="reset" title="镜头复位 · 0">复位</button>
+<button class="tb" type="button" data-act="pause" title="暂停动效，继续接收进度 · 空格">暂停</button>
+<button class="tb" type="button" data-work="flows">工作流</button>
+<button class="tb" type="button" data-work="console" title="所有功能与客户端设置">功能 ▾</button>
+   <button class="tb" type="button" data-act="full" data-f="full">全屏</button><nav class="perspective" aria-label="工作台视图"><button data-viewmode="classic" aria-pressed="false">经典</button><button data-viewmode="ring" aria-pressed="true" title="符文星环">SPECRUNE RING</button></nav>
+  </div>
+
+  <div class="switch pe" id="switch"></div><section class="lt">
+   <div class="sec-h"><h2>NEURON CLUSTERS<i>神经团</i></h2><span id="ltMeta">14 clusters</span></div>
+   <div id="filter" class="pe" hidden><select id="roots" aria-label="历史项目"></select><input id="find" placeholder="搜索任务" aria-label="搜索历史任务" type="search"></div><div class="cls" id="cls"></div>
+   <div id="pagebar" class="pe"></div><svg class="conn" id="conn" aria-hidden="true"><path id="connP" d="" opacity="0"/></svg>
+  </section>
+
+  <div class="rc">
+  <article class="pnl p-heat">
+   <div class="sec-h"><h2>ACTIVITY<i>步骤活动</i></h2><span>最近 12 次记录</span></div>
+   <div class="heat"><canvas id="heat" aria-label="步骤执行记录"></canvas></div>
+  </article>
+  <article class="pnl p-feed">
+   <div class="sec-h"><h2>SIGNAL FEED<i>执行记录</i></h2><span id="feedMeta">0 in flight</span></div>
+   <ol class="feed" id="feed"></ol>
+  </article>
+  <article class="pnl p-crawl">
+   <div class="sec-h"><h2>CRAWLER<i>巡检蛛</i></h2><span>先读再派</span></div>
+   <div class="cw"><div><span>巡检</span><b class="cy" id="cwP">0</b></div><div><span>读文档</span><b id="cwR">0</b></div><div><span>抓 BUG</span><b class="rd" id="cwB">0</b></div><div><span>审校打回</span><b id="cwF">0</b></div></div>
+   <div class="cw-now" id="cwNow">—</div>
+  </article>
+  </div>
+
+  <section class="bs">
+   <div class="bc"><span class="l">TOPOLOGY<i>拓扑</i></span><span class="v" id="bTopo">0<small>突触</small></span><span class="s" id="bTopoS">—</span></div>
+   <div class="bc"><span class="l">SIGNAL RATE<i>脉冲</i></span><span class="v" id="bRate">0<small>次/秒</small></span><span class="s" id="bRateS">—</span><canvas class="spark" id="spark" aria-label="最近 60 秒每秒脉冲数"></canvas></div>
+   <div class="bc big"><span class="l">DELIVERED TODAY<i>今日交付</i></span><span class="v" id="bOut">0</span><span class="s" id="bOutS">—</span><span class="prog"><i id="bOutBar"></i></span></div>
+   <div class="bc"><span class="l">PROOF<i>审校通过</i></span><span class="v" id="bPass">—</span><span class="s" id="bPassS">—</span></div>
+   <div class="bc"><span class="l">TOKENS<i>算力</i></span><span class="v" id="bTok">0</span><span class="s" id="bTokS">—</span></div>
+   <div class="bc"><span class="l">RENDER<i>渲染</i></span><span class="v" id="bFps">—</span><span class="s" id="bFpsS">—</span></div>
+  </section>
+
+
+ </div>
+
+ <div class="mini" id="mini">
+  <div class="m-top">
+   <div class="m-title">SPECRUNE RING<i>符文星环 · 本机监控</i></div>
+   <div class="m-btns pe"><button class="tb" data-viewmode="classic">经典</button><button class="tb" data-work="manage">项目管理</button><button class="tb" data-act="list">项目</button>
+    <button class="tb" type="button" data-act="mode">视角<b data-f="mode">环绕</b></button>
+    <button class="tb" type="button" data-act="reset" title="镜头复位 · 0">复位</button>
+<button class="tb" type="button" data-act="pause" title="暂停动效，继续接收进度 · 空格">暂停</button>
+<button class="tb" type="button" data-work="flows">工作流</button>
+<button class="tb" type="button" data-work="console" title="所有功能与客户端设置">功能 ▾</button>
+   </div>
+  </div>
+  <div>
+   <div class="m-cap" id="mCap">—</div>
+   <div class="m-stats"><div><span>今日交付</span><b id="mOut">0</b></div><div><span>在跑智能体</span><b id="mLive">0</b></div><div><span>TOKEN</span><b id="mTok">0</b></div></div>
+
+  </div>
+ </div>
+</div></div>
+</div>
+<div class="tip" id="tip" hidden></div>
+<div class="glfail" id="glFail" hidden>当前设备无法渲染 3D 星环。仍可从列表查看步骤、对话和流程图。</div>
+<header id="taskBar" hidden>
+  <div class="task-identity">
+    <button
+      id="exitTask"
+      class="icon-control"
+      aria-label="返回任务列表"
+      title="返回任务列表"
+      data-art="ArrowLeft"
+    ></button>
+    <div><strong id="taskName"></strong></div>
+  </div>
+  <div class="task-options">
+    <button id="taskList" data-act="list"><i data-art="Menu"></i>步骤</button>
+    <button id="lens" type="button" data-act="graph" hidden>
+      <i data-art="Workflow" aria-hidden="true"></i><i data-art="Orbit" aria-hidden="true"></i>
+      <b>流程图</b>
+    </button>
+  </div>
+</header>
+<section id="flow" aria-label="工作流图" hidden inert>
+  <div class="studio-body">
+    <slot name="task"></slot>
+    <div id="graphStatus" role="status" hidden></div>
+  </div>
+  <footer class="graph-options">
+    <span>SpecRune · 只读</span>
+    <button id="defineView" hidden>完整流程</button>
+    <button id="focusCanvas" class="icon-control" aria-label="放大画布" title="放大画布">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
+    </button>
+  </footer>
+</section>
+<div id="readActions" hidden>
+  <button id="viewChat"><i data-art="Activity"></i>步骤对话</button>
+  <button data-work="taskdocs"><i data-art="BookOpen"></i>任务文档</button>
+</div>
+<aside id="dialogue" hidden aria-label="步骤阅读">
+  <header class="step-head">
+    <div class="step-line">
+      <span class="step-sign">STEP</span><span id="stepCode"></span>
+      <small id="stepHint"></small>
+      <button id="expandReader" title="展开阅读" aria-label="展开阅读" class="icon-control">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
+      </button>
+      <button
+        id="closeReader"
+        title="收起详情"
+        aria-label="收起详情"
+        class="icon-control"
+        data-art="X"
+      ></button>
+    </div>
+    <h2></h2>
+    <nav id="readerTabs" aria-label="步骤内容">
+      <button data-pane="chat" aria-controls="conversation">对话</button>
+      <button data-pane="docs" aria-controls="documentArea">
+        任务文档<small id="relatedCount"></small>
+      </button>
+      <button data-pane="info" aria-controls="stepInfo">步骤详情</button>
+    </nav>
+  </header>
+  <section id="conversation"></section>
+  <section id="documentArea" hidden>
+    <slot name="documents"></slot>
+    <div id="docStatus" role="status" hidden></div>
+  </section>
+  <section id="stepInfo" hidden></section>
+</aside>
+<footer id="playback" hidden>
+  <div class="sequence-label">
+    <i data-art="Activity"></i>
+    <div><small id="sequenceState"></small><b id="sequenceLabel">执行路径</b></div>
+  </div>
+  <nav id="visits" aria-label="会话执行顺序"></nav>
+  <div class="sequence-nav">
+    <button
+      data-act="prev"
+      aria-label="上一次执行"
+      title="上一次执行"
+      class="icon-control"
+      data-art="ChevronRight"
+    ></button>
+    <span id="visitPosition"></span>
+    <button
+      data-act="next"
+      aria-label="下一次执行"
+      title="下一次执行"
+      class="icon-control"
+      data-art="ChevronRight"
+    ></button>
+  </div>
+</footer>
+<aside id="drawer" hidden aria-label="列表"></aside>
+<div id="help"><span>拖动旋转 · 滚轮缩放 · V 换视角 · 0 复位</span><button data-act="info">关于星环 ↗</button></div>
+<div id="notice" hidden role="status"></div>
+<dialog id="about"><div><b>SPECRUNE RING · 符文星环</b><button class="tb" data-act="closeinfo">关闭</button></div>
+<p>在本机只读查看 Codex 与 DSH 绑定的 SpecRune 任务。活跃取决于会话是否正在执行。停止活动后可以在「历史任务」中查找。星环粒子是视觉效果，步骤和记录以会话及任务文档为准。</p>
+<p>项目管理和普通工作流使用工作台的项目库。星环中的任务图只读。</p>
+<details><summary>第三方许可</summary><pre></pre></details></dialog>
+<template id="art-Activity"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-activity" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"></path></svg></template>
+<template id="art-ArrowLeft"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg></template>
+<template id="art-BookOpen"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-open" aria-hidden="true"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg></template>
+<template id="art-ChevronRight"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></template>
+<template id="art-Menu"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-menu" aria-hidden="true"><path d="M4 5h16"></path><path d="M4 12h16"></path><path d="M4 19h16"></path></svg></template>
+<template id="art-Orbit"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-orbit" aria-hidden="true"><path d="M20.341 6.484A10 10 0 0 1 10.266 21.85"></path><path d="M3.659 17.516A10 10 0 0 1 13.74 2.152"></path><circle cx="12" cy="12" r="3"></circle><circle cx="19" cy="5" r="2"></circle><circle cx="5" cy="19" r="2"></circle></svg></template>
+<template id="art-Workflow"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-workflow" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"></rect><path d="M7 11v4a2 2 0 0 0 2 2h4"></path><rect width="8" height="8" x="13" y="13" rx="2"></rect></svg></template>
+<template id="art-X"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></template>

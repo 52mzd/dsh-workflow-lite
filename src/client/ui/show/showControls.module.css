@@ -41,7 +41,7 @@
 }
 
 /* 窄窗口：只留图标，悬停看提示。 */
-@container (max-width: 760px) {
+@container (max-width: 920px) {
   .mode {
     width: 32px;
     padding: 0;

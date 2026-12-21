@@ -18,7 +18,7 @@ import {
 import type { ValidationProblem } from '../../../shared/types.ts'
 import type { RunHistory } from '../../app/useRunHistory.ts'
 import type { T } from '../../i18n.ts'
-import { isActive } from '../../model/runList.ts'
+import { isActive, runTemplate } from '../../model/runList.ts'
 import { pastTime, shortTime } from '../../model/time.ts'
 import { HubRunStatus } from '../chrome/HubRunStatus.tsx'
 import { Issues } from '../chrome/Issues.tsx'
@@ -69,6 +69,7 @@ export function RunTopBar(
   },
 ): React.JSX.Element {
   const { t, summary, state, slots } = props
+  const template = runTemplate(summary, props.workflows)
   const [copied, setCopied] = useState(false)
   const progress = state === null ? null : progressOf(state)
   const showing = props.canvas.mode === 'show'
@@ -78,7 +79,9 @@ export function RunTopBar(
         createPortal(
           <>
             <span className={css.switchKind}>{t('run.kind')}</span>
-            <span className={css.switchName}>{summary?.workflow ?? '…'}</span>
+            <span className={css.switchName} title={summary?.workflow}>
+              {summary?.workflow ?? '…'}
+            </span>
             <span className={css.switchTime}>{shortTime(summary?.createdAt)}</span>
             <span className={top.chev} data-glide="">
               <Icon name="chevronDown" size={14} />
@@ -172,22 +175,23 @@ export function RunTopBar(
               <button
                 type="button"
                 className={cx(ui.btn, ui.small)}
-                disabled={!props.workflows.some((entry) => entry.name === summary.workflow)}
-                data-wl-tip={
-                  props.workflows.some((entry) => entry.name === summary.workflow)
-                    ? undefined
-                    : t('run.templateGone')
-                }
+                disabled={!template}
+                aria-label={t('run.openTemplate')}
+                data-wl-tip={template ? t('run.openTemplate') : t('run.templateGone')}
                 data-testid="wl-run-open-template"
-                onClick={() => props.onOpenTemplate(summary.workflow)}
+                onClick={() => {
+                  if (template) props.onOpenTemplate(template)
+                }}
               >
                 <Icon name="pencil" size={14} />
-                {t('run.openTemplate')}
+                <span className={css.templateLabel}>{t('run.openTemplate')}</span>
               </button>
               {summary.statePath !== undefined && (
                 <button
                   type="button"
                   className={cx(ui.btn, ui.small)}
+                  data-testid="wl-run-copy-path"
+                  aria-label={copied ? t('common.copied') : t('run.copyPath')}
                   data-wl-tip={summary.statePath}
                   onClick={() =>
                     void copyText(summary.statePath ?? '').then((ok) => {
@@ -197,10 +201,12 @@ export function RunTopBar(
                   }
                 >
                   <SwapIcon name={copied ? 'check' : 'copy'} size={14} />
-                  <SwapText
-                    text={copied ? t('common.copied') : t('run.copyPath')}
-                    reserve={[t('common.copied'), t('run.copyPath')]}
-                  />
+                  <span className={css.copyLabel}>
+                    <SwapText
+                      text={copied ? t('common.copied') : t('run.copyPath')}
+                      reserve={[t('common.copied'), t('run.copyPath')]}
+                    />
+                  </span>
                 </button>
               )}
               {!props.narrow && (

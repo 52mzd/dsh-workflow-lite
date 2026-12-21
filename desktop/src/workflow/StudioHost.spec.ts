@@ -58,17 +58,49 @@ afterEach(() => {
 })
 
 describe('Desktop host for the original editor', () => {
+  it('uses the same task for artifact previews, plans, the instance and its client', async () => {
+    const { sessions, rpc, props, update } = setup()
+    const linked = { ...props, linkedTask: 'alpha' }
+    update(linked)
+    send
+      .mockResolvedValueOnce(ok({ latest: [] }))
+      .mockResolvedValueOnce(ok({}))
+      .mockResolvedValueOnce(started)
+    await rpc.call('run/latest', { workflow: '设计', targets: [] })
+    await rpc.call('plan/build', { name: '设计' })
+    const session = await sessions.create(undefined, root)
+    const result = await rpc.call('run/start', { workflow: '设计', session, cwd: root })
+    for (const [, envelope] of send.mock.calls) {
+      expect(envelope).toMatchObject({ request: { args: { linkedTask: 'alpha' } } })
+    }
+    update({ ...props, linkedTask: 'beta' })
+    await expect(sessions.deliver(session, result.prompt)).rejects.toThrow(/关联任务/)
+    expect(props.launch).not.toHaveBeenCalled()
+  })
+
+  it('rejects an incompatible task before creating an instance on a resumed thread', async () => {
+    const { rpc, props, update } = setup([run('first', 1)])
+    update({ ...props, linkedTask: 'other-task' })
+    send.mockResolvedValueOnce(started)
+    await expect(
+      rpc.call('run/start', { workflow: '设计', session: 'thread', cwd: root }),
+    ).rejects.toThrow(/关联任务/)
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('hands off binary and UTF-8 downloads without starting a browser navigation', async () => {
     const { download, props } = setup()
-    send.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockRejectedValueOnce('磁盘已满')
-    await download(new Blob([Uint8Array.of(0, 255, 1)]), '图.zip')
+    send
+      .mockResolvedValueOnce('我的图.zip')
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce('磁盘已满')
+    expect(await download(new Blob([Uint8Array.of(0, 255, 1)]), '图.zip')).toBe('我的图.zip')
     expect(send).toHaveBeenCalledWith('workflow_save', { name: '图.zip', data: 'AP8B' })
     expect(props.notify).not.toHaveBeenCalled()
-    await download(new Blob(['内容']), '图.plan.md')
+    expect(await download(new Blob(['内容']), '图.plan.md')).toBeNull()
     expect(send).toHaveBeenLastCalledWith('workflow_save', { name: '图.plan.md', data: '5YaF5a65' })
-    expect(props.notify).toHaveBeenCalledWith('已取消保存')
-    await download(new Blob(['内容']), '图.plan.md')
-    expect(props.notify).toHaveBeenCalledWith('保存失败，磁盘已满')
+    expect(props.notify).not.toHaveBeenCalled()
+    await expect(download(new Blob(['内容']), '图.plan.md')).rejects.toThrow('保存失败，磁盘已满')
   })
 
   it('routes the original RPC envelope, prepares a new session and hands off the returned prompt once', async () => {
@@ -102,17 +134,34 @@ describe('Desktop host for the original editor', () => {
     const { sessions, rpc, props, update } = setup([run('one', 1), run('other', 3, '/other')])
     const changed = vi.fn()
     const unsubscribe = sessions.subscribe(changed)
-    expect(sessions.rows().map((row) => row.id)).toEqual(['thread'])
+    expect(sessions.rows().map((row) => row.id)).toEqual(['thread', 'first-stage'])
     update({ ...props, runs: [run('one', 1), run('two', 2)] })
     update({ ...props, runs: [run('two', 2)] })
     expect(changed).toHaveBeenCalledTimes(1)
     expect(sessions.open('thread')).toBe(true)
-    expect(props.openRun).toHaveBeenCalledWith('two')
+    expect(props.openRun).toHaveBeenCalledWith('two', 1)
     send.mockResolvedValueOnce(started)
     const result = await rpc.call('run/start', { session: 'thread', workflow: '验证', cwd: root })
     await sessions.deliver('thread', result.prompt)
     expect(props.launch).toHaveBeenCalledWith(
-      expect.objectContaining({ session: 'thread', host: 'codex', task: 'design', resume: 'two' }),
+      expect.objectContaining({
+        session: 'thread',
+        host: 'codex',
+        task: 'design',
+        resume: 'two',
+        resumeStage: 1,
+      }),
+    )
+    send.mockResolvedValueOnce(started)
+    await rpc.call('run/start', { session: 'first-stage', workflow: '验证', cwd: root })
+    await sessions.deliver('first-stage', result.prompt)
+    expect(props.launch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        session: 'first-stage',
+        host: 'dsh',
+        resume: 'two',
+        resumeStage: 0,
+      }),
     )
     unsubscribe()
     update({ ...props, runs: [] })
@@ -151,7 +200,7 @@ describe('Desktop host for the original editor', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('defaults to this project on load, and keeps desktop file actions scoped to open and reveal', async () => {
+  it('leaves plugin workspace preferences untouched and scopes desktop file actions to open and reveal', async () => {
     const stored = new Map()
     vi.stubGlobal('window', {
       localStorage: {
@@ -165,7 +214,7 @@ describe('Desktop host for the original editor', () => {
       .mockResolvedValueOnce(true)
       .mockRejectedValueOnce('已移除文件')
     await rpc.call('graph/load', { name: '图' })
-    expect(JSON.parse(stored.get('workflow-lite.runWorkspace'))['图'].path).toBe(root)
+    expect(stored.has('workflow-lite.runWorkspace')).toBe(false)
     expect(await desktop.open('a', {})).toBe(true)
     expect(send).toHaveBeenLastCalledWith('workflow_file', { path: 'a', action: 'open' })
     expect(await desktop.open('b', { reveal: true })).toBe(false)

@@ -1,0 +1,240 @@
+:global(body) {
+  margin: 0;
+  color-scheme: light dark;
+  font:
+    13px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+:global(:root) {
+  --bg: #fbfcfe;
+  --panel: #fff;
+  --ink: #1a2030;
+  --muted: #656e80;
+  --indigo: #262945;
+  --ivory: #fff1db;
+  --cobalt: #3655ac;
+  --symbol-base: var(--indigo);
+  --symbol-detail: var(--ivory);
+  --ribbon: var(--cobalt);
+  --brass: #e2a044;
+  --gold-ink: #915814;
+  --accent: var(--ribbon);
+  --danger: #bf332c;
+  --success: #107352;
+  --amber: #975307;
+  --wash: #f1f4f9;
+  --glass: color-mix(in srgb, var(--panel) 85%, transparent);
+  --soft: color-mix(in srgb, var(--ink) 5%, transparent);
+  --edge: color-mix(in srgb, var(--ink) 13%, transparent);
+  --hairline: color-mix(in srgb, var(--ink) 8%, transparent);
+  --tint: color-mix(in srgb, var(--accent) 10%, transparent);
+  --shadow: 0 1px 3px #14244d09, 0 5px 15px #0b275109, 0 0 0 1px var(--hairline);
+}
+.window {
+  font-optical-sizing: auto;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :global(:root) {
+    --bg: #17191f;
+    --panel: #23262e;
+    --ink: #f3f5fa;
+    --muted: #a1a9bb;
+    --symbol-base: var(--ivory);
+    --symbol-detail: var(--indigo);
+    --ribbon: #87a4ff;
+    --brass: #da9135;
+    --gold-ink: #f3bf74;
+    --accent: #9fb7ff;
+    --wash: #1d2028;
+    --amber: #ffc678;
+    --shadow: 0 2px 8px #0002, 0 0 0 1px var(--hairline);
+    --danger: #ff837b;
+    --success: #65d994;
+  }
+}
+@media (prefers-contrast: more) {
+  :global(:root) {
+    --edge: var(--muted);
+    --hairline: var(--edge);
+    --muted: var(--ink);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :global(:root) {
+    --glass: var(--panel);
+  }
+}
+.editor {
+  height: 100%;
+  min-height: 0;
+}
+/* Let the upstream editor measure its initial viewport even when a user
+   starts on Home. A zero-sized first layout leaves the graph in a corner. */
+.editor[hidden],
+.editor[hidden] > :global(.original-studio)[hidden] {
+  display: block;
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* React Flow explicitly restores visibility on measured nodes. Hide the
+   entire composited layer so those descendants cannot paint through Home. */
+.editor[hidden] {
+  opacity: 0;
+}
+
+/* Only the native adapter sees this narrower viewport beside a sidebar.
+   Keep the original top bar controls reachable at the 850pt window minimum. */
+@media (max-width: 758px) {
+  .editor :is([data-testid='wl-switcher'], [data-testid='wl-run-switcher']) {
+    max-width: clamp(69px, 100vw - 567px, 108px);
+    padding-inline: 4px;
+  }
+  .editor
+    :is(
+      [data-testid='wl-hub-open'],
+      [data-testid='wl-toggle-library'],
+      [data-testid='wl-undo'],
+      [data-testid='wl-redo'],
+      [data-testid='wl-tidy'],
+      [data-testid='wl-export-open'],
+      [data-testid='wl-versions-open'],
+      [data-testid='wl-settings-open'],
+      [data-testid='wl-preview']
+    ) {
+    width: 26px;
+  }
+  .editor [data-testid='wl-status']:not([data-tone='error']) {
+    padding-inline: 3px;
+    margin-right: 1px;
+  }
+}
+.loading {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+}
+.message {
+  position: fixed;
+  z-index: 10000;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 15px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(24px) saturate(1.25);
+  backdrop-filter: blur(24px) saturate(1.25);
+  color: var(--ink);
+  padding: 11px 12px 11px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(600px, 90%);
+  border: 1px solid var(--edge);
+  box-shadow:
+    inset 0 1px 1px light-dark(#ffffffce, #ffffff33),
+    0 8px 32px #0002;
+  overflow-wrap: anywhere;
+}
+.message button {
+  border: 0;
+  padding: 4px;
+  border-radius: 50%;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+}
+:global(.original-studio button[draggable='false']) {
+  -webkit-user-drag: none;
+}
+:global(.step-ghost) {
+  pointer-events: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 99999;
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 7px 12px;
+  border-radius: 12px;
+  color: CanvasText;
+  background: Canvas;
+  box-shadow: 0 4px 18px #0002;
+}
+:global(.step-ghost[data-accept]) {
+  outline: 1px solid Highlight;
+  color: LinkText;
+}
+
+/* The editor and all its actions come from WorkflowView. Brand its two
+   empty states with the colors the user picked in that editor. */
+.editor [data-workflow-lite-view]:not([data-look='swiss']) {
+  background-image:
+    radial-gradient(
+      ellipse 47% 58% at 38% 37%,
+      color-mix(in srgb, var(--wl-accent) 8%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 33% 41% at 73% 69%,
+      color-mix(in srgb, var(--wl-c-violet) 6%, transparent),
+      transparent
+    );
+}
+.editor [data-workflow-lite-view]:not([data-look='swiss']) [data-testid='wl-welcome'] {
+  gap: 12px;
+  padding: 32px;
+  border-radius: calc(24px * var(--wl-round, 1));
+  box-shadow: var(--wl-shadow-2);
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--wl-accent) 5%, var(--wl-panel)),
+    var(--wl-panel) 65%
+  );
+}
+.editor [data-testid='wl-welcome'] h2 {
+  font-size: 20px;
+  letter-spacing: -0.025em;
+}
+.editor [data-testid='wl-welcome'] p {
+  line-height: 1.7;
+  text-wrap: balance;
+}
+.editor [data-testid='wl-welcome'] [data-kind] {
+  width: 49px;
+  height: 49px;
+  margin: 0 6px;
+  border-radius: calc(15px * var(--wl-round, 1));
+  border: 1px solid color-mix(in srgb, var(--wl-kind) 25%, transparent);
+}
+.editor [data-testid='wl-welcome'] [data-kind='scan'] {
+  --wl-kind: var(--wl-c-blue);
+}
+.editor [data-testid='wl-welcome'] [data-kind='implement'] {
+  --wl-kind: var(--wl-c-violet);
+}
+.editor [data-testid='wl-welcome'] [data-kind='review'] {
+  --wl-kind: var(--wl-c-teal);
+}
+.editor [data-testid='wl-welcome'] [data-kind] svg {
+  width: 23px;
+  height: 23px;
+}
+.editor :is([data-testid='wl-welcome-new'], [data-testid='wl-starter']) {
+  height: 36px;
+  padding: 0 17px;
+  border-radius: calc(19px * var(--wl-round, 1));
+}

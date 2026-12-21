@@ -27,7 +27,11 @@
   transition: transform 140ms var(--wl-ease);
 }
 
-.chip:hover {
+span.chip {
+  cursor: default;
+}
+
+button.chip:hover {
   transform: translateY(-1px);
 }
 

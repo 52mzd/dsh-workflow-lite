@@ -23,6 +23,7 @@ import type {
   WorkflowDocument,
   WorkflowEdge,
 } from '../../../shared/types.ts'
+import type { EmbeddedView } from '../../app/embeddedView.ts'
 import type { HostAccess } from '../../app/host.ts'
 import { findMemory, useMemories } from '../../app/memories.ts'
 import type { T } from '../../i18n.ts'
@@ -65,6 +66,7 @@ export function ResourcePanel(props: {
   tabs?: React.ReactNode
   /** 工作流名；不给（实例视图）就不能换引用的记忆、也不能把资源卡换成记忆。 */
   workflow?: string | null
+  templateFile?: EmbeddedView['templateFile']
   /** 换一条记忆、把资源卡换成记忆：弹「选已有的 / 新建」。 */
   onPickMemory?: PickMemory
 }): React.JSX.Element {
@@ -79,6 +81,7 @@ export function ResourcePanel(props: {
   const info = resourceGraph(doc).get(node.id)
   const merge = (field: string): string => `${idKey(node.id)}:${field}`
   const written = underOutputRoot(info)
+  const root = normalizeRoot(rootOf(doc.settings))
   const memory = memoryOf(node.data)
   const shared = info !== undefined && isShared(info)
   const workflow = props.workflow ?? null
@@ -254,7 +257,8 @@ export function ResourcePanel(props: {
             host={props.host}
             owner={resourceTitle(node)}
             written={written}
-            root={normalizeRoot(rootOf(doc.settings))}
+            root={root}
+            locate={(item) => props.templateFile?.(node.id, item, written ? root : undefined)}
             onChange={(items: ResourceItem[]) => patch({ items })}
             rule={presetItems(presetProps)}
           />

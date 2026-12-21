@@ -14,6 +14,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -25,6 +26,7 @@ import { validateDocument } from '../../shared/validate.ts'
 import { type Edit, initialState, reduce, type Selection } from '../model/editor.ts'
 import { revertChange } from '../model/runGraph.ts'
 import type { SideHistory } from '../model/runHistory.ts'
+import type { RunDraft } from './runWrites.ts'
 
 export interface RunGraph {
   /** 改到现在的图；基线还没到时是 `null`。 */
@@ -58,39 +60,7 @@ export interface RunGraph {
   revert(change: GraphChange): void
   /** 放弃图的全部改动。 */
   discard(): void
-  /** 存好了：改到现在的图就是新的基线（`planId` 是 host 回的新图的）。 */
-  commit(planId: string): void
 }
-
-function storeKey(id: string): string {
-  return `workflow-lite.run-graph.${id}`
-}
-
-function readStored(id: string): { base: string; doc: WorkflowDocument } | null {
-  try {
-    const raw = window.localStorage.getItem(storeKey(id))
-    if (raw === null) return null
-    const parsed = JSON.parse(raw) as { base?: unknown; doc?: unknown }
-    if (typeof parsed.base !== 'string' || typeof parsed.doc !== 'object' || parsed.doc === null) {
-      return null
-    }
-    return { base: parsed.base, doc: parsed.doc as WorkflowDocument }
-  } catch {
-    return null
-  }
-}
-
-function writeStored(id: string, value: { base: string; doc: WorkflowDocument } | null): void {
-  try {
-    if (value === null) window.localStorage.removeItem(storeKey(id))
-    else window.localStorage.setItem(storeKey(id), JSON.stringify(value))
-  } catch {
-    // 尽力而为。
-  }
-}
-
-/** 改过的图停手多久再存进浏览器。 */
-const STORE_QUIET_MS = 400
 
 /** 实例的图校验不看节点数上限（建实例时已经过了一遍，上限由 host 再把关）。 */
 const NO_LIMIT = Number.MAX_SAFE_INTEGER
@@ -100,6 +70,7 @@ export function useRunGraph(
   /** host 给的快照（已补好位置）与它的 planId；还没读回来是 `null`。 */
   source: { planId: string; doc: WorkflowDocument } | null,
   workflow: string | undefined,
+  local: RunDraft,
 ): RunGraph {
   const [state, dispatch] = useReducer(reduce, initialState)
   const [base, setBase] = useState<{ id: string; planId: string; doc: WorkflowDocument } | null>(
@@ -115,49 +86,45 @@ export function useRunGraph(
     dispatch({ type: 'select', selection: selectionRef.current })
   }, [])
 
+  const current = base?.id === id ? base : null
+  const doc = current === null ? null : state.doc
+  const changes = useMemo(
+    () => (current === null || doc === null ? [] : graphChanges(current.doc, doc)),
+    [current, doc],
+  )
+
   useEffect(() => {
     if (source === null) return
     const key = `${id}:${source.planId}`
     if (loaded.current === key) return
     const sameInstance = loaded.current?.startsWith(`${id}:`) === true
-    loaded.current = key
-    setBase({ id, planId: source.planId, doc: source.doc })
+    // 轮询可能先于保存回执到达。外部版本也不能盖掉还在处理的冲突草稿。
+    if (sameInstance && changes.length > 0) return
+    const stored = local.document
+    const restore = stored && (stored.base === source.planId || local.failed || local.saving)
+    const planId = restore ? stored.base : source.planId
+    loaded.current = `${id}:${planId}`
+    setBase({ id, planId, doc: source.doc })
     if (!sameInstance) selectionRef.current = null
-    reset(source.doc, source.planId)
-    const stored = readStored(id)
-    if (stored?.base === source.planId) dispatch({ type: 'replaceDoc', doc: stored.doc })
-    else if (stored !== null) writeStored(id, null)
-  }, [id, source, reset])
+    reset(source.doc, planId)
+    if (restore) dispatch({ type: 'replaceDoc', doc: stored.doc })
+  }, [id, source, reset, local, changes.length])
 
-  const current = base?.id === id ? base : null
-  const doc = current === null ? null : state.doc
-
-  // 改过的图存进浏览器：整张图序列化再同步写入，大图上一次就是几毫秒到几十毫秒，
-  // 所以打字停下来再写；换实例、关页面时把没写的当场写掉。
-  const pending = useRef<(() => void) | null>(null)
-  useEffect(() => {
+  // 只登记当前版本。序列化在停手、切走或关闭时进行，撤回全部改动会取消旧定时写入。
+  useLayoutEffect(() => {
     if (current === null || doc === null) return
-    const write = (): void => {
-      pending.current = null
-      writeStored(id, doc === current.doc ? null : { base: current.planId, doc })
+    local.stageGraph(changes.length === 0 ? null : { base: current.planId, doc })
+  }, [current, doc, changes.length, local])
+  useLayoutEffect(() => {
+    local.onGraphCommit = (saved, planId) => {
+      setBase({ id, planId, doc: saved })
+      reset(saved, planId)
+      if (local.document) dispatch({ type: 'replaceDoc', doc: local.document.doc })
     }
-    pending.current = write
-    const timer = window.setTimeout(write, STORE_QUIET_MS)
-    return () => window.clearTimeout(timer)
-  }, [id, current, doc])
-  useEffect(() => {
-    const flush = (): void => pending.current?.()
-    window.addEventListener('pagehide', flush)
     return () => {
-      window.removeEventListener('pagehide', flush)
-      flush()
+      local.onGraphCommit = undefined
     }
-  }, [id])
-
-  const changes = useMemo(
-    () => (current === null || doc === null ? [] : graphChanges(current.doc, doc)),
-    [current, doc],
-  )
+  }, [id, local, reset])
   // 检查结果按「晚一拍」的那份图算：打字时按键那一帧不等它，空闲时跟上（挡保存的另见 problemsNow）。
   const settled = useDeferredValue(doc)
   const checked = useMemo(
@@ -207,17 +174,6 @@ export function useRunGraph(
   const discard = useCallback((): void => {
     if (current !== null) reset(current.doc, current.planId)
   }, [current, reset])
-  const commit = useCallback(
-    (planId: string): void => {
-      if (doc === null) return
-      loaded.current = `${id}:${planId}`
-      setBase({ id, planId, doc })
-      writeStored(id, null)
-      reset(doc, planId)
-    },
-    [id, doc, reset],
-  )
-
   return {
     doc,
     base: current?.doc ?? null,
@@ -236,6 +192,5 @@ export function useRunGraph(
     dropRedo,
     revert,
     discard,
-    commit,
   }
 }

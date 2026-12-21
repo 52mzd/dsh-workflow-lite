@@ -367,7 +367,7 @@
   pointer-events: none;
 }
 
-@container (max-width: 760px) {
+@container (max-width: 1000px) {
   .status span:not(.dot) {
     display: none;
   }

@@ -2,7 +2,15 @@
 // WF_SHOTS=/tmp/wl node tests/studio.mjs 19572
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -91,6 +99,20 @@ function fixture(root) {
     if (error) promise.reject(Error(error))
     else promise.resolve(result)
   }
+  const task = {
+    id: 'search',
+    title: '改进搜索索引',
+    description: '',
+    files: [],
+    fileSizes: {},
+    prd: '',
+    status: 'in_progress',
+    archived: false,
+    stale: false,
+    children: [],
+    raw: { decompose_reason: '独立验证' },
+    bindings: [],
+  }
   window.plans = []
   window.isTauri = true
   window.__TAURI_INTERNALS__ = {
@@ -101,19 +123,14 @@ function fixture(root) {
             tools: { dsh: 'dsh', codex: 'codex', node: 'node', specrune: 'specrune' },
             recent: [root],
           }
+        case 'task_detail':
+          return task
         case 'scan_tasks':
-          return [
-            {
-              id: 'search',
-              title: '改进搜索索引',
-              description: '',
-              status: 'in_progress',
-              archived: false,
-              stale: false,
-              bindings: [],
-            },
-          ]
+          return [task]
         case 'live_runs':
+          return [0, []]
+        case 'workflow_clients':
+          return
         case 'run_history':
           return []
         case 'workflow_request':
@@ -151,6 +168,10 @@ async function exercise(page, host) {
   }
   await host.rpc('memory/create', { type: 'workflow', id: 'search', name: memory })
   await send('Runtime.addBinding', { name: 'workflowRpc' })
+  if (process.argv.includes('--definition')) {
+    const { exerciseDefinition } = await import('./taskDefinition.mjs')
+    return exerciseDefinition(page, host, { root, data, name, test, fixture })
+  }
   await page.visit(fixture, root)
   await until('!!' + get('welcome-new'))
   await shot('welcome')
@@ -158,11 +179,72 @@ async function exercise(page, host) {
   await fill('rename', name)
   await key('Enter')
   await gone('rename')
+  // Use real pointer events. HTML5 synthetic drops can pass even when the
+  // system WebView claims the drag and never delivers a drop to the canvas.
+  const preset = get('lib-preset-scan')
+  const from = await until(`(() => {
+    const rect = ${preset}?.getBoundingClientRect()
+    return rect?.width && {x: rect.x + 28, y: rect.y + rect.height / 2}
+  })()`)
+  const to = await until(`(() => {
+    const rect = document.querySelector('[data-wl-drop-zone]')?.getBoundingClientRect()
+    return rect?.width && {x: rect.x + rect.width * .6, y: rect.y + rect.height * .42}
+  })()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...from })
+  await send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+    ...from,
+  })
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...to })
+  await until('!!document.querySelector(".step-ghost[data-accept]")')
+  await send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    button: 'left',
+    buttons: 0,
+    clickCount: 1,
+    ...to,
+  })
+  await until(
+    `document.querySelectorAll('.react-flow__node').length===2 && !document.querySelector('.step-ghost')`,
+  )
+  await tap('undo')
+  await until("!document.querySelector('.react-flow__node')")
+  await tap('lib-blank')
+  await until('!!document.querySelector(".react-flow__node")')
+  await key('Escape')
+  await tap('undo')
+  await until("!document.querySelector('.react-flow__node')")
   await tap('starter')
+  const task = join(root, '.specrune', 'tasks', 'search')
+  mkdirSync(task, { recursive: true })
+  writeFileSync(
+    join(task, 'task.json'),
+    JSON.stringify({ title: '改进搜索索引', status: 'in_progress', decompose_reason: '单项验收' }),
+  )
+  writeFileSync(
+    join(root, '.specrune', 'workflow.md'),
+    '#### 1.1 Plan\n#### 2.1 Implement\n#### 2.2 Review\n',
+  )
+  if (process.argv.includes('--tasks')) {
+    const { exerciseTaskFlow } = await import('./taskFlow.mjs')
+    return exerciseTaskFlow(page, host, { root, task, name, test, key })
+  }
   await tap('starter-default')
   const step = '.react-flow__node[data-id="scan"]'
   await click(step)
   await fill('ins-label', label)
+  await evaluate("window.testNativeEvent('workflow-close', 'exit-with-edits')")
+  await until("window.testCloseResult?.id==='exit-with-edits'")
+  assert.equal(await evaluate('window.testCloseResult.saved'), true)
+  assert.equal(
+    JSON.parse(readFileSync(join(data, 'workflows', name + '.json'), 'utf8')).nodes.find(
+      (n) => n.id === 'scan',
+    )?.data.label,
+    label,
+  )
   await key('Enter')
   await until(get('status') + '?.dataset.tone==="saved"')
   const graph = (await host.rpc('graph/load', { name })).document
@@ -171,6 +253,11 @@ async function exercise(page, host) {
   const stored = JSON.parse(readFileSync(join(data, 'workflows', name + '.json'), 'utf8'))
   assert.equal(stored.nodes.find((n) => n.id === 'scan')?.data.label, label)
   await shot('editor')
+  await tap('preview')
+  await until(get('plan-text') + '?.textContent.includes("state.yaml")')
+  assert.ok(!(await evaluate(get('plan-text') + '.textContent')).includes('workflow_lite'))
+  await click(test('plan') + ' button[aria-label="关闭"]')
+  await gone('plan')
 
   await tap('versions-open')
   await fill('ver-note', note)
@@ -293,7 +380,14 @@ try {
     trace.filter(([, ok]) => ok !== true),
     [],
   )
-  console.log('Studio UI smoke passed · Codex and DSH intercepted')
+  if (process.argv.includes('--definition')) {
+    console.log('Original editor · first selection, task progress and full definition passed')
+  } else
+    console.log(
+      process.argv.includes('--tasks')
+        ? 'Original editor · task template, document, preview and instance passed'
+        : 'Studio UI smoke passed · Codex and DSH intercepted',
+    )
 } catch (error) {
   if (page) {
     console.error(

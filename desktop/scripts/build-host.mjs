@@ -9,7 +9,7 @@ const root = resolve(dir, '..'),
   runtime = resolve(dir, 'runtime')
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json')))
 mkdirSync(runtime, { recursive: true })
-const dependencies = ['yaml', 'fflate', 'pathe']
+const dependencies = ['yaml', 'fflate', 'pathe', 'elkjs']
 const result = await build({
   absWorkingDir: dir,
   entryPoints: ['workflow-host/main.ts'],

@@ -1,0 +1,147 @@
+//go:build windows || (darwin && !ios) || (linux && !android)
+
+package webstudio
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"time"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
+)
+
+// One cache per subscription. The workspace, incremental log readers and
+// managed-turn filters are never shared with the main window.
+type launcherReader struct {
+	root, runs string
+	generation string
+	sessions   []string
+	feed       follow.Feed
+	host       service
+	ws         *workspace
+	runStamp   time.Time
+	guideStamp time.Time
+	entry      follow.Entry
+	rows       []upstream.Session
+	refresh    time.Time
+	last       launcher.Project
+}
+
+func (r *launcherReader) offline(issue string) launcher.Project {
+	r.refresh = time.Time{}
+	result := r.last
+	result.Root, result.Name = r.root, filepath.Base(r.root)
+	result.Status, result.Issue = "offline", issue
+	return result
+}
+
+func (r *launcherReader) empty(status string) launcher.Project {
+	r.entry, r.rows = follow.Entry{}, nil
+	r.last = launcher.Project{Root: r.root, Name: filepath.Base(r.root), Status: status}
+	return r.last
+}
+
+func (r *launcherReader) read(ctx context.Context) launcher.Project {
+	if r.ws == nil {
+		ws, err := openWorkspace(r.root)
+		if err != nil || ws.path != r.root {
+			return r.offline("项目目录不可用")
+		}
+		r.ws = ws
+	}
+	if r.ws.check() != nil {
+		return r.offline("项目目录不可用")
+	}
+	if _, err := os.Lstat(filepath.Join(r.root, ".specrune-disabled")); !errors.Is(err, os.ErrNotExist) {
+		return r.empty("uninitialized")
+	}
+	spec := filepath.Join(r.root, ".specrune")
+	folder, err := os.Lstat(spec)
+	if errors.Is(err, os.ErrNotExist) {
+		return r.empty("uninitialized")
+	}
+	if err != nil || !folder.IsDir() {
+		return r.offline("无法读取 SpecRune 目录")
+	}
+	guide, err := os.Lstat(filepath.Join(spec, "workflow.md"))
+	if errors.Is(err, os.ErrNotExist) {
+		return r.empty("uninitialized")
+	}
+	if err != nil || !guide.Mode().IsRegular() {
+		return r.offline("无法读取工作流")
+	}
+	entries, rows, err := r.feed.ReadLive(r.root, r.generation, r.sessions)
+	if err != nil {
+		return r.offline("读取会话失败")
+	}
+	if len(entries) == 0 {
+		return r.empty("chat")
+	}
+	entry := entries[0]
+	// An active chat can switch tasks without changing the subscription.
+	// Offline fallback must never carry the previous task's graph across.
+	if r.entry.Ref != entry.Ref || r.entry.Generation != entry.Generation {
+		r.empty("chat")
+	}
+
+	// runner saves by atomic rename. Refresh the private managed history only
+	// when that directory changes, including turns started while hidden.
+	var stamp time.Time
+	if info, err := os.Stat(r.runs); err == nil {
+		stamp = info.ModTime()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return r.offline("读取接力记录失败")
+	}
+	if r.ws.managed.dir == "" || !stamp.Equal(r.runStamp) {
+		r.ws.setHistoryDir(r.runs)
+		r.runStamp = stamp
+	}
+	var sessions []upstream.Session
+	for _, row := range rows {
+		if row.Task == filepath.Base(entry.ID) && row.Cwd == r.root && len(row.External) != 0 {
+			sessions = append(sessions, row)
+		}
+	}
+	sessions, err = r.ws.managedSessions([]follow.Entry{entry}, sessions)
+	if err != nil {
+		return r.offline("读取接力记录失败")
+	}
+	// The feed reuses immutable observations for unchanged files. Allow a
+	// periodic refresh for saved projections and artifact-only edits too.
+	if r.entry == entry && r.guideStamp.Equal(guide.ModTime()) && time.Now().Before(r.refresh) && reflect.DeepEqual(r.rows, sessions) {
+		return r.last
+	}
+	args, _ := json.Marshal(map[string]string{"ref": entry.Ref, "generation": entry.Generation})
+	request, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	raw, err := r.host.Call(request, upstream.Request{
+		Method: "launcher", Root: r.root, Roots: []string{r.root}, Sessions: sessions, Args: args,
+	})
+	var graph struct {
+		Current       string
+		Updated       int64
+		Steps, Recent []launcher.Step
+		Edges         []launcher.Edge
+	}
+	if err != nil || json.Unmarshal(raw, &graph) != nil || graph.Steps == nil {
+		return r.offline("工作流服务不可用")
+	}
+	if r.ws.check() != nil {
+		return r.offline("项目目录不可用")
+	}
+	project := launcher.Project{
+		Root: r.root, Name: filepath.Base(r.root), Task: entry.Title, Ref: entry.Ref, Generation: entry.Generation,
+		Updated: max(entry.Updated, graph.Updated), Status: "active",
+		Current: graph.Current, Steps: graph.Steps, Edges: graph.Edges, Recent: graph.Recent,
+	}
+	r.entry, r.guideStamp, r.rows = entry, guide.ModTime(), sessions
+	r.refresh = time.Now().Add(30 * time.Second)
+	r.last = project
+	return project
+}

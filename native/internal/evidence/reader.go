@@ -1,0 +1,174 @@
+//go:build windows || (darwin && !ios) || (linux && !android)
+
+package evidence
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Reader is owned by a single polling worker. Remember only the requested
+// sessions, never a global index of the user's conversations.
+type Reader struct {
+	dsh, codex  string
+	logs        map[sessionKey]*sessionLog
+	projections map[string]cachedProjection
+}
+
+type sessionKey struct{ host, root, id string }
+
+type sessionLog struct {
+	path                  string
+	retry                 time.Time
+	stamp                 os.FileInfo
+	offset                int64
+	tail                  [32]byte
+	header, valid, seeded bool
+	cwd                   string
+	turn                  codexTurn
+	pending               dshPending
+	batches               int
+	events                []Event
+	last                  Query
+	scoped                []Event
+	detached              bool
+	latest                int64
+}
+
+// Request positions may change when another tool fails. Keep the invocation
+// identity independent of both the event slice and the wall clock.
+func (l *sessionLog) nextBatch() int {
+	l.batches++
+	return l.batches
+}
+
+func New() *Reader {
+	return &Reader{
+		dsh:         home("DSH_HOME", ".dsh"),
+		codex:       home("CODEX_HOME", ".codex"),
+		logs:        make(map[sessionKey]*sessionLog),
+		projections: make(map[string]cachedProjection),
+	}
+}
+
+func home(env, dir string) string {
+	if v := os.Getenv(env); v != "" {
+		return v
+	}
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(user, dir)
+}
+
+var validSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$`)
+
+func (r *Reader) Read(q Query) Evidence {
+	var out Evidence
+	var base, label string
+	switch q.Host {
+	case "dsh":
+		base, label = r.dsh, "DSH 会话"
+	case "codex":
+		base, label = r.codex, "Codex 会话"
+	default:
+		return out
+	}
+	if base == "" || !filepath.IsAbs(q.Root) || !filepath.IsAbs(q.Dir) ||
+		(q.Session != "" && !validSession.MatchString(q.Session)) {
+		return out
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return out
+	}
+	defer root.Close()
+	if q.Host == "dsh" {
+		out = r.projection(root, q)
+	}
+	// SpecRune records last_seen_at with whole-second precision. A path
+	// created after that second cannot belong to the old binding.
+	if q.Session == "" || (q.Bound > 0 && q.Birth >= q.Bound+1000) {
+		return out
+	}
+
+	key := sessionKey{q.Host, q.Root, q.Session}
+	log := r.logs[key]
+	if log == nil {
+		if len(r.logs) >= 64 {
+			clear(r.logs)
+		}
+		log = new(sessionLog)
+		r.logs[key] = log
+	}
+	if log.path == "" {
+		if time.Now().Before(log.retry) {
+			return out
+		}
+		log.path = sessionPath(root, key)
+		if log.path == "" {
+			log.retry = time.Now().Add(2 * time.Second)
+			return out
+		}
+	}
+	info, err := root.Lstat(log.path)
+	if err != nil || !info.Mode().IsRegular() {
+		*log = sessionLog{}
+		return out
+	}
+	if !unchanged(info, log.stamp) {
+		log.refresh(root, info, key)
+	}
+	if !log.valid {
+		return out
+	}
+	if log.last != q {
+		log.last, log.latest = q, 0
+		log.scoped, log.detached = forTask(log.confirmedEvents(), q)
+		for _, e := range log.scoped {
+			log.latest = max(log.latest, e.At)
+		}
+	}
+	out.Events, out.Detached = log.scoped, log.detached
+	if out.Source == "" {
+		out.Source = label
+	} else if len(out.Events) > 0 {
+		out.Source += " + " + label
+	}
+	// Cursor timestamps belong to the plugin's currentStep. The original
+	// rules resolve any more recent command cursor independently.
+	if out.Cursor == "" {
+		out.Updated = max(out.Updated, log.latest)
+	}
+	return out
+}
+
+func unchanged(info, stamp os.FileInfo) bool {
+	return stamp != nil && os.SameFile(info, stamp) && info.Size() == stamp.Size() && info.ModTime().Equal(stamp.ModTime())
+}
+
+func canonical(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return filepath.Clean(path)
+}
+
+func inside(root, cwd string) bool {
+	if !filepath.IsAbs(cwd) {
+		return false
+	}
+	if filepath.Clean(cwd) == root {
+		return true
+	}
+	rel, err := filepath.Rel(root, canonical(cwd))
+	return err == nil && filepath.IsLocal(rel)
+}
+
+func taskName(ref string) string {
+	return filepath.Base(strings.ReplaceAll(ref, `\`, "/"))
+}

@@ -76,6 +76,12 @@ export interface RunServiceDeps {
   /** 校验一张图（计划的「注意事项」要它）；不给就当没有警告。 */
   validate?: (document: WorkflowDocument, workflow: string) => ValidationProblem[]
   notify?: Notify
+  /** 使用单份完整计划的宿主在保存快照时一起发布它。省略时沿用插件的逐步骤任务描述。 */
+  planFile?: (
+    record: InstanceRecord,
+    document: WorkflowDocument,
+    answers: Record<string, InputAnswer>,
+  ) => Promise<{ path: string; text: string }>
   /** 触发器那边的来源（不给 = 模型编译出来的实例一律记成「对话里发起」）。 */
   origins?: OriginSource
 }

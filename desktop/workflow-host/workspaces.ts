@@ -6,13 +6,46 @@ import type { TriggerGraphs, WorkflowTriggers } from '../../src/host/triggers/gr
 import { bindWorkflowPath, bindWorkspacePath, isWorkspacePath } from '../../src/shared/pathVars.ts'
 
 export type Client = 'codex' | 'dsh'
+// External sessions come from a local, read-only observer. The workspace,
+// binding and session log have already been scoped by the desktop host.
+export type ExternalHistory = {
+  ref: string
+  generation: string
+  // The native reader already removed other tasks' events before redacting commands.
+  scoped?: boolean
+  // A confirmed task switch to another workspace ended this interval.
+  detached?: boolean
+  calls?: {
+    at: number
+    tool: string
+    command?: string
+    path?: string
+    skill?: string
+    // Ordered parts of one shell invocation. Local to this scoped observation.
+    batch?: number
+    // A legacy dispatch request has no matching completion receipt.
+    unconfirmed?: boolean
+  }[]
+  steps?: { id: string; at?: number; via: 'main' | 'subagent' }[]
+  // A verified DSH snapshot may contain untimed or inferred display cards.
+  // Keep it separate from the list of confirmed execution reports.
+  projection?: {
+    steps: { id: string; at?: number; via?: 'main' | 'subagent'; inferred?: boolean }[]
+    savedAt?: number
+  }
+  cursor?: string
+  cursorAt?: number
+}
 export type Session = {
   id: string
   cwd: string
   host: Client
   running?: boolean
   task?: string
+  controlledTask?: string | null
   steps?: string[]
+  external?: ExternalHistory
+  started?: number
   updated?: number
 }
 export type Context = { root?: string; roots?: string[]; sessions?: Session[] }
@@ -39,6 +72,9 @@ export function inside(root: string, path: string) {
 export class Workspaces {
   roots = new Set<string>()
   sessions = new Map<string, Session>()
+  // Every report contributes task evidence, even when a newer turn owns
+  // the same session ID in the address book.
+  taskSessions: Session[] = []
 
   update(input: Context) {
     const roots = new Set<string>()
@@ -53,20 +89,22 @@ export class Workspaces {
       roots.size !== this.roots.size || [...roots].some((path) => !this.roots.has(path))
     this.roots = roots
     this.sessions.clear()
+    this.taskSessions = []
     const canonical = new Map<string, string>()
     for (const session of input.sessions ?? []) {
       if (!session.id || (session.host !== 'dsh' && session.host !== 'codex')) continue
-      const known = this.sessions.get(session.id)
-      if (
-        known &&
-        !session.running &&
-        (known.running || (known.updated ?? 0) >= (session.updated ?? 0))
-      )
-        continue
       try {
         const cwd = canonical.get(session.cwd) ?? this.require(session.cwd)
         canonical.set(session.cwd, cwd)
-        this.sessions.set(session.id, { ...session, cwd })
+        const row = { ...session, cwd }
+        if (row.task) this.taskSessions.push(row)
+        // Never expose a locally observed client as a target for resume,
+        // stop, triggers or execution, even if it shares a managed ID.
+        if (row.external) continue
+        const known = this.sessions.get(row.id)
+        if (known && !row.running && (known.running || (known.updated ?? 0) >= (row.updated ?? 0)))
+          continue
+        this.sessions.set(row.id, row)
       } catch {
         /* sessions in other projects are not addressable */
       }

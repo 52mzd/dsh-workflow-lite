@@ -94,6 +94,7 @@ export default function Hosting({
               </button>
             </div>
             <p>检查时会通过 npx 下载并运行与本机 SpecRune 匹配的安装器。安装或卸载前可预览变更。</p>
+            <p>安装宿主会自动安装全局 Skills，卸载宿主时保留。</p>
             <p>
               {root
                 ? 'Codex 仅作用于当前项目「' + base(root) + '」。'

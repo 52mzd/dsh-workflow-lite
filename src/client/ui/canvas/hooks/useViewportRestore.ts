@@ -8,9 +8,16 @@ import type { ReactFlowInstance } from '@xyflow/react'
 import { useEffect, useRef, useState } from 'react'
 import type { Viewport, WorkflowDocument } from '../../../../shared/types.ts'
 import { recallViewport } from '../../../app/viewport.ts'
+import { CULL_MIN_NODES } from '../../../model/cull.ts'
 import type { CanvasProps } from '../Canvas.tsx'
 import type { FlowEdge, FlowNode } from '../types.ts'
-import { AUTO_FIT, fitPadding, useCanvasGeometry } from './useCanvasGeometry.ts'
+import {
+  atFit,
+  initialFit,
+  rememberFit,
+  useCanvasGeometry,
+  useFitSmall,
+} from './useCanvasGeometry.ts'
 
 /** 等卡片量尺寸最多等多久（量一遍两百多毫秒，留够余量）。 */
 const PLACE_MAX_MS = 1500
@@ -35,6 +42,7 @@ export function useViewportRestore({
   precomputedViewport,
 }: ViewportRestoreInput): boolean {
   const { fitDoc, sizes, store } = useCanvasGeometry()
+  const fitSmall = useFitSmall()
   /** 这一份图摆好了没有。画布按它决定露不露面（见 canvas.module.css 的 `[data-view='pending']`）。 */
   const owner = props.loadKey ?? ''
   const [placedOn, setPlacedOn] = useState<string | null>(null)
@@ -76,6 +84,7 @@ ${viewKey ?? ''}`
     }
     // 挂载时 `<ReactFlow defaultViewport>` 已经把准确视口写进 ZoomPane：直接就绪。
     if (isMountOwner && initialAppliedRef.current === owner) {
+      if (untouched && precomputedRef.current) rememberFit(sizes, precomputedRef.current)
       ready()
       return () => {
         live = false
@@ -111,7 +120,7 @@ ${viewKey ?? ''}`
         if (!live) return
         // 只等这一刻真挂着的卡片：大图只挂视口附近的那几张，没挂的永远量不到。
         if (store.nodesStore.getState().nodes.some((node) => !sizes.has(node.id))) continue
-        const applied = fitDoc(docRef.current, { ...AUTO_FIT, padding: fitPadding(insets.current) })
+        const applied = fitDoc(docRef.current, initialFit(docRef.current, insets.current, fitSmall))
         if (applied === null) continue
         await applied
         if (!live) return
@@ -134,6 +143,33 @@ ${viewKey ?? ''}`
     return () => {
       live = false
     }
-  }, [props.loadKey, viewKey, flow, fitDoc, sizes, store, owner, docRef])
+  }, [props.loadKey, viewKey, flow, fitDoc, sizes, store, owner, docRef, fitSmall])
+
+  // 桌面窗口、外层侧栏改变尺寸时重新适配。切页会短暂得到零尺寸，不能写回视口。
+  // 手动平移过、文档自带视口以及按视口裁剪的大图保留原来的位置。
+  useEffect(() => {
+    if (!fitSmall || placedOn !== owner) return
+    const { viewportStore } = store
+    let { width, height } = viewportStore.getState()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const off = viewportStore.subscribe((next) => {
+      if (!next.width || !next.height || (next.width === width && next.height === height)) return
+      width = next.width
+      height = next.height
+      // 宿主和画布各自观察尺寸。等窄窗口的步骤库收成抽屉再取两侧留空。
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const doc = docRef.current
+        const { x, y, zoom } = doc.viewport
+        if (x || y || zoom !== 1 || doc.nodes.length >= CULL_MIN_NODES) return
+        if (!atFit(sizes, flow.getViewport())) return
+        fitDoc(doc, initialFit(doc, insets.current, true))
+      }, 100)
+    })
+    return () => {
+      clearTimeout(timer)
+      off()
+    }
+  }, [fitSmall, placedOn, owner, store, docRef, flow, sizes, fitDoc])
   return placedOn === owner
 }

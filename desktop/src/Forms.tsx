@@ -1,12 +1,12 @@
 import { TextArea } from './workflow/motion'
 import { useState } from 'react'
 import { FolderOpen, RotateCcw, Play } from 'lucide-react'
+import type { StageRef } from './sessions'
 import {
   type Profile,
   type Plan,
   type Stage,
   type Settings,
-  type Run,
   type Task,
   type Tool,
   type Host,
@@ -97,6 +97,11 @@ export function Preferences({
       </div>
       {error && <p className="warning">{error}</p>}
       <footer>
+        <small>
+          桌面版 v{import.meta.env.DESKTOP_VERSION} · Workflow Lite v
+          {import.meta.env.WORKFLOW_VERSION}
+        </small>
+        <div className="grow" />
         <button className="primary" onClick={close}>
           完成
         </button>
@@ -201,7 +206,7 @@ type LaunchProps = Close & {
   root: string
   profile: Profile
   settings: Settings
-  resume?: Run
+  resume?: StageRef
   started: (s: string) => void
   edit: (mode: Editor, id: string) => void
   setup: () => void
@@ -233,12 +238,12 @@ export function Launch({
     problem = ''
   try {
     stages = resume
-      ? [{ ...resume.plan.stages[resume.index], title: '继续会话', prompt: request.trim() }]
+      ? [{ ...resume.run.plan.stages[resume.index], prompt: request.trim() }]
       : stagesOf(flow)
   } catch (e) {
     problem = String(e)
   }
-  const name = resume ? resume.plan.name : flow.name
+  const name = resume ? resume.run.plan.name : flow.name
   const needs = !!current && pending(current)
   const available = tasks.filter((t) => !t.archived && !t.stale && t.status !== 'completed')
   const plan: Plan = {
@@ -246,15 +251,20 @@ export function Launch({
     task: target || null,
     name,
     auto,
-    resume: resume?.id,
-    stages: withModels(
-      stages.map((s, i) => ({
-        ...s,
-        host: overrides[i] || s.host,
-        prompt: resume || !request.trim() ? s.prompt : s.prompt + '\n\n本次目标\n' + request.trim(),
-      })),
-      profile,
-    ),
+    resume: resume?.run.id,
+    resumeStage: resume?.index,
+    instance: resume?.run.plan.instance,
+    stages: resume
+      ? stages
+      : withModels(
+          stages.map((s, i) => ({
+            ...s,
+            host: overrides[i] || s.host,
+            prompt:
+              resume || !request.trim() ? s.prompt : s.prompt + '\n\n本次目标\n' + request.trim(),
+          })),
+          profile,
+        ),
   }
   const missing = Array.from(
     new Set<Tool>([...plan.stages.map((s) => s.host), ...(target ? ['specrune' as const] : [])]),
@@ -271,6 +281,12 @@ export function Launch({
   return (
     <Dialog title={resume ? '继续会话' : '运行工作流'} close={close}>
       <code className="path">{root}</code>
+      {resume && (
+        <p className="hint">
+          {name} · 第 {resume.index + 1} 步 · {resume.run.plan.stages[resume.index].title}
+          <code className="path">{resume.run.outputs[resume.index]?.session}</code>
+        </p>
+      )}
       {!resume && (
         <Field label="工作流">
           <select

@@ -1,0 +1,39 @@
+.questions fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 16px 0;
+  padding: 0;
+}
+.questions legend,
+.questions fieldset p,
+.choice span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.questions legend {
+  font-weight: 600;
+  padding: 0;
+}
+.choice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 6px 0;
+}
+.choice small {
+  display: block;
+}
+.choice input[type='radio'] {
+  width: auto;
+  box-shadow: none;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.choice input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.questions textarea,
+.questions fieldset p {
+  margin-top: 8px;
+}

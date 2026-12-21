@@ -7,12 +7,13 @@
  * @module @xiaoso/dsh-workflow-lite/client/ui/shell/workflowView/InspectorPanes
  */
 
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import type { NodeData, WorkflowDocument } from '../../../../shared/types.ts'
+import { EmbeddedViewContext } from '../../../app/embeddedView.ts'
 import type { HostAccess } from '../../../app/host.ts'
 import type { Workflow } from '../../../app/useWorkflow.ts'
 import type { T } from '../../../i18n.ts'
-import { findNode, type Selection } from '../../../model/editor.ts'
+import { canEdit, findNode, type Selection } from '../../../model/editor.ts'
 import type { LibraryFocus, StepSource } from '../../../model/library.ts'
 import css from '../../chrome/frame.module.css'
 import { InspectorSlot } from '../../chrome/InspectorSlot.tsx'
@@ -60,6 +61,7 @@ export function InspectorPanes({
   openMemoryPick: React.ComponentProps<typeof Inspector>['onPickMemory']
 }): React.JSX.Element {
   const { state, analysis } = wf
+  const embedded = useContext(EmbeddedViewContext)
   const doc = state.doc
 
   // 记住同一工作流里最近一次有效选中：取消选中时保活常驻槽位里的面板实例，下次点卡零插拔。
@@ -144,6 +146,7 @@ export function InspectorPanes({
             onFocusFile={onFocusFile}
             host={host}
             workflow={state.name}
+            templateFile={canEdit(state) ? embedded?.templateFile : undefined}
             onPickMemory={openMemoryPick}
           />
         </InspectorSlot>

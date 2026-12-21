@@ -18,6 +18,26 @@ describe('sessionPick', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  it('工作区恢复任务时保留来源和只读视图，同名切换也会更新', () => {
+    const project = { kind: 'page', workspace: '/one' } as const
+    writeSessionPick(project, { workflow: 'A', sourceKey: 'first', view: 'definition' })
+    expect(readSessionPick(project)).toEqual({
+      workflow: 'A',
+      sourceKey: 'first',
+      view: 'definition',
+    })
+    writeSessionPick(project, { workflow: 'A', sourceKey: 'second' })
+    expect(readSessionPick(project)).toEqual({ workflow: 'A', sourceKey: 'second' })
+  })
+
+  it('独立窗口按工作区恢复，不串到侧边栏或其他项目', () => {
+    const project = { kind: 'page', workspace: '/one' } as const
+    writeSessionPick(project, { workflow: '巡检', run: 'r1' })
+    expect(readSessionPick({ kind: 'page', workspace: '/two' })).toBeNull()
+    expect(readSessionPick(PAGE_PLACE)).toBeNull()
+    expect(readSessionPick(project)).toEqual({ workflow: '巡检', run: 'r1' })
+  })
+
   it('按会话隔离读写并在换回编辑时清除实例，侧边栏页面单独一份，损坏数据时返回 null', () => {
     writeSessionPick(at('s1'), { workflow: '日报', run: 'r1' })
     writeSessionPick(at('s2'), { workflow: '巡检' })

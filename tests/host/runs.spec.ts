@@ -504,6 +504,9 @@ describe('产生物文件、文件夹浏览、编码、大图与路径安全', (
     expect(
       (await runs.latest('cr', [{ node: 'BOARD', value: 'board.html' }])).latest[0]?.instance,
     ).toBe(first)
+    const targets = [{ node: 'board', value: 'board.html' }]
+    expect((await runs.latest('cr', targets, workspace)).latest[0]?.instance).toBe(first)
+    expect((await runs.latest('cr', targets, join(workspace, 'other'))).latest).toEqual([null])
   })
 
   it('产出根目录支持 {instance}、工作区根 `.` 及无配置兼容，整卷版保留占位符', async () => {

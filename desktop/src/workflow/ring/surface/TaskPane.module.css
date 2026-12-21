@@ -1,0 +1,178 @@
+.pane {
+  --accent: var(--light);
+  --edge: var(--line);
+  --wash: color-mix(in srgb, var(--ice) 5%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 10%, transparent);
+  --raised: color-mix(in srgb, var(--ice) 10%, var(--paper));
+  --link: var(--accent);
+  --tp-inset: clamp(12px, 4cqw, 28px);
+  font:
+    13px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    sans-serif;
+  color: var(--ink);
+  color-scheme: dark;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: auto;
+  overflow: hidden;
+}
+.pane * {
+  box-sizing: border-box;
+}
+.pane :is(button, select) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.pane :is(button, select):focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.pane button:hover {
+  color: var(--accent);
+}
+.picker {
+  padding: 9px var(--tp-inset);
+  border-bottom: 1px solid var(--edge);
+}
+.line,
+.menu,
+.links {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.menu {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  font-weight: 535;
+  line-height: 30px;
+}
+.menu svg {
+  position: absolute;
+  color: var(--accent);
+  pointer-events: none;
+}
+.menu svg:last-child {
+  right: 0;
+  color: var(--muted);
+}
+.pane .menu select {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+  padding: 0 19px 0 23px;
+  height: 30px;
+}
+.menu select:hover {
+  color: var(--accent);
+}
+.menu :is(option, optgroup) {
+  background: var(--raised);
+  color: var(--ink);
+}
+.pane .refresh {
+  display: grid;
+  place-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+.links,
+.source {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+.links {
+  margin-top: 3px;
+  gap: 4px;
+  white-space: nowrap;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.links span {
+  margin-right: 4px;
+}
+.pane .links button {
+  padding: 3px 6px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.pane .links button:is(:hover, [aria-current='true']) {
+  background: var(--selected);
+  color: var(--accent);
+}
+.source {
+  padding: 10px var(--tp-inset) 0;
+}
+.note {
+  margin: auto;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.8;
+}
+.pane .note button {
+  display: block;
+  margin: 10px auto 0;
+  color: var(--accent);
+}
+.pane article {
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+  overflow-anchor: none;
+}
+.pane article > div {
+  padding: var(--tp-inset) var(--tp-inset) 48px;
+}
+.pane article :is(h1, h2, h3, h4) {
+  color: var(--ink);
+}
+.pane article hr {
+  border: 0;
+  border-top: 1px solid var(--edge);
+  margin: 1.4em 0;
+}
+.pane article :global(.srp-markdown) > :first-child {
+  margin-top: 0;
+}
+.pane article :not(pre) > code {
+  color: var(--accent);
+}
+.pane article :global(.srp-code) button {
+  padding: 3px 8px;
+}
+@container (max-width: 460px) {
+  .pane article {
+    font-size: 13px;
+    line-height: 1.72;
+  }
+  .pane article h1 {
+    font-size: 18px;
+  }
+  .pane article h2 {
+    font-size: 15px;
+  }
+  .pane article h3 {
+    font-size: 14px;
+  }
+}
+@container (min-width: 660px) {
+  .pane article {
+    font-size: 15px;
+  }
+}

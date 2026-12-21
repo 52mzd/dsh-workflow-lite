@@ -1,0 +1,25 @@
+@font-face {
+  font-family: 'Ring Michroma';
+  font-weight: 400;
+  src: url(./ring-17908.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Ring Mono';
+  font-weight: 400;
+  src: url(./ring-21168.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Ring Mono';
+  font-weight: 500;
+  src: url(./ring-21832.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Ring Mono';
+  font-weight: 700;
+  src: url(./ring-21908.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Ring Mono';
+  font-weight: 800;
+  src: url(./ring-21236.woff2) format('woff2');
+}

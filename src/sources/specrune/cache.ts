@@ -10,8 +10,10 @@
  * @module @xiaoso/dsh-workflow-lite/sources/specrune/cache
  */
 
+import { createHash } from 'node:crypto'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, readdir } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { readFileText, writeFileAtomic } from '../../host/store/atomic.ts'
 import type { WorkflowDocument } from '../../shared/types.ts'
 import type { ShownStep, TaskFact } from './graph.ts'
@@ -32,7 +34,7 @@ export interface ProjectionCursor {
  * 版本不符（含旧文件没有 `version` 字段）仍返回投影、标 `stale`——旧投影的 `steps` 缺 `at`，
  * 时间要重算，但 `steps` 本身是完整的（恢复实例要靠它推状态）。
  */
-export const PROJECTION_VERSION = 4
+export const PROJECTION_VERSION = 6
 
 /**
  * **步骤识别逻辑**的版本（与格式版本独立）：改了「哪一步做过」的判定（文件信号、命令信号、
@@ -41,16 +43,32 @@ export const PROJECTION_VERSION = 4
  *
  * 历史：
  * - 1 起：归档任务的文件类信号按目录名兜底 + bash 重定向按 `cd` 前缀解析。
+ * - 2 起：受管任务可由多个客户端和多轮会话提供步骤证据。
+ * - 3 起：受管会话只给能确认归属的那一代任务提供证据。
+ * - 4 起：受管任务的步骤记录只含执行证据，文档补出的展示卡不算执行。
+ * - 5 起：Codex 桌面端按子代理派发回执核验步骤，失败的派发不计入执行记录。
  */
-export const SIGNALS_REV = 1
+export const SIGNALS_REV = 5
+
+/** 本地宿主额外核对的目录身份，不改变上游 TaskFact 契约。 */
+export interface TaskIdentity {
+  key: string
+  generation: string
+  created: number
+  reused: boolean
+}
 
 /** 一份派生图投影：版本 + 任务事实 + 游标 + 触发步骤 + 画好的图。 */
 export interface DerivedProjection {
   /** 格式版本：写盘时由 `saveProjection` 补 {@link PROJECTION_VERSION}；读回的旧投影可能是旧值。 */
   version: number
   task: TaskFact
+  /** 本地任务移入归档后仍可认出原目录，重用原路径的任务另存一份。 */
+  generation?: string
   cursor: ProjectionCursor
   steps: ShownStep[]
+  /** 受管任务最后明确报告的步骤。steps 按定义排列，不能从中推断回环后的当前步骤。 */
+  currentStep?: string
   document: WorkflowDocument
   /**
    * 写这份投影的**跟随会话**（owner）：版本不符要重算时用它，不能拿「打开图的那个会话」
@@ -68,13 +86,34 @@ export interface DerivedProjection {
   stale?: true
 }
 
-/**
- * `taskRef` 归一成文件名：去掉 `.specrune/tasks/` 前缀（含 `archive/<YYYY-MM>/`），`/` → `-`。
- * 归档任务与活跃任务同名时不再共用文件（`archive-2026-12-12-03-x` vs `12-03-x`）。
- */
-export function projectionSlug(taskRef: string): string {
-  const match = /(?:^|\/)\.specrune\/tasks\/(.+)$/u.exec(taskRef)
-  const rel = match === null ? taskRef : (match[1] as string)
+type ProjectionTask = Pick<TaskFact, 'repoRoot' | 'taskRef'>
+
+/** 只归一缓存键；服务返回的原始 taskRef 仍随任务原样保存。 */
+function reference({ repoRoot, taskRef }: ProjectionTask): string {
+  const raw = isAbsolute(taskRef) ? relative(repoRoot, taskRef) : taskRef
+  const ref = raw.replaceAll('\\', '/')
+  if (!ref.includes('/')) return `.specrune/tasks/${ref}`
+  return ref.startsWith('tasks/') ? `.specrune/${ref}` : ref
+}
+
+function projectRoot(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/** 新投影按规范化根目录和完整任务引用定位。字符串参数仅用于读取旧文件名。 */
+export function projectionSlug(task: ProjectionTask | string, generation?: string): string {
+  if (typeof task !== 'string') {
+    const parts = [projectRoot(task.repoRoot), reference(task)]
+    if (generation !== undefined) parts.push(generation)
+    const key = JSON.stringify(parts)
+    return createHash('sha256').update(key).digest('hex')
+  }
+  const match = /(?:^|\/)\.specrune\/tasks\/(.+)$/u.exec(task)
+  const rel = match === null ? task : (match[1] as string)
   const slug = rel.replace(/[\\/]+/gu, '-').replace(/^-+|-+$/gu, '')
   return slug === '' ? 'task' : slug
 }
@@ -94,14 +133,9 @@ export async function listProjectionSlugs(dataDir: string): Promise<Set<string>>
   }
 }
 
-/** 旧版文件名（只取最后一段）：读不到新 slug 时回退它（兼容旧文件）。 */
-function legacySlug(taskRef: string): string {
-  return basename(taskRef) || 'task'
-}
-
-/** 投影文件路径：`dataDir/projections/<slug>.json`。 */
-export function projectionPath(dataDir: string, taskRef: string): string {
-  return join(dataDir, 'projections', `${projectionSlug(taskRef)}.json`)
+/** 投影文件路径。字符串引用保留给旧格式文件。 */
+export function projectionPath(dataDir: string, task: ProjectionTask | string): string {
+  return join(dataDir, 'projections', `${projectionSlug(task)}.json`)
 }
 
 /**
@@ -115,6 +149,13 @@ async function readProjectionAt(dataDir: string, slug: string): Promise<DerivedP
     if (text === null) return null
     const parsed = JSON.parse(text) as Partial<DerivedProjection> | null
     if (typeof parsed !== 'object' || parsed === null) return null
+    if (
+      typeof parsed.task?.repoRoot !== 'string' ||
+      !isAbsolute(parsed.task.repoRoot) ||
+      typeof parsed.task.taskRef !== 'string' ||
+      parsed.task.taskRef === ''
+    )
+      return null
     if (typeof parsed.document !== 'object' || parsed.document === null) return null
     if (!Array.isArray(parsed.document.nodes) || !Array.isArray(parsed.document.edges)) return null
     if (typeof parsed.cursor !== 'object' || parsed.cursor === null) return null
@@ -132,17 +173,50 @@ async function readProjectionAt(dataDir: string, slug: string): Promise<DerivedP
   }
 }
 
-/** 读投影：先试新 slug，读不到回退旧 basename（旧文件仍可秒开）。 */
+/**
+ * 有目录身份时只接续同一代任务。旧文件没有身份时，归档前的投影只能给无歧义的目录。
+ * 批量列举/恢复传入目录快照，避免为每个任务试读多个不存在的文件。
+ */
 export async function readProjection(
   dataDir: string,
-  taskRef: string,
+  task: ProjectionTask,
+  slugs?: ReadonlySet<string>,
+  identity?: TaskIdentity,
 ): Promise<DerivedProjection | null> {
-  const slug = projectionSlug(taskRef)
-  const found = await readProjectionAt(dataDir, slug)
-  if (found !== null) return found
-  const legacy = legacySlug(taskRef)
-  if (legacy === slug) return null
-  return readProjectionAt(dataDir, legacy)
+  if (slugs?.size === 0) return null
+  const ref = reference(task)
+  const key = projectionSlug(task)
+  const archive = /^\.specrune\/tasks\/archive\/[^/]+\/([^/]+)$/u.exec(ref)
+  const candidates = new Set<string>()
+  if (identity) candidates.add(identity.key)
+  const active = archive && `.specrune/tasks/${archive[1]}`
+  const activeKey = active && projectionSlug({ ...task, taskRef: active })
+  if (active && identity)
+    candidates.add(projectionSlug({ ...task, taskRef: active }, identity.generation))
+  candidates.add(key)
+  candidates.add(projectionSlug(ref))
+  candidates.add(projectionSlug(task.taskRef))
+  if (activeKey) candidates.add(activeKey)
+  candidates.add(basename(ref))
+  let beforeArchive: DerivedProjection | null = null
+  for (const slug of candidates) {
+    if (slugs && !slugs.has(slug)) continue
+    const found = await readProjectionAt(dataDir, slug)
+    if (found === null) continue
+    const stored = projectionSlug(found.task)
+    if (found.generation !== undefined) {
+      if (found.generation !== identity?.generation) continue
+      if (stored === key || stored === activeKey) return found
+      continue
+    }
+    // 旧投影没有目录身份。同名归档和活跃任务并存时，只有明确的归档路径无歧义。
+    if (identity?.reused && (!archive || stored !== key)) continue
+    if (identity?.created && !(Date.parse(found.savedAt) >= identity.created)) continue
+    if (stored === key) return found
+    if (stored === activeKey) beforeArchive ??= found
+  }
+  if (!beforeArchive || !active || existsSync(join(task.repoRoot, active))) return null
+  return beforeArchive
 }
 
 /**
@@ -153,7 +227,8 @@ export async function saveProjection(
   dataDir: string,
   projection: Omit<DerivedProjection, 'version'>,
 ): Promise<void> {
-  const target = projectionPath(dataDir, projection.task.taskRef)
+  const slug = projectionSlug(projection.task, projection.generation)
+  const target = join(dataDir, 'projections', `${slug}.json`)
   await mkdir(dirname(target), { recursive: true })
   await writeFileAtomic(
     target,

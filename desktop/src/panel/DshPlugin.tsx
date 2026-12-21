@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { invoke, isNative } from '../shell'
 import { useEffect, useId, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import './DshPlugin.css'
@@ -35,7 +35,7 @@ export default function DshPlugin() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
-  const native = isTauri()
+  const native = isNative()
 
   function reload(name: string) {
     setConfirming(false)

@@ -1,0 +1,16 @@
+.mark {
+  --fold: var(--ribbon);
+  flex: none;
+  color: var(--accent);
+}
+.mark[data-host='codex'] {
+  --fold: var(--brass);
+  color: var(--gold-ink);
+}
+.mark[data-host='claude'] {
+  --fold: var(--brass);
+  color: var(--symbol-base);
+}
+.mark[data-host='opencode'] {
+  color: var(--symbol-base);
+}

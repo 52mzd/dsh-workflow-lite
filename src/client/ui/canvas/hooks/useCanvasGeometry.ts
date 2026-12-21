@@ -9,12 +9,15 @@
  */
 
 import { getViewportForBounds, useReactFlow, useReactFlowStoreApi } from '@xyflow/react'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useContext, useMemo } from 'react'
 import type { Viewport, WorkflowDocument } from '../../../../shared/types.ts'
+import { EmbeddedViewContext } from '../../../app/embeddedView.ts'
 import { PAN_TRANSITION } from '../../../app/reveal.ts'
 import { recallViewport } from '../../../app/viewport.ts'
 import { boundsOf, type Size, type SizeTable } from '../../../model/canvasGeometry.ts'
+import { CULL_MIN_NODES } from '../../../model/cull.ts'
 import { expectCanvasMove } from '../../motion/canvasMoving.ts'
+import { MIN_ZOOM } from './useWheelZoom.ts'
 
 /** 一块画布的卡片尺寸表，和它是给哪份文档量的。 */
 interface Table {
@@ -24,6 +27,28 @@ interface Table {
 
 /** 各画布的卡片尺寸表，按 store 的 `getState` 认。 */
 const tables = new WeakMap<object, Table>()
+
+// 尺寸表和画布同寿命，切去展示再回编辑仍在。只认上次「看全图」实际给出的视口，
+// 手动缩放、平移和定位产生的视口在窗口变小时也要保留。
+const fitted = new WeakMap<SizeTable, Viewport>()
+
+export function rememberFit(sizes: SizeTable, viewport: Viewport): void {
+  fitted.set(sizes, viewport)
+}
+
+export function atFit(sizes: SizeTable, viewport: Viewport): boolean {
+  return matchesFit(fitted.get(sizes), viewport)
+}
+
+/** 编辑和展示画布都允许像素取整产生的微小误差，手动平移、缩放以后不再自动居中。 */
+export function matchesFit(was: Viewport | null | undefined, viewport: Viewport): boolean {
+  return (
+    was != null &&
+    Math.abs(was.x - viewport.x) < 0.5 &&
+    Math.abs(was.y - viewport.y) < 0.5 &&
+    Math.abs(was.zoom - viewport.zoom) < 0.0001
+  )
+}
 
 /**
  * `useStoreApi()` 拿到的 store 的尺寸表。`useStoreApi()` 每处调用各包一层新对象，
@@ -38,6 +63,7 @@ export function sizeTableOf(store: { getState: object }, owner?: string): Map<st
     table = { map: new Map(), owner: owner ?? null }
     tables.set(store.getState, table)
   } else if (owner !== undefined && owner !== table.owner) {
+    fitted.delete(table.map)
     table.map.clear()
     table.owner = owner
   }
@@ -76,6 +102,24 @@ export function fitPadding(insets: { left: number; right: number }): FitPadding 
 /** 自动看全图（打开新图、整理排版后）不放大过 100%，也不缩到读不了字。 */
 export const AUTO_FIT = { minZoom: 0.55, maxZoom: 1 } as const
 
+/** 只在宿主明确要求全图、且所有卡片都能挂载时放宽缩小下限。 */
+export function initialFit(
+  doc: WorkflowDocument,
+  insets: { left: number; right: number },
+  fitSmall?: boolean,
+) {
+  const padding = fitPadding(insets)
+  if (!fitSmall || doc.nodes.length >= CULL_MIN_NODES) return { ...AUTO_FIT, padding }
+  // 小窗口按整图打开时，左右留出步骤回路线和判定标签的空间。
+  padding.left += 20
+  padding.right += 20
+  return { minZoom: MIN_ZOOM, maxZoom: AUTO_FIT.maxZoom, padding }
+}
+
+export function useFitSmall(): boolean {
+  return useContext(EmbeddedViewContext)?.fitSmall === true
+}
+
 export interface TargetViewportInput {
   doc: WorkflowDocument
   sizes: SizeTable
@@ -83,6 +127,7 @@ export interface TargetViewportInput {
   insets: { left: number; right: number }
   containerSize: { width: number; height: number } | null | undefined
   explicitViewport?: Viewport | null | undefined
+  fitSmall?: boolean
 }
 
 export interface TargetViewport {
@@ -108,13 +153,13 @@ export function resolveTargetViewport(input: TargetViewportInput): TargetViewpor
   if (width === 0 || height === 0) return null
   const bounds = boundsOf(doc.nodes, sizes)
   if (bounds === null) return null
-  const pad = fitPadding(insets)
+  const { padding: pad, minZoom, maxZoom } = initialFit(doc, insets, input.fitSmall)
   const viewport = getViewportForBounds(
     { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h },
     width,
     height,
-    AUTO_FIT.minZoom,
-    AUTO_FIT.maxZoom,
+    minZoom,
+    maxZoom,
     {
       top: `${pad.top}px`,
       right: `${pad.right}px`,
@@ -159,6 +204,7 @@ export function useCanvasGeometry(): CanvasGeometry {
         options.maxZoom ?? maxZoom,
         { top: `${top}px`, right: `${right}px`, bottom: `${bottom}px`, left: `${left}px` },
       )
+      rememberFit(sizes, viewport)
       // 摆成了要等视口真的写进画布：调用方（露不露面）按它决定。
       const duration = options.duration ?? 0
       if (duration > 0) expectCanvasMove(1000, { flight: true })

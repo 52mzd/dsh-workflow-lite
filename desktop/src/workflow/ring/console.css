@@ -1,0 +1,132 @@
+/* Scope the palette to the document while the ring is open. Project sheets
+   portal to body. The canvas retains its own --wl-* palette and controls. */
+body[data-ring-shell] {
+  color-scheme: dark;
+  --bg: #03050a;
+  --panel: #080e17;
+  --wash: #050a11;
+  --ink: #e4eaf2;
+  --muted: #99aabd;
+  --accent: #a6f1ff;
+  --success: #4de7b4;
+  --danger: #ff7e8a;
+  --amber: #ffc16b;
+  --gold-ink: var(--amber);
+  --brass: var(--amber);
+  --ribbon: #56b2cb;
+  --symbol-base: var(--accent);
+  --symbol-detail: var(--bg);
+  --edge: rgb(186 212 240 / 30%);
+  --hairline: rgb(186 212 240 / 14%);
+  --soft: rgb(186 212 240 / 6%);
+  --tint: rgb(133 233 255 / 10%);
+  --glass: rgb(8 14 23 / 95%);
+  --shadow: 0 0 0 1px var(--hairline);
+  --ring-cjk: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --ring-mono: 'Ring Mono', var(--ring-cjk);
+  --ring-display: 'Ring Michroma', var(--ring-cjk);
+  --ring-rule: color-mix(in srgb, var(--accent) 44%, transparent);
+  --ring-active: linear-gradient(90deg, var(--tint), transparent);
+  --ring-frame: inset 2px 0 var(--accent), inset 0 0 0 1px var(--edge);
+  accent-color: var(--accent);
+  font-family: var(--ring-cjk);
+  background: var(--bg);
+}
+
+body[data-ring-shell] :is([data-ring-console], dialog) {
+  scrollbar-color: var(--edge) transparent;
+  scrollbar-width: thin;
+}
+
+/* Use a restrained chrome for all shared surfaces, including future forms.
+   The original workflow editor has independently themed form controls. */
+body[data-ring-shell]
+  :is([data-ring-console], dialog)
+  :is(button, input, select, textarea):not(:where(.original-studio *)) {
+  border-radius: 0;
+}
+
+body[data-ring-shell]
+  :is([data-ring-console], dialog)
+  :is(code, time, kbd):not(:where(.original-studio *)) {
+  font-family: var(--ring-mono);
+}
+
+body[data-ring-shell]
+  :is([data-ring-console], dialog)
+  :is(button, input, select, textarea):focus-visible:not(:where(.original-studio *)) {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+body[data-ring-shell] dialog[open]:not(:where(.original-studio *, [data-ring-menu])) {
+  border-radius: 0;
+  border: 1px solid var(--edge);
+  background-color: var(--panel);
+  box-shadow:
+    inset 0 1px var(--tint),
+    0 16px 64px var(--bg);
+}
+
+body[data-ring-shell] dialog:not(:where(.original-studio *, [data-ring-menu]))::backdrop {
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+
+body[data-ring-shell]
+  dialog:not(:where(.original-studio *, [data-ring-menu]))
+  :is([role='group'], [data-scope]) {
+  border-radius: 0;
+  box-shadow: var(--shadow);
+}
+
+body[data-ring-shell]
+  dialog:not(:where(.original-studio *, [data-ring-menu]))
+  button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+  box-shadow: inset 0 -1px var(--accent);
+}
+
+body[data-ring-shell]
+  dialog:not(:where(.original-studio *, [data-ring-menu]))
+  nav
+  button[aria-current='true'] {
+  box-shadow: var(--ring-frame);
+  background-image: var(--ring-active);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body[data-ring-shell] dialog[open]:not(:where(.original-studio *, [data-ring-menu])) {
+    animation: ring-sheet-in 190ms cubic-bezier(0.2, 0.75, 0.2, 1);
+  }
+  body[data-ring-shell] dialog[open]:not(:where(.original-studio *, [data-ring-menu]))::backdrop {
+    animation: ring-veil-in 160ms ease-out;
+  }
+}
+
+@keyframes ring-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+@keyframes ring-veil-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  body[data-ring-shell] {
+    --glass: var(--panel);
+    --hairline: var(--edge);
+  }
+}
+@media (prefers-contrast: more) {
+  body[data-ring-shell] {
+    --edge: var(--muted);
+    --muted: var(--ink);
+  }
+}

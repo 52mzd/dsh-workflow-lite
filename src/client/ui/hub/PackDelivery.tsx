@@ -103,11 +103,13 @@ export function PackDelivery(props: {
             .replace('{total}', formatBytes(total)),
         ),
       )
-      saveFile(bytes, out.fileName)
+      const saved = await saveFile(bytes, out.fileName)
+      if (saved === null) {
+        props.onBusy(null)
+        return
+      }
       props.onDone(
-        t('pack.exported')
-          .replace('{file}', out.fileName)
-          .replace('{size}', formatBytes(out.bytes)),
+        t('pack.exported').replace('{file}', saved).replace('{size}', formatBytes(out.bytes)),
       )
     } catch (caught) {
       props.onError(errorMessage(caught))

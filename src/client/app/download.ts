@@ -1,5 +1,6 @@
 /** Download handoff shared by plans and packs. The browser is the default host. */
-type Download = (blob: Blob, name: string) => void
+/** Return the saved filename, null for cancellation, or reject on failure. */
+type Download = (blob: Blob, name: string) => Promise<string | null>
 let native: Download | undefined
 
 export function attachDownload(handler: Download): () => void {
@@ -9,11 +10,8 @@ export function attachDownload(handler: Download): () => void {
   }
 }
 
-export function downloadFile(blob: Blob, name: string): void {
-  if (native) {
-    native(blob, name)
-    return
-  }
+export async function downloadFile(blob: Blob, name: string): Promise<string | null> {
+  if (native) return native(blob, name)
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -23,4 +21,5 @@ export function downloadFile(blob: Blob, name: string): void {
   link.click()
   link.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  return name
 }

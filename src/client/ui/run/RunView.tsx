@@ -50,9 +50,15 @@ import { type Edit, findNode } from '../../model/editor.ts'
 import { fileBaseName } from '../../model/fileKind.ts'
 import { NODE_H, NODE_W } from '../../model/layout.ts'
 import { downstreamOf, editedNodes, togglePin, withDraftLog } from '../../model/runDraft.ts'
+import { visibleRunProblems } from '../../model/runGraph.ts'
 import type { WorkflowLiteRpc } from '../../rpc.ts'
 import { type AddRequest, Canvas, type RunDecor } from '../canvas/Canvas.tsx'
-import { AUTO_FIT, fitPadding, useCanvasGeometry } from '../canvas/hooks/useCanvasGeometry.ts'
+import {
+  atFit,
+  initialFit,
+  useCanvasGeometry,
+  useFitSmall,
+} from '../canvas/hooks/useCanvasGeometry.ts'
 import { QuickAdd } from '../canvas/QuickAdd.tsx'
 import { ZoomDock } from '../chrome/Dock.tsx'
 import frame from '../chrome/frame.module.css'
@@ -164,7 +170,15 @@ export function RunView(props: RunViewProps): React.JSX.Element {
   const canvasRef = useRef<HTMLDivElement>(null)
   /** 开着弹窗时背后不轮询，揭开再接着（见 kit/viewCover.ts）。 */
   const covered = useViewCovered()
-  const current = useRun(props.rpc, id, props.session, t, () => void props.runs.refresh(), covered)
+  const current = useRun(
+    props.rpc,
+    id,
+    props.session,
+    t,
+    props.runs.writes,
+    () => void props.runs.refresh(),
+    covered,
+  )
   const summary = current.view?.summary
   const reloadNow = current.reload
   useEffect(() => {
@@ -175,7 +189,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
   }, [props.reloadRef, reloadNow])
   const raw = useSnapshot(id, current.view?.document, summary?.planId)
   const source = usePlacedSnapshot({ id, raw })
-  const graph = useRunGraph(id, source, summary?.workflow)
+  const graph = useRunGraph(id, source, summary?.workflow, current.local)
   const history = useRunHistory({
     graph: { history: graph.history, undo: graph.undo, redo: graph.redo, dropRedo: graph.dropRedo },
     state: {
@@ -268,6 +282,11 @@ export function RunView(props: RunViewProps): React.JSX.Element {
   const catalog = useDocCatalog(host.agents, doc)
   const mcp = useDocMcp(host.mcpServers, doc)
   const hostProblems = useHostProblems(t, catalog, doc, mcp)
+  const hasEdits = graph.changes.length > 0 || current.draft.length > 0
+  const report = useMemo(
+    () => visibleRunProblems(graph.report, summary, hasEdits),
+    [graph.report, summary, hasEdits],
+  )
 
   const edited = useMemo(() => {
     const set = editedNodes(current.draft)
@@ -318,20 +337,38 @@ export function RunView(props: RunViewProps): React.JSX.Element {
     [doc, shown, cursor, edited, current.view?.files, insetRight, fresh, current.flash, t],
   )
 
-  const { fitDoc } = useCanvasGeometry()
+  const { fitDoc, sizes } = useCanvasGeometry()
+  const fitSmall = useFitSmall()
   const fitAll = useCallback((): void => {
     if (doc === null) return
+    const { maxZoom, padding } = initialFit(doc, { left: 0, right: insets.right }, fitSmall)
     fitDoc(doc, {
       duration: 320,
-      maxZoom: AUTO_FIT.maxZoom,
-      padding: fitPadding({ left: 0, right: insets.right }),
+      maxZoom,
+      padding,
     })
-  }, [fitDoc, doc, insets.right])
+  }, [fitDoc, doc, insets.right, fitSmall])
 
   const steps = useMemo(
     () => new Set((doc?.nodes ?? []).filter(isStep).map((node) => node.id)),
     [doc],
   )
+  const followGrowth = !!summary?.sourceKey && !hasEdits
+  // 展示画布有自己的视口。编辑画布只在同一实例仍处于「看全图」时跟进新增步骤。
+  const editSteps = useRef<{ id: string; count: number } | null>(null)
+  useEffect(() => {
+    if (swap.busy) return
+    const before = editSteps.current
+    editSteps.current = followGrowth && !showing ? { id, count: steps.size } : null
+    if (
+      editSteps.current &&
+      before?.id === id &&
+      steps.size > before.count &&
+      atFit(sizes, flow.getViewport())
+    ) {
+      fitAll()
+    }
+  }, [swap.busy, followGrowth, showing, id, steps.size, sizes, flow, fitAll])
   const rerunFrom = useCallback(
     (nodeId: string): void => {
       if (doc === null) return
@@ -554,6 +591,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
                 analysis={held.analysis}
                 pick={show.pick}
                 loadKey={held.key}
+                followGrowth={followGrowth}
                 insets={insets}
                 run={decor}
                 steps={shown?.nodes}
@@ -603,7 +641,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
                 analysis={held.analysis}
                 loadKey={held.key}
                 selection={selection}
-                problems={graph.report}
+                problems={report}
                 insets={insets}
                 onEdit={edit}
                 onSeal={graph.seal}
@@ -647,7 +685,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
           else onPanel(true)
         }}
         history={history}
-        problems={doc === null ? null : withHostProblems(graph.report, hostProblems)}
+        problems={doc === null ? null : withHostProblems(report, hostProblems)}
         onTidy={relayout}
         onLocate={locate}
         slots={props.slots}

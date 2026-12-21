@@ -1,0 +1,17 @@
+.folder {
+  display: block;
+  flex: none;
+}
+.folder svg {
+  display: block;
+  width: 100%;
+}
+.face {
+  fill: color-mix(in srgb, var(--ribbon) 76%, var(--indigo));
+}
+.paper {
+  fill: light-dark(var(--ivory), #d7e2ff);
+}
+.fold {
+  fill: light-dark(var(--indigo), var(--cobalt));
+}

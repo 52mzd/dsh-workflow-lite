@@ -49,6 +49,7 @@ import { useStable } from '../../app/useStable.ts'
 import { rememberViewport } from '../../app/viewport.ts'
 import type { T } from '../../i18n.ts'
 import { linkAllowed } from '../../model/connect.ts'
+import { CULL_MIN_NODES } from '../../model/cull.ts'
 import { sameRouting } from '../../model/docShape.ts'
 import { type Edit, type FocusFile, freeFilePath, type Selection } from '../../model/editor.ts'
 import { NODE_H, NODE_W, nextTo, RES_H } from '../../model/layout.ts'
@@ -83,7 +84,12 @@ import { buildEdges } from './flow/buildEdges.ts'
 import { buildNodes, type NodeCache } from './flow/buildNodes.ts'
 import { buildRoutes, type RouteBase } from './flow/buildRoutes.ts'
 import { buildTexts } from './flow/buildTexts.ts'
-import { resolveTargetViewport, useCardSizes } from './hooks/useCanvasGeometry.ts'
+import {
+  atFit,
+  resolveTargetViewport,
+  useCardSizes,
+  useFitSmall,
+} from './hooks/useCanvasGeometry.ts'
 import { useConnectionDrag } from './hooks/useConnectionDrag.ts'
 import { useMounted } from './hooks/useCulling.ts'
 import { useNodeChanges } from './hooks/useNodeChanges.ts'
@@ -112,6 +118,8 @@ export interface CanvasProps {
   loadKey: string
   /** 图名：给了就把人动过的视口记在浏览器里（见 `app/viewport.ts`），下次打开接着看；不写进图文件。 */
   viewKey?: string
+  /** 定义视图可以缩放、查看，布局和连线固定。 */
+  fixed?: boolean
   selection: Selection
   problems: readonly ValidationProblem[]
   /** 自动看全图时四周要让开的浮层宽度。 */
@@ -163,8 +171,8 @@ export interface RunDecor {
   taken: ReadonlySet<string>
   /** 资源里每个文件、文件夹在不在（资源 id → 按项；不是路径的项为 `null`）。 */
   files: Readonly<Record<string, readonly (boolean | null)[]>>
-  /** 点卡片上的状态小标：在它旁边弹出改状态的菜单。 */
-  onStatus(id: string, anchor: Element): void
+  /** 仅实例提供状态编辑菜单。只读进度图上的小标只显示状态。 */
+  onStatus?(id: string, anchor: Element): void
 }
 
 export interface RunNodeDecor {
@@ -242,11 +250,20 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
   useEffect(() => () => resetCanvasMoving(), [])
   /** React Flow 量出来的卡片尺寸：带回给它，重建节点对象时就不用重新量；走线、看全图也按它算。 */
   const sizes = useCardSizes(props.loadKey)
+  const fitSmall = useFitSmall()
   const { viewportStore } = useReactFlowStoreApi()
   useCanvasZoomBridge(props.exiting !== true)
   // 首帧与每次换图的目标视口：同步算出（恢复上次视口 / 持久化视口 / 按标称尺寸预估看全图），
   // 让首帧裁剪直接挂到目标区域，不再先按上一张图的视口挂一批错误卡片再整批拔掉重挂。
   const mountKeyRef = useRef(props.loadKey)
+  const initialViewport = useRef(
+    fitSmall &&
+      props.doc.nodes.length < CULL_MIN_NODES &&
+      props.initialViewport &&
+      atFit(sizes, props.initialViewport)
+      ? null
+      : props.initialViewport,
+  )
   const targetViewRef = useRef<{
     key: string
     viewport: Viewport
@@ -255,11 +272,15 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
   } | null>(null)
   if (targetViewRef.current === null || targetViewRef.current.key !== props.loadKey) {
     const vp = viewportStore.getState()
+    // 展示模式下窗口大小可能已经变了，编辑层卸下时的尺寸只作兜底。
     const knownSize =
-      vp.width > 0 && vp.height > 0
-        ? { width: vp.width, height: vp.height }
-        : (props.initialSize ?? null)
-    const explicit = mountKeyRef.current === props.loadKey ? (props.initialViewport ?? null) : null
+      fitSmall && props.initialSize && mountKeyRef.current === props.loadKey
+        ? props.initialSize
+        : vp.width > 0 && vp.height > 0
+          ? { width: vp.width, height: vp.height }
+          : (props.initialSize ?? null)
+    const explicit =
+      mountKeyRef.current === props.loadKey ? (initialViewport.current ?? null) : null
     const resolved = resolveTargetViewport({
       doc: props.doc,
       sizes,
@@ -267,6 +288,7 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
       insets: activeInsets,
       containerSize: knownSize,
       explicitViewport: explicit,
+      fitSmall,
     })
     targetViewRef.current =
       resolved === null
@@ -451,7 +473,7 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
         routes,
         t,
         run,
-        onRunStatus,
+        onRunStatus: run?.onStatus ? onRunStatus : undefined,
         memorySteps,
         memoryToggle,
         onMemory,
@@ -551,7 +573,7 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
     docRef,
     props,
     viewKey,
-    initialViewport: props.initialViewport,
+    initialViewport: initialViewport.current,
     initialAppliedKey: mountView?.exact === true ? mountView.key : null,
     precomputedViewport: mountView?.key === props.loadKey ? mountView.viewport : null,
   })
@@ -575,6 +597,7 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
       // tabIndex=-1：可被脚本/点击聚焦从而收到键盘事件，但不进 Tab 序。
       tabIndex={-1}
       data-testid={props.exiting ? undefined : 'wl-canvas'}
+      data-wl-drop-zone={props.exiting ? undefined : ''}
       data-drag={drag?.kind ?? undefined}
       data-spotlight={spotlightOn ? 'true' : undefined}
       data-view={viewPlaced ? undefined : 'pending'}
@@ -583,6 +606,7 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
       onDragOver={onDragOver}
       onDrop={onDrop}
       onContextMenu={(event) => {
+        if (props.fixed) return
         // 右键空白处加步骤；右键在卡片或连线上不算（浏览器自己的菜单照旧）。
         const target = event.target
         if (!(target instanceof Element) || !target.classList.contains('react-flow__pane')) return
@@ -599,6 +623,8 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
               <ReactFlow<FlowNode, FlowEdge>
                 nodes={flowNodes}
                 edges={edges}
+                nodesDraggable={!props.fixed}
+                nodesConnectable={!props.fixed}
                 nodeTypes={NODE_TYPES}
                 edgeTypes={EDGE_TYPES}
                 defaultViewport={mountView?.viewport}

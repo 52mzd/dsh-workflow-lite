@@ -21,7 +21,7 @@ import { ShowPicker } from '../../../src/client/ui/show/ShowControls'
 import { analyzeGraph } from '../../../src/shared/graph'
 import { isResource } from '../../../src/shared/model'
 import type { ResourceItem, WorkflowDocument } from '../../../src/shared/types'
-import { native } from '../client'
+import { hasOverlayTitleBar } from '../shell'
 import type { Workflow } from './document'
 import css from './OriginalView.module.css'
 
@@ -105,7 +105,7 @@ export default function OriginalView({
     }),
     [workflow.document],
   )
-  const mac = native && /Mac/.test(navigator.platform)
+  const mac = hasOverlayTitleBar()
 
   useLayoutEffect(() => {
     const el = dialog.current!

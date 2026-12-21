@@ -58,6 +58,27 @@ const loaded = (document: WorkflowDocument): EditorState =>
 const run = (state: EditorState, ...actions: Action[]): EditorState => actions.reduce(reduce, state)
 
 describe('载入与只读保护', () => {
+  it('完整定义禁用布局和设置保存，回到跟随图可调布局', () => {
+    const open = {
+      type: 'loaded' as const,
+      name: 'g',
+      doc: doc(),
+      baseHash: '',
+      problems: [],
+      readOnly: true,
+    }
+    const definition = reduce(initialState, { ...open, view: 'definition' })
+    expect(canLayout(definition)).toBe(false)
+    expect(canApplyEdit(definition, { type: 'setSettings', settings: {} })).toBe(false)
+    expect(canLayout(reduce(definition, { ...open, view: 'progress' }))).toBe(true)
+  })
+
+  it('来源键随打开的图保留，另开同名图时清掉', () => {
+    const open = { type: 'loaded' as const, name: 'g', doc: doc(), baseHash: '', problems: [] }
+    const task = reduce(initialState, { ...open, readOnly: true, sourceKey: 'alpha' })
+    expect(reduce(task, { type: 'refreshed', problems: [] }).sourceKey).toBe('alpha')
+    expect(reduce(task, open).sourceKey).toBeUndefined()
+  })
   it('loaded 进干净就绪态，broken 只读拒绝对话一切编辑', () => {
     const ready = loaded(doc({ nodes: [node('a')] }))
     expect(ready.phase).toBe('ready')
@@ -461,6 +482,7 @@ describe('派生图只读（R1-7）', () => {
       true,
     )
     expect(canApplyEdit(state, { type: 'moveNodes', positions: {}, silent: true })).toBe(true)
+    expect(canApplyEdit(state, { type: 'setSettings', settings: { runState: true } })).toBe(true)
     expect(canApplyEdit(state, { type: 'removeNode', id: 'a' })).toBe(false)
     expect(canApplyEdit(state, { type: 'patchNode', id: 'a', patch: { label: '改文案' } })).toBe(
       false,

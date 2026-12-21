@@ -46,12 +46,12 @@ export async function downloadPack(
 }
 
 /** 交给浏览器存成文件。 */
-export function saveFile(bytes: Uint8Array, fileName: string): void {
+export function saveFile(bytes: Uint8Array, fileName: string): Promise<string | null> {
   const part =
     bytes.buffer instanceof ArrayBuffer
       ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
       : new Uint8Array(bytes)
-  downloadFile(new Blob([part], { type: 'application/zip' }), fileName)
+  return downloadFile(new Blob([part], { type: 'application/zip' }), fileName)
 }
 
 /** 把用户选的文件传到主机暂存，回暂存编号。 */

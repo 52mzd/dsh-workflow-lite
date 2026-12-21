@@ -20,15 +20,9 @@ import { removeTree } from '../store/atomic.ts'
 import { dispatchRoot, memoriesDir, templatesDir, workflowsDir } from '../store/paths.ts'
 import { HISTORY_DIR } from './history.ts'
 import type { RunService } from './service.ts'
-import { RUNS_DIR } from './store.ts'
+import { RUNS_DIR, runDir } from './store.ts'
 
 export type StorageAction = 'stats' | 'clearDispatch' | 'clearFinished' | 'clearHistory'
-
-/** 各实例存下的产出旧版：每个实例目录下的 `history/`。 */
-async function historyDirs(dataDir: string): Promise<string[]> {
-  const names = await readdir(join(dataDir, RUNS_DIR)).catch(() => [] as string[])
-  return names.map((name) => join(dataDir, RUNS_DIR, name, HISTORY_DIR))
-}
 
 async function treeSize(dir: string): Promise<{ files: number; bytes: number }> {
   let entries: Dirent[]
@@ -66,27 +60,38 @@ export async function storageAction(
   runs: RunService,
   dataDir: string,
   action: StorageAction,
+  workspace?: string,
 ): Promise<StorageStats> {
+  // 插件会清理整个库（含旧版无索引目录），限定工作区的窗口只处理索引中属于本项目的实例。
+  const list = async () =>
+    (await runs.list(undefined, true)).filter(
+      (item) => workspace === undefined || item.cwd === workspace,
+    )
+  let all = await list()
   let cleared: number | undefined
   if (action === 'clearDispatch') {
     cleared = (await treeSize(dispatchRoot(dataDir))).files
     await removeTree(dispatchRoot(dataDir))
   }
   if (action === 'clearFinished') {
-    const finished = (await runs.list(undefined, true)).filter(
-      (item) => item.status === 'done' || item.status === 'cancelled',
-    )
+    const finished = all.filter((item) => item.status === 'done' || item.status === 'cancelled')
     for (const item of finished) await runs.remove(item.id, false)
     cleared = finished.length
+    all = await list()
   }
+  const ids =
+    workspace === undefined
+      ? await readdir(join(dataDir, RUNS_DIR)).catch(() => [] as string[])
+      : all.map((item) => item.id)
+  const dirs = ids.map((id) => runDir(dataDir, id))
+  const histories = dirs.map((dir) => join(dir, HISTORY_DIR))
   if (action === 'clearHistory') {
     cleared = 0
-    for (const dir of await historyDirs(dataDir)) {
+    for (const dir of histories) {
       cleared += (await treeSize(dir)).files
       await removeTree(dir)
     }
   }
-  const all = await runs.list(undefined, true)
   const [
     workflows,
     templates,
@@ -103,10 +108,11 @@ export async function storageAction(
     treeSize(memoriesDir(dataDir)),
     treeSize(join(dataDir, MEMORY_VERSIONS_DIR)),
     memoryCount(memoriesDir(dataDir)),
-    treeSize(join(dataDir, RUNS_DIR)),
+    workspace === undefined
+      ? treeSize(join(dataDir, RUNS_DIR)).then((tree) => tree.bytes)
+      : treeBytes(dirs),
     treeSize(dispatchRoot(dataDir)),
   ])
-  const histories = await Promise.all((await historyDirs(dataDir)).map(treeSize))
   return {
     dataDir,
     workflows: workflows.files,
@@ -119,10 +125,15 @@ export async function storageAction(
     memoryBytes: memoryTree.bytes + memoryVersions.bytes,
     instances: all.length,
     finished: all.filter((item) => item.status === 'done' || item.status === 'cancelled').length,
-    instanceBytes: snapshots.bytes,
-    historyBytes: histories.reduce((sum, tree) => sum + tree.bytes, 0),
+    instanceBytes: snapshots,
+    historyBytes: await treeBytes(histories),
     dispatchFiles: dispatch.files,
     dispatchBytes: dispatch.bytes,
     ...(cleared === undefined ? {} : { cleared }),
   }
+}
+
+async function treeBytes(dirs: string[]): Promise<number> {
+  const sizes = await Promise.all(dirs.map(treeSize))
+  return sizes.reduce((sum, tree) => sum + tree.bytes, 0)
 }

@@ -17,7 +17,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { analyzeGraph, type GraphAnalysis } from '../../shared/graph.ts'
 import { checkName, normalizeName } from '../../shared/naming.ts'
 import type { NodeData, WorkflowDocument } from '../../shared/types.ts'
-import type { GraphListResponse } from '../../shared/wire/graph.ts'
+import type {
+  GraphListResponse,
+  GraphLoadRequest,
+  GraphLoadResponse,
+} from '../../shared/wire/graph.ts'
 import type { PlanBuildResponse } from '../../shared/wire/plan.ts'
 import type { T } from '../i18n.ts'
 import { recordSaved } from '../model/catalog.ts'
@@ -34,6 +38,7 @@ import {
   type Selection,
 } from '../model/editor.ts'
 import { placeMissing } from '../model/layout.ts'
+import { shareSame } from '../model/samePlain.ts'
 import {
   errorCode,
   errorMessage,
@@ -41,6 +46,7 @@ import {
   WorkflowLiteRpcError,
   withSession,
 } from '../rpc.ts'
+import type { SessionPick } from './sessionPick.ts'
 import { useRefresher } from './useRefresher.ts'
 import { useStable } from './useStable.ts'
 
@@ -74,7 +80,7 @@ export interface Workflow {
   redo(): void
   /** 一次连续输入结束：断开撤销合并。 */
   seal(): void
-  open(name: string): Promise<void>
+  open(name: string, target?: Pick<GraphLoadRequest, 'sourceKey' | 'view'>): Promise<boolean>
   /** 作废仍在路上的 `open` 读图（连点切图时避免旧图读完后挂载、卡住主线程）。不触发渲染。 */
   cancelOpen(): void
   create(): Promise<void>
@@ -86,6 +92,8 @@ export interface Workflow {
   retrySave(): void
   keepMine(): void
   refreshCatalog(): Promise<void>
+  /** 只更新当前来源的只读进度图，保留视口和仍在图上的选择。 */
+  refreshProgress(sourceKey: string): Promise<void>
   /** 预览计划；`cwd` = 执行时的工作区（计划里的工作区路径、任务描述路径按它写）。 */
   buildPlan(full: boolean, cwd?: string): Promise<PlanBuildResponse>
   /** 把待写的改动立刻存下去（「执行」之前：实例要拿磁盘上的那份做快照）。存不下去回 `false`。 */
@@ -123,6 +131,34 @@ function sameDocument(a: WorkflowDocument, b: WorkflowDocument): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+function loadedGraph(graph: GraphLoadResponse): Action {
+  return {
+    type: 'loaded',
+    name: graph.name,
+    doc: graph.document,
+    baseHash: graph.hash,
+    problems: graph.problems,
+    readOnly: graph.readonly === true,
+    sourceKey: graph.sourceKey,
+    view: graph.view,
+    progress: graph.progress,
+  }
+}
+
+function progressSource(state: EditorState): string | undefined {
+  return state.readOnly && state.view !== 'definition' ? state.sourceKey : undefined
+}
+
+function matchesProgress(state: EditorState, graph: GraphLoadResponse): boolean {
+  return (
+    graph.readonly === true &&
+    graph.view !== 'definition' &&
+    graph.name === state.name &&
+    graph.sourceKey !== undefined &&
+    graph.sourceKey === progressSource(state)
+  )
+}
+
 function conflictIds(error: unknown): string[] {
   if (!(error instanceof WorkflowLiteRpcError)) return []
   const ids = error.details.get('ids')
@@ -138,7 +174,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 export function useWorkflow(
   rpc: WorkflowLiteRpc,
   t: T,
-  prefer?: string,
+  prefer?: SessionPick | null,
   session?: string,
   cwd?: string,
 ): Workflow {
@@ -229,6 +265,7 @@ export function useWorkflow(
       try {
         const result = await rpc.call('graph/save', {
           name,
+          ...(current.sourceKey && { sourceKey: current.sourceKey }),
           document: current.doc,
           baseHash: current.baseHash,
           ...(force ? { force: true } : {}),
@@ -249,14 +286,28 @@ export function useWorkflow(
        */
       let nodeCount = current.doc.nodes.length
       try {
-        const disk = await rpc.call('graph/load', withSession({ name }, sessionRef.current))
+        const disk = await rpc.call(
+          'graph/load',
+          withSession({ name, sourceKey: current.sourceKey }, sessionRef.current),
+        )
         nodeCount = disk.document.nodes.length
         const now = stateRef.current
-        if (now.name === name && now.phase === 'ready' && now.doc !== null) {
+        if (
+          now.name === name &&
+          now.sourceKey === current.sourceKey &&
+          now.view === current.view &&
+          now.loadSeq === current.loadSeq &&
+          now.phase === 'ready' &&
+          now.doc !== null
+        ) {
           const adopt = now.rev === rev && !sameDocument(now.doc, disk.document)
           apply({
             type: 'refreshed',
             problems: disk.problems,
+            ...(now.rev === rev &&
+              matchesProgress(now, disk) && {
+                progress: shareSame(now.progress, disk.progress),
+              }),
             ...(adopt ? { doc: disk.document, baseHash: disk.hash } : {}),
           })
         }
@@ -346,17 +397,28 @@ export function useWorkflow(
   }, [])
 
   const open = useCallback(
-    async (name: string): Promise<void> => {
+    async (
+      name: string,
+      target?: Pick<GraphLoadRequest, 'sourceKey' | 'view'>,
+    ): Promise<boolean> => {
       loadTicket.current += 1
       const ticket = loadTicket.current
-      await flush()
-      if (ticket !== loadTicket.current) return
+      // 只读对照先核对来源再换画布；定义被删或标题已被别的任务使用时仍保留原图。
+      const keep = !!target?.sourceKey && stateRef.current.phase === 'ready'
+      if (keep) {
+        if (!(await flushSaved())) return false
+      } else await flush()
+      if (ticket !== loadTicket.current) return false
       setConflict(null)
       setExternal(false)
-      apply({ type: 'loading', name })
+      if (!keep) apply({ type: 'loading', name })
       try {
-        const loaded = await rpc.call('graph/load', withSession({ name }, sessionRef.current))
-        if (ticket !== loadTicket.current) return
+        const loaded = await rpc.call(
+          'graph/load',
+          withSession({ name, ...target }, sessionRef.current),
+        )
+        if (ticket !== loadTicket.current) return false
+        if (keep && isDirty(stateRef.current)) return false
         const blocking = loaded.problems.filter((problem) => problem.level === 'save')
         if (blocking.length > 0) {
           // 保存级破损 ⇒ 只读：留着原文给人看，不写盘。
@@ -367,30 +429,31 @@ export function useWorkflow(
             raw: loaded.raw ?? null,
             problems: loaded.problems,
           })
-          return
+          return false
         }
-        apply({
-          type: 'loaded',
-          name: loaded.name,
-          doc: loaded.document,
-          baseHash: loaded.hash,
-          problems: loaded.problems,
-        })
+        apply(loadedGraph(loaded))
         writeLast(loaded.name)
+        return true
       } catch (error) {
-        if (ticket !== loadTicket.current) return
+        if (ticket !== loadTicket.current) return false
+        if (keep) {
+          fail(error)
+          void refreshCatalog()
+          return false
+        }
         if (errorCode(error) === 'not_found') {
           // 被删或改名了：回到"没打开"，目录重拉一次。
           apply({ type: 'closed' })
           writeLast(null)
           fail(error)
           void refreshCatalog()
-          return
+          return false
         }
         apply({ type: 'broken', name, message: errorMessage(error), raw: null, problems: [] })
+        return false
       }
     },
-    [rpc, apply, flush, fail, refreshCatalog],
+    [rpc, apply, flush, flushSaved, fail, refreshCatalog],
   )
 
   const create = useCallback(async (): Promise<void> => {
@@ -460,7 +523,7 @@ export function useWorkflow(
 
   /** 丢掉本地状态，按磁盘上的重新来。 */
   const reload = useCallback((): void => {
-    const name = stateRef.current.name
+    const { name, sourceKey, view } = stateRef.current
     if (name === null) return
     if (timer.current !== null) clearTimeout(timer.current)
     timer.current = null
@@ -470,7 +533,7 @@ export function useWorkflow(
     setConflict(null)
     setExternal(false)
     void rpc
-      .call('graph/load', withSession({ name }, sessionRef.current))
+      .call('graph/load', withSession({ name, sourceKey, view }, sessionRef.current))
       .then((loaded) => {
         if (ticket !== loadTicket.current) return
         const blocking = loaded.problems.filter((problem) => problem.level === 'save')
@@ -484,14 +547,7 @@ export function useWorkflow(
           })
           return
         }
-        apply({
-          type: 'loaded',
-          name: loaded.name,
-          doc: loaded.document,
-          baseHash: loaded.hash,
-          problems: loaded.problems,
-          readOnly: loaded.readonly === true,
-        })
+        apply(loadedGraph(loaded))
       })
       .catch(fail)
   }, [rpc, apply, fail])
@@ -501,12 +557,13 @@ export function useWorkflow(
 
   const buildPlan = useCallback(
     async (full: boolean, cwd?: string): Promise<PlanBuildResponse> => {
-      const name = stateRef.current.name
+      const { name, sourceKey } = stateRef.current
       if (name === null) throw new Error(tRef.current('error.generic'))
       // 编译读的是磁盘：先把改动写下去，预览才是"现在这张图"的计划。
       await flush()
       return rpc.call('plan/build', {
         name,
+        ...(sourceKey && { sourceKey }),
         ...(full ? { full: true } : {}),
         ...(cwd === undefined ? {} : { cwd }),
       })
@@ -601,22 +658,31 @@ export function useWorkflow(
     void refreshCatalog()
   }, [refreshCatalog])
 
-  /** 进来时自动打开：这个会话上次看的那张还在就开它，否则上次（不分会话）那张，再否则最近改过的。 */
+  /** 工作区初开优先可编辑模板。原插件仍按会话、全局选择、最近更新依次恢复。 */
   const autoOpened = useRef(false)
   const preferred = useRef(prefer)
   useEffect(() => {
     if (autoOpened.current || catalog === null) return
     autoOpened.current = true
     if (stateRef.current.name !== null || catalog.workflows.length === 0) return
-    const named = (name: string | null | undefined) =>
-      name === null || name === undefined
-        ? undefined
-        : catalog.workflows.find((entry) => entry.name === name)
+    const pick = preferred.current
+    const previous = catalog.workflows.find((entry) =>
+      pick?.sourceKey ? entry.sourceKey === pick.sourceKey : entry.name === pick?.workflow,
+    )
+    const recent = [...catalog.workflows].sort((a, b) => b.updatedAt - a.updatedAt)
+    const last = readLast()
     const target =
-      named(preferred.current) ??
-      named(readLast()) ??
-      [...catalog.workflows].sort((a, b) => b.updatedAt - a.updatedAt)[0]
-    if (target !== undefined) void open(target.name)
+      previous ??
+      (cwdRef.current === undefined
+        ? (recent.find((entry) => entry.name === last) ?? recent[0])
+        : (recent.find((entry) => !entry.readonly && !entry.invalid) ??
+          (pick?.sourceKey ? undefined : recent[0])))
+    if (target === undefined) return
+    void open(target.name, {
+      ...(target.sourceKey && { sourceKey: target.sourceKey }),
+      ...(previous?.hasDefinition &&
+        pick?.view === 'definition' && { view: 'definition' as const }),
+    })
   }, [catalog, open])
 
   // 离开前冲掉：页面隐藏与卸载两条路都走（浏览器不保证 beforeunload 里发得出 RPC）。
@@ -631,42 +697,72 @@ export function useWorkflow(
     }
   }, [flush])
 
-  /**
-   * 窗口回到前台时看一眼磁盘（模型可能刚用工具改过这张图）。
-   * 本地干净 ⇒ 直接同步过来；本地有改动 ⇒ 只提示，由人决定。
-   */
+  // 窗口回到前台的检查和只读进度的轮询共用一条队。换图后旧队的响应作废。
+  const reader = useRefresher(
+    {
+      fetch: async (sourceKey: string | undefined) => {
+        const before = stateRef.current
+        const { name } = before
+        if (before.phase !== 'ready' || name === null || before.saving) return
+        if (sourceKey !== undefined && (progressSource(before) !== sourceKey || isDirty(before)))
+          return
+        const ticket = loadTicket.current
+        const disk = await rpc.call(
+          'graph/load',
+          withSession({ name, sourceKey: before.sourceKey, view: before.view }, sessionRef.current),
+        )
+        return { before, ticket, disk }
+      },
+      apply: (result, sourceKey) => {
+        if (!result) return
+        const { before, ticket, disk } = result
+        const now = stateRef.current
+        if (
+          ticket !== loadTicket.current ||
+          now.name !== before.name ||
+          now.sourceKey !== before.sourceKey ||
+          now.view !== before.view ||
+          now.loadSeq !== before.loadSeq ||
+          now.phase !== 'ready' ||
+          now.saving ||
+          disk.problems.some((problem) => problem.level === 'save')
+        )
+          return
+        let doc = disk.document
+        let progress = now.progress
+        if (sourceKey !== undefined) {
+          // 只读图的哈希为空。复审可能只变更轮次和连线，文档与进度分开比对。
+          if (!matchesProgress(now, disk)) return
+          doc = shareSame(now.doc, doc)
+          progress = shareSame(now.progress, disk.progress)
+          if (doc === now.doc && progress === now.progress) return
+        } else if (disk.hash === now.baseHash) return
+        if (isDirty(now) || now.rev !== before.rev) {
+          if (sourceKey === undefined) setExternal(true)
+          return
+        }
+        apply({
+          type: 'refreshed',
+          problems: shareSame(now.problems, disk.problems),
+          progress,
+          doc: doc === now.doc ? undefined : doc,
+          baseHash: disk.hash,
+          external: true,
+        })
+        if (sourceKey === undefined) notify(tRef.current('banner.synced'))
+      },
+      fail: () => {
+        // 被删/改名了也不在这里改状态——下一次操作会撞上 not_found。
+      },
+    },
+    [rpc, state.loadSeq, apply, notify],
+  )
+  const refreshProgress = useCallback((sourceKey: string) => reader.run(sourceKey), [reader])
   useEffect(() => {
-    const onFocus = (): void => {
-      const before = stateRef.current
-      if (before.phase !== 'ready' || before.name === null || before.saving) return
-      const { name, rev } = before
-      void rpc
-        .call('graph/load', withSession({ name }, sessionRef.current))
-        .then((disk) => {
-          const now = stateRef.current
-          if (now.name !== name || now.phase !== 'ready' || now.saving) return
-          if (disk.hash === now.baseHash) return
-          if (disk.problems.some((problem) => problem.level === 'save')) return
-          if (isDirty(now) || now.rev !== rev) {
-            setExternal(true)
-            return
-          }
-          apply({
-            type: 'refreshed',
-            problems: disk.problems,
-            doc: disk.document,
-            baseHash: disk.hash,
-            external: true,
-          })
-          notify(tRef.current('banner.synced'))
-        })
-        .catch(() => {
-          // 被删/改名了也不在这里改状态——下一次操作会撞上 not_found。
-        })
-    }
+    const onFocus = (): void => void reader.run(progressSource(stateRef.current))
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
-  }, [rpc, apply, notify])
+  }, [reader])
 
   // 图分析只看结构：打字改提示词时沿用上一份（见 model/docShape.ts）。
   const shape = useStable(state.doc, sameStructure)
@@ -714,6 +810,7 @@ export function useWorkflow(
     retrySave,
     keepMine,
     refreshCatalog,
+    refreshProgress,
     buildPlan,
     flush: flushSaved,
     loadTemplate,

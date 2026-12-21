@@ -1,0 +1,155 @@
+.picker[open] {
+  width: min(712px, 94vw);
+  max-height: 92vh;
+  overflow: auto;
+}
+.task,
+.shortcuts,
+.columns h3,
+.queue li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.task,
+.shortcuts {
+  margin-inline: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  gap: 12px;
+}
+.task select {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 9px;
+  color: var(--ink);
+  background: var(--soft);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.task option {
+  background: var(--panel);
+}
+.shortcuts {
+  flex-wrap: wrap;
+  margin-top: 11px;
+}
+.picker .shortcuts button {
+  gap: 4px;
+  color: var(--accent);
+  background: var(--tint);
+  padding: 5px 10px;
+  border-radius: 16px;
+  font-weight: 550;
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  margin: 16px 20px 0;
+  height: clamp(180px, 47vh, 370px);
+  min-height: 154px;
+}
+.columns section {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  overflow: hidden;
+}
+.columns h3 {
+  justify-content: space-between;
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--wash);
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+  font-weight: 600;
+}
+.columns h3 span {
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.catalog,
+.queue {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  margin: 0;
+}
+.picker .catalog button {
+  width: 100%;
+  padding: 10px;
+  gap: 9px;
+  text-align: left;
+  white-space: normal;
+}
+.catalog button svg {
+  flex: none;
+  color: var(--accent);
+}
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.code {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.queue li {
+  padding: 6px 2px 6px 7px;
+}
+.queue li + li {
+  border-top: 1px solid var(--hairline);
+}
+.index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12px;
+}
+.queue .code {
+  margin-right: 2px;
+}
+.queue button {
+  flex: none;
+}
+.empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  color: var(--muted);
+}
+.picker footer p {
+  margin-right: auto;
+  font-size: 12px;
+  padding: 0;
+}
+@media (max-width: 540px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    min-height: 280px;
+  }
+  .picker footer {
+    flex-wrap: wrap;
+  }
+  .picker footer p {
+    flex-basis: 100%;
+  }
+}

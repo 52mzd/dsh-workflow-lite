@@ -1,128 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
-const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
-const desktop = fileURLToPath(new URL('../', import.meta.url))
-
-// Exercise the actual bundled JSONL program with no global packages, system
-// profiles, remote model, inherited credentials or server port.
-async function fixture(run) {
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'workflow desktop ')))
-  const dir = (name) => {
-    const path = join(tmp, name)
-    mkdirSync(path, { recursive: true })
-    return path
-  }
-  const home = dir('home'),
-    data = dir('data'),
-    root = dir('我的项目'),
-    other = dir('unrelated')
-  const outfile = join(tmp, 'workflow.mjs')
-  let processHost
-  try {
-    await build({
-      absWorkingDir: desktop,
-      entryPoints: ['workflow-host/main.ts'],
-      outfile,
-      platform: 'node',
-      bundle: true,
-      format: 'esm',
-      alias: Object.fromEntries(
-        ['yaml', 'fflate', 'pathe'].map((k) => [k, join(desktop, 'node_modules', k)]),
-      ),
-      banner: {
-        js: 'import {createRequire as __cr} from "node:module";const require=__cr(import.meta.url);',
-      },
-    })
-    cpSync(join(desktop, '../package.json'), join(tmp, 'package.json'))
-    cpSync(join(desktop, '../skills'), join(tmp, 'skills'), { recursive: true })
-    const events = []
-    const context = { root, roots: [root], sessions: [] }
-    async function restart() {
-      if (processHost) await processHost.stop()
-      const child = spawn(process.execPath, [outfile], {
-        cwd: data,
-        env: {
-          HOME: home,
-          USERPROFILE: home,
-          WF_DATA_DIR: data,
-          DSH_HOME: join(home, '.dsh'),
-          CODEX_HOME: join(home, '.codex'),
-          PATH: process.env.PATH,
-          SystemRoot: process.env.SystemRoot,
-        },
-      })
-      const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
-      let id = 0,
-        diagnostics = ''
-      child.stderr.on('data', (chunk) => {
-        diagnostics += chunk
-      })
-      const ended = once(child, 'close')
-      processHost = {
-        async request(fields) {
-          child.stdin.write(JSON.stringify({ ...context, ...fields, id: ++id }) + '\n')
-          while (true) {
-            const { done, value } = await lines.next()
-            assert(!done, diagnostics || 'host exited')
-            const result = JSON.parse(value)
-            if (result.event) {
-              events.push(result)
-              continue
-            }
-            assert.equal(result.id, id)
-            if (result.error) throw new Error(result.error)
-            return result.result
-          }
-        },
-        async stop() {
-          child.stdin.end()
-          const [code] = await ended
-          assert.equal(code, 0, diagnostics)
-        },
-      }
-    }
-    await restart()
-    const request = (fields) => processHost.request(fields)
-    const rpc = async (target, args = {}) => {
-      const reply = await request({ method: 'rpc', target, args })
-      if (!reply.ok) throw new Error(reply.error.message)
-      return reply.value
-    }
-    const graph = async (name, nodes = [], settings = { runState: true }) => {
-      await rpc('graph/create', { name })
-      const previous = await rpc('graph/load', { name })
-      const document = {
-        nodes: [{ id: 'work', data: { prompt: '用铅笔写下今天的计划。' } }, ...nodes],
-        edges: [],
-        settings,
-      }
-      await rpc('graph/save', { name, baseHash: previous.hash, document })
-    }
-    await run({ dir, root, other, context, events, request, rpc, graph, restart })
-  } finally {
-    try {
-      await processHost?.stop()
-    } finally {
-      rmSync(tmp, { recursive: true, force: true })
-    }
-  }
-}
+import { fixture, test } from './fixture.mjs'
 
 test('upstream graph, skills, versions, memory, ZIP and settings survive a host restart', () =>
   fixture(async ({ dir, root, rpc, graph, restart }) => {
@@ -167,6 +46,15 @@ test('launch saves a real instance, compiles answers and reads back shared state
       { id: 'target', type: 'wfInput', data: { question: '目的地？', required: true } },
     ])
     const args = { session: 'desktop', workflow: 'daily', cwd: root }
+    const preview = await rpc('plan/build', { name: 'daily', cwd: root })
+    assert.match(preview.plan, /用铅笔/)
+    assert.match(preview.plan, /\.workflow-lite\/runs\/\{instance\}\/state\.yaml/)
+    assert(!preview.plan.includes('workflow_lite'))
+    const archive = await rpc('plan/build', { name: 'daily', cwd: root, full: true })
+    assert.match(archive.plan, /用铅笔/)
+    assert(!archive.plan.includes('workflow_lite'))
+    assert(!archive.plan.includes('已建立的实例'))
+    assert.equal((await rpc('run/list')).instances.length, 0)
     await assert.rejects(rpc('run/start', args))
     args.answers = { target: '昆明' }
     const { instance, prompt } = await rpc('run/start', args)
@@ -179,7 +67,8 @@ test('launch saves a real instance, compiles answers and reads back shared state
     const plan = await request({ method: 'launch', args: { instance: id } })
     assert.equal(plan.prompt, prompt)
     assert.equal(plan.root, root)
-    await rpc('run/bind', { id, session: 'managed' })
+    await assert.rejects(rpc('run/bind', { id, session: 'rejected', expectedSession: 'stale' }))
+    await rpc('run/bind', { id, session: 'managed', expectedSession: 'desktop' })
     const edit = await rpc('run/load', { id })
     edit.document.nodes.find((node) => node.id === 'work').data.prompt = '画布刚编辑过的提示词'
     const saved = await rpc('run/save', {
@@ -223,6 +112,48 @@ test('launch saves a real instance, compiles answers and reads back shared state
     )
   }))
 
+test('client replies update the instance without inventing step progress or losing explicit state', () =>
+  fixture(async ({ root, other, context, rpc, graph, request }) => {
+    await graph('flow')
+    const { instance } = await rpc('run/start', { session: 'one', workflow: 'flow', cwd: root })
+    const id = instance.id
+    const event = (event, extra = {}) =>
+      request({ method: 'lifecycle', args: { instance: id, event, session: 'one', ...extra } })
+    await assert.rejects(event('started', { session: 'another' }), /会话/)
+    context.roots.push(other)
+    await assert.rejects(
+      request({ method: 'lifecycle', root: other, args: { instance: id, event: 'started' } }),
+      /工作区/,
+    )
+    assert.equal((await event('started')).status, 'running')
+    assert.equal((await event('started')).status, 'running')
+    assert.equal((await event('returned')).status, 'waiting')
+    const { state } = await rpc('run/load', { id })
+    assert.equal(state.status, 'waiting')
+    assert.equal(state.nodes.work.status, 'pending')
+    assert.equal(state.log.filter((line) => line.event === 'start').length, 1)
+    assert.match(JSON.stringify(state.log), /客户端已返回/)
+    for (const status of ['cancelled', 'failed']) {
+      assert.equal((await event(status)).status, status)
+      assert.equal((await event('returned')).status, status)
+      assert.equal((await event('started')).status, status)
+      await assert.rejects(event('resumed', { session: 'another' }), /会话/)
+      assert.equal((await event('resumed')).status, 'running')
+    }
+    await event('started')
+    await request({
+      method: 'state',
+      args: { instance: id, patch: { status: 'done', note: '结果已经核实' } },
+    })
+    const finished = readFileSync(instance.statePath, 'utf8')
+    for (const e of ['returned', 'cancelled', 'failed', 'resumed'])
+      assert.equal((await event(e)).status, 'done')
+    assert.equal(readFileSync(instance.statePath, 'utf8'), finished)
+    writeFileSync(instance.statePath, 'invalid: [')
+    await assert.rejects(event('returned'), /状态/)
+    assert.equal(readFileSync(instance.statePath, 'utf8'), 'invalid: [')
+  }))
+
 test('trigger dispatches a scoped plan with an instance linked to SQLite fire history', () =>
   fixture(async ({ root, other, context, events, rpc, graph }) => {
     const card = (id, launch) => ({
@@ -232,6 +163,7 @@ test('trigger dispatches a scoped plan with an instance linked to SQLite fire hi
     })
     await graph('jobs', [
       card('new', { model: { provider: 'dsh', model: 'dsh' } }),
+      card('default', {}),
       card('fixed', { session: 'fixed', sessionId: 'existing' }),
     ])
     const cmd = {
@@ -259,6 +191,11 @@ test('trigger dispatches a scoped plan with an instance linked to SQLite fire hi
     assert.equal(event.instance, fresh.instance)
     const { fires } = await rpc('trigger/of-instance', { instance: fresh.instance })
     assert.equal(fires[0].id, fresh.id)
+    const standard = await fire('default')
+    assert.equal(standard.outcome, 'sent')
+    const selected = events.shift()
+    assert.equal(selected.instance, standard.instance)
+    assert.equal(selected.host, undefined)
     assert.equal((await fire('fixed')).outcome, 'failed')
     assert.equal(events.length, 0)
     context.sessions = [{ id: 'existing', cwd: root, host: 'codex' }]
@@ -273,6 +210,12 @@ test('SpecRune projects follow the registry and unauthorized launches never reac
     writeFileSync(join(task, 'workflow.md'), '## 1. 准备\n### 1.1 读需求\n')
     const followed = (await rpc('graph/list')).workflows.find((entry) => entry.readonly)
     assert(followed)
+    assert.equal(followed.sourceRef, '.specrune/tasks/demo')
+    context.roots.push(other)
+    context.root = other
+    assert(!(await rpc('graph/list')).workflows.some((entry) => entry.readonly))
+    context.root = root
+    context.roots = [root]
     await assert.rejects(rpc('run/start', { session: 'new', workflow: followed.name, cwd: root }))
     await graph('safe')
     await assert.rejects(rpc('run/start', { session: 'new', workflow: 'safe', cwd: other }))
@@ -303,28 +246,35 @@ test('the newest managed task owns follow, isolated from other workspaces and st
       cwd: root,
       host: 'codex',
       task: 'demo',
+      controlledTask: 'demo',
       updated: 1,
       running: true,
       steps: ['1.1', '2.1'],
     }
     context.sessions = [session]
     const workflow = (await rpc('graph/list')).workflows.find((entry) => entry.readonly).name
+    const { sourceKey } = await rpc('graph/load', { name: workflow })
     const row = (await rpc('run/list')).instances.find((item) => item.workflow === workflow)
     assert.equal(row.session, 'abc')
     const { document } = await rpc('run/load', { id: row.id })
-    assert.match(JSON.stringify(document), /Implement/)
-    assert.match(JSON.stringify(document), /Read/)
-    await rpc('follow/control', { action: 'pause', workflow })
+    const step = (id) => document.nodes.find((n) => n.id === id).data
+    assert.equal(step('2.1').label, '2.1 实现')
+    assert.equal(step('2.1').description, '按计划动手改')
+    assert.match(step('2.1').prompt, /Implement/)
+    assert.equal(step('1.1').label, '1.1 Read')
+    await rpc('follow/control', { action: 'pause', workflow, sourceKey })
     assert.equal(events.shift().event, 'stop')
     session.running = false
     const next = { ...session, updated: 2, steps: ['2.2'], host: 'dsh', id: 'def' }
     context.sessions = [session, next]
-    await rpc('follow/control', { action: 'resume', workflow })
+    await rpc('follow/control', { action: 'resume', workflow, sourceKey })
     const event = events.shift()
     assert.equal(event.event, 'resume')
     assert.equal(event.session, 'def')
     assert.equal(event.host, 'dsh')
     context.sessions = []
-    await assert.rejects(rpc('follow/control', { action: 'resume', workflow, session: 'def' }))
+    await assert.rejects(
+      rpc('follow/control', { action: 'resume', workflow, sourceKey, session: 'def' }),
+    )
     assert.equal(events.length, 0)
   }))

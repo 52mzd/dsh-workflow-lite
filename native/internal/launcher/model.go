@@ -1,0 +1,89 @@
+//go:build windows || (darwin && !ios) || (linux && !android)
+
+package launcher
+
+import "github.com/nsgo-dev/nsgo/core"
+
+// Project contains display-safe, immutable evidence only. No prompts,
+// transcripts, filesystem handles or approval tokens belong in this model.
+type Project struct {
+	Root, Name            string
+	Task, Ref, Generation string
+	Host                  string // codex, dsh or both
+	Status                string // chat, running, waiting, completed, idle, active, offline, uninitialized, loading
+	Temporary             bool   // discovered activity, no workspace access
+	Managed, Paused       bool
+	Phase                 string // localized handoff stage
+	Round                 int
+	JobID                 string // binds controls to this managed job only
+	Issue                 string
+	Updated               int64  // Unix milliseconds
+	Current               string // Step ID
+	Steps                 []Step
+	Edges                 []Edge
+	Recent                []Step // chronological observations, may contain repeats
+}
+
+type Step struct {
+	ID, Title, Status string
+}
+type Edge struct {
+	From, To string
+	Taken    bool
+}
+
+// The empty value keeps existing monitor preferences on the original skin.
+type Skin string
+
+const (
+	SkinOriginal Skin = ""
+	SkinArc      Skin = "arc"
+	SkinDesktop  Skin = "arc-desktop"
+)
+
+func (s Skin) Valid() bool {
+	return s == SkinOriginal || s == SkinArc || s == SkinDesktop
+}
+
+type State struct {
+	Skin           Skin
+	CanDesktop     bool      // workspace available for an interactive transparent overlay
+	Projects       []Project // active projects only
+	RegisteredOnly bool
+	Selected       int
+	Page           string // compact, list, graph, settings
+	Desktop        bool   // user prefers the desktop layer
+	CanLevel       bool
+	Notice         string
+	Waiting        string // short label for an actionable request in this app
+}
+
+func (s State) displaySkin() Skin {
+	if !s.Skin.Valid() {
+		return SkinOriginal
+	}
+	if s.Skin == SkinDesktop && !s.CanDesktop {
+		return SkinArc
+	}
+	return s.Skin
+}
+
+func (s State) Current() Project {
+	if s.Selected >= 0 && s.Selected < len(s.Projects) {
+		return s.Projects[s.Selected]
+	}
+	return Project{}
+}
+
+// Action targets the visible project path, or the job ID for pause/resume/return.
+// Window commands have no target.
+type Action func(command, target string)
+
+type View struct {
+	State func() State
+	Act   Action
+	Drag  func(core.Node) core.Node
+	Drop  func([]string)
+
+	placement *placement
+}

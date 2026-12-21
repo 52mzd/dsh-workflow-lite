@@ -52,7 +52,7 @@ export const ShowStep = memo(function ShowStep(props: {
   from: EnterOffset | undefined
   onHover(hover: ShowHover): void
   onStep(id: string, anchor: HTMLElement): void
-  onStatus(id: string, anchor: Element): void
+  onStatus: ((id: string, anchor: Element) => void) | undefined
 }): React.JSX.Element {
   const { t, step, node, state, tail } = props
   const marks = step.marks
@@ -86,9 +86,10 @@ export const ShowStep = memo(function ShowStep(props: {
       <FadeRing ring={ringOf(state?.status)} className={face.ring} />
       <FadeRing ring={state?.mark} className={face.markRing} />
       <span className={css.num} data-testid="wl-show-step-num">
+        {/* WebKit 不支持用 CSS 的 d 属性画路径。两种角片都用 SVG 坐标，换主题时切换显示。 */}
         <svg className={css.numShape} aria-hidden="true">
-          <path className={css.numFill} />
-          <path className={css.numEdge} />
+          <path className={css.numRound} d="M4.9,-20 V10.9 A9.1,9.1 0 0 0 14,20 H1000 V-20 Z" />
+          <path className={css.numSquare} d="M4.9,-20 V20 H1000 V-20 Z" />
         </svg>
         {step.num}
       </span>
@@ -99,7 +100,7 @@ export const ShowStep = memo(function ShowStep(props: {
         </>
       )}
       <div className={cx(face.head, css.stepHead)}>
-        <StepMark look={look} />
+        <StepMark look={look} className={css.stepMark} />
         {/* 名字被省略时不另弹提示：悬停弹出的短卡里写全。 */}
         <span className={face.title}>{labelOf(node.id, node.data.label)}</span>
         {state !== undefined && (
@@ -111,7 +112,7 @@ export const ShowStep = memo(function ShowStep(props: {
             edited={state.edited}
             place="dot"
             testId="wl-show-status"
-            onOpen={(anchor) => props.onStatus(step.id, anchor)}
+            onOpen={props.onStatus && ((anchor) => props.onStatus?.(step.id, anchor))}
           />
         )}
       </div>

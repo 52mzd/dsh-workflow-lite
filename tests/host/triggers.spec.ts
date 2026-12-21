@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunService } from '../../src/host/runs/service.ts'
 import { DATABASE_FILE, PluginDatabase } from '../../src/host/store/database.ts'
 import { assetsDir } from '../../src/host/store/paths.ts'
@@ -19,6 +19,7 @@ import { createWorkflowLiteHandler } from '../../src/host/tool/tool.ts'
 import type { FinishedRun, RunWatch } from '../../src/host/triggers/after.ts'
 import { cardDataDir, cardDir, cardSecretsDir } from '../../src/host/triggers/cardDirs.ts'
 import { createFireClaims } from '../../src/host/triggers/claims.ts'
+import { FireLog } from '../../src/host/triggers/fireLog.ts'
 import {
   createTriggerGraphs,
   followWorkflows,
@@ -979,6 +980,90 @@ describe('模型触发工具、全部暂停、接续触发与总表', () => {
     await triggers.tick()
     expect(sent).toHaveLength(1)
     expect(sent[0]?.text).toContain('工作流「assemble」的实例 r-fail')
+  })
+
+  it.each(['list', 'all'])(
+    'trigger/%s 排队发送时，最近记录、连续失败和队列来自同一次读取',
+    async (scope) => {
+      const triggers = await ready({ launch: { overlap: 'queue' } })
+      const workflow = workflowKey('patrol')
+      const id = 'f-20261219-181000-abcd'
+      await store.record(workflow, {
+        record: {
+          id,
+          workflow,
+          node: 'tick',
+          name: '巡检',
+          channel: 'schedule',
+          at: clock,
+          outcome: 'queued',
+        },
+        note: '排队',
+      })
+      store.runs.updateOne(workflow, 'tick', (run) => {
+        run.failures = 1
+      })
+
+      // 首次取到其中一份数据后，只要列表让出执行权，就让排队成功和清零同时落盘。
+      const log = new FireLog(database)
+      const release = () =>
+        store.runs.updateOne(workflow, 'tick', (run) => {
+          log.release(id, 'sent', { session: 's2' }, clock)
+          delete run.failures
+          run.lastFire = id
+        })
+      const readRuns = store.runs.all.bind(store.runs)
+      const readLast = store.lastAll.bind(store)
+      if (scope === 'list') {
+        vi.spyOn(store.runs, 'all').mockImplementationOnce(() => {
+          queueMicrotask(release)
+          return readRuns()
+        })
+      } else {
+        vi.spyOn(store, 'lastAll').mockImplementationOnce(() => {
+          queueMicrotask(release)
+          return readLast()
+        })
+      }
+      const read = async () =>
+        scope === 'list'
+          ? (await triggers.list('patrol')).triggers[0]
+          : (await triggers.all()).triggers[0]?.view
+      const view = await read()
+      expect(view?.last?.id).toBe(id)
+      const queued = view?.last?.outcome === 'queued'
+      expect(view?.failures).toBe(queued ? 1 : undefined)
+      expect(view?.queued).toBe(queued ? 1 : undefined)
+      const after = await read()
+      expect(after?.last?.outcome).toBe('sent')
+      expect(after?.failures).toBeUndefined()
+      expect(after?.queued).toBeUndefined()
+    },
+  )
+
+  it('列表每张图只读一次，单图只查本图卡片的历史，总表按批查询', async () => {
+    await saveGraph('patrol')
+    await saveGraph('alpha')
+    const triggers = service()
+    const load = vi.spyOn(repository, 'load')
+    const recent = vi.spyOn(store, 'last')
+    const failure = vi.spyOn(store, 'lastFailure')
+    const recentAll = vi.spyOn(store, 'lastAll')
+    const failureAll = vi.spyOn(store, 'lastFailureAll')
+    await triggers.list('patrol')
+    expect(load.mock.calls.map(([name]) => name).sort()).toEqual(['alpha', 'patrol'])
+    expect(recent.mock.calls).toEqual([[workflowKey('patrol'), 'tick']])
+    expect(failure.mock.calls).toEqual(recent.mock.calls)
+    expect(recentAll).not.toHaveBeenCalled()
+    expect(failureAll).not.toHaveBeenCalled()
+
+    load.mockClear()
+    await triggers.all()
+    expect(load.mock.calls.map(([name]) => name).sort()).toEqual(['alpha', 'patrol'])
+    expect(recent).toHaveBeenCalledTimes(1)
+    expect(failure).toHaveBeenCalledTimes(1)
+    expect(recentAll).toHaveBeenCalledTimes(1)
+    expect(failureAll).toHaveBeenCalledTimes(1)
   })
 
   it('「触发」页总表排序与 wakeOnGraphWrites 存图唤醒', async () => {

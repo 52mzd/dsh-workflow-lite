@@ -1,10 +1,12 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from '../shell'
 export type HostStatus = {
   host: 'codex' | 'pi' | 'opencode' | 'claude'
   scope: string
   manageable: boolean
   dir: string
   installed: boolean
+  incomplete?: boolean
+  hookPlugin?: 'legacy' | 'ready' | 'repair' | 'missing'
   error?: string
 }
 export type ResponseData = {

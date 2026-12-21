@@ -12,7 +12,7 @@ import type { Workflow } from '../../../app/useWorkflow.ts'
 import { cardRect } from '../../../model/canvasGeometry.ts'
 import { findNode } from '../../../model/editor.ts'
 import { NODE_H, NODE_W, tidy } from '../../../model/layout.ts'
-import { AUTO_FIT, fitPadding, useCanvasGeometry } from '../../canvas/hooks/useCanvasGeometry.ts'
+import { initialFit, useCanvasGeometry, useFitSmall } from '../../canvas/hooks/useCanvasGeometry.ts'
 import { expectCanvasMove } from '../../motion/canvasMoving.ts'
 import { REDUCED } from '../../motion/shared.ts'
 import { GAP } from './geometry.ts'
@@ -52,6 +52,7 @@ export function useViewport({
   relayout(): void
 } {
   const { fitDoc, sizeOf, sizes, store } = useCanvasGeometry()
+  const fitSmall = useFitSmall()
   const focusCanvas = useCallback((): void => {
     rootRef.current?.querySelector<HTMLElement>('[data-testid="wl-canvas"]')?.focus()
   }, [])
@@ -60,13 +61,15 @@ export function useViewport({
     (options: { duration?: number; auto?: boolean } = {}): void => {
       const doc = docRef.current
       if (doc === null) return
+      const { minZoom, maxZoom, padding } = initialFit(doc, insetsRef.current, fitSmall)
       fitDoc(doc, {
         duration: options.duration ?? 320,
-        ...(options.auto === true ? AUTO_FIT : { maxZoom: AUTO_FIT.maxZoom }),
-        padding: fitPadding(insetsRef.current),
+        ...(options.auto === true ? { minZoom } : {}),
+        maxZoom,
+        padding,
       })
     },
-    [fitDoc],
+    [fitDoc, fitSmall],
   )
 
   /** 等新坐标渲染并量完尺寸再看全图。 */

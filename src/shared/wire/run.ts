@@ -26,8 +26,10 @@ export interface RunListResponse {
  */
 export interface RunLatestRequest {
   workflow: string
-  /** 最多 {@link RUN_STAT_MAX} 项；`value` 是模板里这一项的路径原文。 */
-  targets: { node: string; value: string }[]
+  /** 打开画布时的只读来源身份。 */
+  sourceKey?: string
+  /** 最多 {@link RUN_STAT_MAX} 项；桌面端标记文件夹，避免路径原文与文件占位符重名。 */
+  targets: { node: string; value: string; kind?: 'folder' }[]
   /**
    * 调用方所在会话（可选）：派生图现场建实例时用它的触发集合，否则只能画 phase 第一步。
    * 文件图忽略。

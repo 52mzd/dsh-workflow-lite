@@ -7,8 +7,9 @@
  * @module @xiaoso/dsh-workflow-lite/client/ui/shell/workflowView/useWhere
  */
 
-import { useMemo } from 'react'
+import { useContext, useMemo } from 'react'
 import type { Desktop } from '../../../app/desktop.ts'
+import { EmbeddedViewContext } from '../../../app/embeddedView.ts'
 import { createHostAccess, type HostAccess } from '../../../app/host.ts'
 import { type RunWorkspace, useRunWorkspace } from '../../../app/runWorkspace.ts'
 import { type SessionBridge, type SessionRow, useSessionRows } from '../../../app/sessions.ts'
@@ -38,7 +39,8 @@ export function useWhere(input: {
   const { place, rpc, sessions, desktop, workflow } = input
   const session = placeSession(place)
   const sessionRows = useSessionRows(sessions)
-  const workspace = useRunWorkspace({ place, rows: sessionRows, workflow })
+  const local = useRunWorkspace({ place, rows: sessionRows, workflow })
+  const workspace = useContext(EmbeddedViewContext)?.workspace ?? local
   const cwd = workspace.cwd
   const host = useMemo(
     () => createHostAccess(rpc, { cwd, session, desktop }),

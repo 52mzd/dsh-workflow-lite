@@ -88,6 +88,8 @@ export function ResourceItems(props: {
   written: boolean
   /** 产出根目录（还没换实例 id；写在工作区根时为 `undefined`）。 */
   root: string | undefined
+  /** 只替换显示位置，查重、编辑和保存都用原值。 */
+  locate?(item: ResourceItem): string | undefined
   /** 改内容：整份换掉。一次改动 = 一条撤销步。 */
   onChange(items: ResourceItem[]): void
   /** 预设的规矩（内容固定、每项的默认说明）；普通资源不给。 */
@@ -137,6 +139,7 @@ export function ResourceItems(props: {
               key={rows.keys[index]}
               t={t}
               item={item}
+              location={props.locate?.(item)}
               duplicate={
                 item.value.trim() !== '' &&
                 items.findIndex((other) => sameItem(other, item)) !== index
@@ -249,6 +252,7 @@ export function ResourceItems(props: {
           t={t}
           kind={editingItem?.kind ?? ('kind' in editing ? editing.kind : 'file')}
           initial={editingItem}
+          locate={props.locate}
           owner={props.owner}
           host={props.host}
           written={props.written}
@@ -283,6 +287,7 @@ export function ResourceItems(props: {
 function ItemRow(props: {
   t: T
   item: ResourceItem
+  location: string | undefined
   duplicate: boolean
   written: boolean
   root: string | undefined
@@ -295,7 +300,11 @@ function ItemRow(props: {
   const { t, item } = props
   const name = itemName(item)
   const blank = name === ''
-  const where = itemLocation(item, props.root, props.written)
+  const where =
+    props.location === undefined
+      ? itemLocation(item, props.root, props.written)
+      : { text: props.location, mono: true }
+  const tip = props.location ?? item.value.trim()
   const own = item.note?.trim() ?? ''
   const fallback = props.note?.fallback.trim()
   const custom = own !== '' && own !== fallback
@@ -312,7 +321,7 @@ function ItemRow(props: {
       <button
         type="button"
         className={css.rowMain}
-        data-wl-tip={item.value.trim() === '' ? undefined : item.value.trim()}
+        data-wl-tip={tip === '' ? undefined : tip}
         onClick={props.onOpen}
       >
         <span className={css.rowIcon} data-kind={item.kind}>

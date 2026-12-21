@@ -326,9 +326,13 @@ export class RunReader {
   async latest(
     workflow: string,
     targets: readonly { node: string; value: string }[],
+    workspace?: string,
   ): Promise<RunLatestResponse> {
     const records = (await this.core.store.read()).instances
-      .filter((record) => record.workflow === workflow)
+      .filter(
+        (record) =>
+          record.workflow === workflow && (workspace === undefined || record.cwd === workspace),
+      )
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, RUN_LATEST_SCAN)
     const located = await Promise.all(

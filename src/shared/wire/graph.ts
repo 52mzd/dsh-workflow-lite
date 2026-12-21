@@ -5,6 +5,7 @@
  */
 
 import type { MemoryVersionEntry } from '../memoryLib.ts'
+import type { NodeStatus } from '../runState.ts'
 import type { TagColor } from '../tags.ts'
 import type {
   ListResult,
@@ -44,17 +45,33 @@ export interface GraphListResponse extends ListResult {
   }
 }
 
+/** 只读来源可提供完整定义，进度与定义共用同一来源。 */
+export type GraphView = 'progress' | 'definition'
+
 /** `graph/load` —— 打开一张图。 */
 export interface GraphLoadRequest {
   name: string
+  view?: GraphView
+  /** 隐式刷新沿用已打开的来源，防止同名换图。 */
+  sourceKey?: string
   /**
    * 调用方所在会话（可选）：派生图在实例还没建时（重启后首次打开）用它的触发集合现场生成，
    * 否则只能画 phase 第一步。文件图忽略。
    */
   session?: string
 }
+/** 只读图的实时进度，与本次返回的图对应，不含会话内容。 */
+export interface GraphProgress {
+  nodes: Record<string, { status: NodeStatus; round: number }>
+  taken: string[]
+}
 export interface GraphLoadResponse {
   name: string
+  progress?: GraphProgress
+  /** 可切换的只读视图。缺省沿用原来的单一视图。 */
+  view?: GraphView
+  /** 只读来源提供的稳定身份，独立于可变的图名。 */
+  sourceKey?: string
   document: WorkflowDocument
   /** 加载时的内容哈希——保存时要拿它做写前比对。 */
   hash: string
@@ -74,6 +91,7 @@ export interface GraphLoadResponse {
 /** `graph/save` —— 写回。**整文件重写 + 写前哈希比对 + 字段级合并。** */
 export interface GraphSaveRequest {
   name: string
+  sourceKey?: string
   document: WorkflowDocument
   /** 加载时拿到的哈希。null = 新建后首次写。 */
   baseHash: string | null

@@ -54,7 +54,7 @@ import type { Box, ShowLayout, ShowLine, ShowPick, ShowView } from '../../model/
 import { cachedShowLayout } from '../../model/showLayoutCache.ts'
 import { type ShowLegendKey, showLegendKeys } from '../../model/showLegend.ts'
 import type { RunDecor } from '../canvas/Canvas.tsx'
-import { fitPadding } from '../canvas/hooks/useCanvasGeometry.ts'
+import { fitPadding, matchesFit } from '../canvas/hooks/useCanvasGeometry.ts'
 import { useCullRegion } from '../canvas/hooks/useCulling.ts'
 import {
   CLICK_SLOP,
@@ -138,6 +138,8 @@ export interface ShowCanvasProps {
   pick: ShowPick
   /** 换了一份图（打开 / 重新加载 / 换实例）就变：重新看全图。 */
   loadKey: string
+  /** 实例在同一张图上追加步骤时，保持「看全图」的视角。 */
+  followGrowth?: boolean
   /** 看全图时四周要让开的浮层宽度。 */
   insets: { left: number; right: number }
   /** 实例视图：步骤状态、走过的线、文件在不在、改状态的菜单。 */
@@ -472,9 +474,14 @@ const ShowCanvasInner = memo(function ShowCanvasInner(props: ShowCanvasProps): R
       setGlide(null)
       return
     }
-    if (pickRef.current === pick) return
+    const changedPick = pickRef.current !== pick
     pickRef.current = pick
     if (!ready || before === null || layout === null) return
+    // 追加步骤可能让整行折到下一行。复用显示类型切换的位移动画，避免重新挂载画布。
+    if (!changedPick) {
+      if (!props.followGrowth || layout.steps.length <= before.steps.length) return
+      if (!matchesFit(fitViewport(before), flow.getViewport())) return
+    }
     const next = fitViewport(layout)
     if (next === null) return
     closeCard()
@@ -507,7 +514,17 @@ const ShowCanvasInner = memo(function ShowCanvasInner(props: ShowCanvasProps): R
         offsets,
       }))
     }
-  }, [pick, ready, layout, fitViewport, flow, closeCard, beginLines, props.loadKey])
+  }, [
+    pick,
+    ready,
+    layout,
+    fitViewport,
+    flow,
+    closeCard,
+    beginLines,
+    props.loadKey,
+    props.followGrowth,
+  ])
 
   // 视图变了大小（窗口、两边的面板）：折行跟着重挑，重新看全图。第一次量出来时还没摆，不用看。
   const viewRef = useRef(view)
@@ -655,10 +672,6 @@ const ShowCanvasInner = memo(function ShowCanvasInner(props: ShowCanvasProps): R
   }
 
   const env = useMemo<DisplayEnv>(() => ({ t, ...props.display }), [t, props.display])
-  const onStatus = useCallback(
-    (id: string, anchor: Element): void => run?.onStatus(id, anchor),
-    [run],
-  )
   const onBoardOpen = useCallback(
     (id: string, item: number): void => props.display.open?.(id, item),
     [props.display],
@@ -810,7 +823,7 @@ const ShowCanvasInner = memo(function ShowCanvasInner(props: ShowCanvasProps): R
                 onStep={onPick}
                 onDock={onPick}
                 onTrigger={onPick}
-                onStatus={onStatus}
+                onStatus={run?.onStatus}
                 onLine={onLine}
                 onBoard={onBoard}
                 onBoardOpen={onBoardOpen}

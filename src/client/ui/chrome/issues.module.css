@@ -19,6 +19,16 @@
   color: var(--wl-danger);
 }
 
+@container (max-width: 860px) {
+  .issueChip {
+    padding: 0 8px;
+  }
+
+  .issueText {
+    display: none;
+  }
+}
+
 .issues {
   width: 360px;
   max-width: calc(100cqw - 24px);

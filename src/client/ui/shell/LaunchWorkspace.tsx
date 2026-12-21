@@ -86,7 +86,7 @@ function workspaceOptions(t: T, workspace: RunWorkspace): SelectOption<string>[]
     value: value !== undefined && sameDir(choice.path, value) ? value : choice.path,
     label: choice.name,
     desc: choice.path,
-    meta: shortTime(choice.updatedAt),
+    ...(choice.updatedAt > 0 ? { meta: shortTime(choice.updatedAt) } : {}),
   }))
   if (value !== undefined && !options.some((option) => option.value === value)) {
     options.unshift({ value, label: folderName(value), desc: value })

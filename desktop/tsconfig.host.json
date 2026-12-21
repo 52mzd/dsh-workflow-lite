@@ -4,9 +4,10 @@
     "types": ["node"],
     "paths": {
       "fflate": ["./node_modules/fflate"],
+      "elkjs/*": ["./node_modules/elkjs/*"],
       "pathe": ["./node_modules/pathe"],
       "yaml": ["./node_modules/yaml"]
     }
   },
-  "include": ["workflow-host"]
+  "include": ["workflow-host", "src/workflow/OriginalHost.d.ts"]
 }

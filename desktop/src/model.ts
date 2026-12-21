@@ -1,3 +1,4 @@
+import type { WorkflowStep } from '../../src/sources/specrune/stepDefinitions'
 import {
   buildWorkflow,
   workflowPrompt,
@@ -5,6 +6,8 @@ import {
   serializeWorkflow,
   type Workflow,
 } from './workflow'
+import { uid } from './uid'
+export { uid } from './uid'
 
 export type Host = 'dsh' | 'codex'
 export type Role = 'research' | 'implement' | 'check'
@@ -53,7 +56,19 @@ export type Plan = {
   instance?: string
   auto: boolean
   resume?: string | null
+  resumeStage?: number
 }
+export type InputQuestion = {
+  id: string
+  header: string | null
+  question: string
+  detail: string | null
+  options: { label: string; description: string | null }[] | null
+  multiSelect: boolean
+  isOther: boolean
+}
+export type Answer = { id: string; selected: string[]; custom?: string }
+export type InputReply = { kind: 'cancel' } | { kind: 'submit'; answers: Answer[] }
 export type Run = {
   id: string
   plan: Plan
@@ -61,11 +76,22 @@ export type Run = {
   index: number
   started: number
   updated: number
-  question: { kind: string; message: string; id: string } | null
+  question:
+    | { kind: 'approval' | 'handoff'; message: string; id: string }
+    | { kind: 'input'; items: InputQuestion[]; id: string }
+    | null
   error: string | null
-  outputs: { session: string | null; text: string; activities: string[]; ended: boolean }[]
+  instanceStatus?: string
+  instanceWarning?: string
+  outputs: {
+    session: string | null
+    text: string
+    activities: string[]
+    inputWarning?: string
+    ended: boolean
+  }[]
 }
-export type Node = Stage & { id: string }
+export type Node = Stage & { id: string; phase?: WorkflowStep }
 export type Flow = { id: string; name: string; nodes: Node[]; source?: string }
 export type Page = 'studio' | 'flow' | 'tasks' | 'runs' | 'clients' | 'panel'
 export const defaults: Profile = { dsh: '', provider: '', codex: '', theme: 'auto' }
@@ -89,7 +115,6 @@ export const labels: Record<string, string> = {
   interrupted: '已中断',
 }
 export const base = (path: string) => path.split(/[\\/]/).pop() || path
-export const uid = () => crypto.randomUUID()
 export const timeText = (time: string | number) =>
   time
     ? new Date(time).toLocaleString('zh-CN', {

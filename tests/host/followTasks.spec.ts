@@ -12,6 +12,7 @@ import {
   createFollowPort,
   followEntry,
   listFollowTasks,
+  refreshScanCache,
 } from '../../src/sources/specrune/tasks.ts'
 
 let roots: string[] = []
@@ -175,6 +176,27 @@ describe('listFollowTasks', () => {
 })
 
 describe('createFollowPort', () => {
+  it('显式刷新只更新指定项目，其他项目继续复用扫描缓存', async () => {
+    const a = await repo('cached-a')
+    const b = await repo('cached-b')
+    for (const root of [a, b]) await task(root, 'item', { title: 'Initial' })
+    const port = createFollowPort(ctxWith([a, b]))
+    await port.index()
+    expect(await refreshScanCache(a)).toBe(false)
+    for (const root of [a, b]) await task(root, 'item', { title: 'Updated', status: 'completed' })
+    expect(await refreshScanCache(a)).toBe(true)
+    expect((await port.index()).tasks.map((entry) => entry.fact.title)).toEqual([
+      'Updated',
+      'Initial',
+    ])
+    expect(await refreshScanCache(a)).toBe(false)
+    expect(await refreshScanCache(b)).toBe(true)
+    expect((await port.index()).tasks.map((entry) => entry.fact.phase)).toEqual([
+      'finish',
+      'finish',
+    ])
+  })
+
   it('目录 mtime 变化立刻重扫（新任务不靠 5 分钟 TTL）；清缓存后重扫', async () => {
     const root = await repo('port')
     await task(root, '12-01-a', { title: '先有', status: 'planning' })

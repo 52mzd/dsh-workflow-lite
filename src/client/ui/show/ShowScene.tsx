@@ -121,7 +121,7 @@ export interface ShowSceneProps {
   onDock(id: string): void
   /** 点触发卡：弹它的短卡。 */
   onTrigger(id: string): void
-  onStatus(id: string, anchor: Element): void
+  onStatus: RunDecor['onStatus']
   /** 点一条线或线上的牌子：弹它的短卡（卡片摆在固定的地方）。 */
   onLine(id: string): void
   onBoard(id: string): void

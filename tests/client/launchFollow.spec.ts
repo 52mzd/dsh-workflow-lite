@@ -80,19 +80,24 @@ describe('Launch：派生图暂停 / 继续的渲染绑定', () => {
 
 describe('useLaunch：catalog 条目 → FollowControl 的映射', () => {
   /** 在 SSR 里跑一次 `useLaunch`，拿它交给顶栏的 `follow`。 */
-  const followOf = (entry: WorkflowEntry | undefined): FollowControl => {
+  const followOf = (
+    entry: WorkflowEntry | undefined,
+    sourceKey?: string,
+    call = vi.fn(),
+    view?: 'progress' | 'definition',
+  ): FollowControl => {
     let captured: FollowControl | undefined
     function Probe(props: LaunchInput): null {
       captured = useLaunch(props).follow
       return null
     }
     const input: LaunchInput = {
-      rpc: { call: vi.fn() },
+      rpc: { call },
       sessions: undefined,
       where: launchWhere({ kind: 'page' }),
       t,
       wf: {
-        state: { name: '演示任务', problems: [], doc: null },
+        state: { name: '演示任务', problems: [], doc: null, sourceKey, view },
         catalog:
           entry === undefined
             ? null
@@ -115,6 +120,45 @@ describe('useLaunch：catalog 条目 → FollowControl 的映射', () => {
     if (captured === undefined) throw new Error('没有拿到 follow')
     return captured
   }
+
+  it('完整定义不控制关联会话', () => {
+    const call = vi.fn().mockResolvedValue({ message: 'ok' })
+    const controls = followOf(
+      { name: '演示任务', nodeCount: 2, updatedAt: 1, readonly: true, running: true },
+      'alpha',
+      call,
+      'definition',
+    )
+    controls.onPause()
+    controls.onResume()
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('暂停和继续带上打开时的来源，同名目录刷新不替换它，原版调用仍可省略', () => {
+    const call = vi.fn().mockResolvedValue({ message: 'ok' })
+    const entry = {
+      name: '演示任务',
+      nodeCount: 1,
+      updatedAt: 1,
+      readonly: true as const,
+      sourceRef: '.specrune/tasks/beta',
+    }
+    const controls = followOf(entry, 'opened-alpha', call)
+    controls.onPause()
+    controls.onResume()
+    for (const action of ['pause', 'resume']) {
+      expect(call).toHaveBeenCalledWith('follow/control', {
+        workflow: entry.name,
+        action,
+        sourceKey: 'opened-alpha',
+      })
+    }
+    followOf(entry, undefined, call).onResume()
+    expect(call).toHaveBeenLastCalledWith('follow/control', {
+      workflow: entry.name,
+      action: 'resume',
+    })
+  })
 
   it('派生条目的 running / status 映射到 follow.running / follow.completed', () => {
     const running = followOf({
