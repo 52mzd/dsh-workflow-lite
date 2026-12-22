@@ -154,7 +154,11 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 	var last orbitScene
 	ready := core.NewSignal(cx, false)
 	paused := core.NewSignal(cx, false)
-	fail := func() { failed.Set(true); o.projection.Set(nil) }
+	fail := func() {
+		failed.Set(true)
+		o.projection.Set(nil)
+		o.menu.previewReady.Set(true)
+	}
 	cancel := cx.AfterFunc(8*time.Second, fail)
 	cx.Cleanup(func() { cancel() })
 	send := func(payload any) {
@@ -186,6 +190,11 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 			if last.Rev > 0 {
 				if p := last.projected(msg); p != nil {
 					cancel()
+					if o.projection.GetUntracked() == nil {
+						// Projection is sent immediately before WebGL draws.
+						// Hand off on the next native display frame.
+						cx.RequestAnimationFrame(func(time.Time) { o.menu.previewReady.Set(true) })
+					}
 					o.projection.Set(p)
 				}
 			}
@@ -248,7 +257,7 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		copy(regions[:], bands[:])
 		return regions
 	}
-	controls := o.orbitControls(cx, mode, size, paused, onHover, post)
+	controls := o.revealControls(o.orbitControls(cx, mode, size, paused, onHover, post), nil)
 	sky := core.Box("flex-1", screen, orbitGestures(cx, frame.d, bounds, onHover, post))
 	sky.PointerEvents = core.PointerEventsBoxNone
 	return instrumentLayer(o.movingOrbit(sky, frame, now), controls)

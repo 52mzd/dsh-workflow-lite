@@ -35,7 +35,30 @@ func TestLunarPrimaryPhases(t *testing.T) {
 			t.Errorf("%s: wrong illumination: left %v, right %v", instant, left, right)
 		}
 		if img.RGBAAt(0, 0).A != 0 {
-			t.Error("disc covers the bezel")
+			t.Error("disc covers the transparent corners")
+		}
+	}
+}
+
+func TestLunarFlatSilhouette(t *testing.T) {
+	quarter := lunarDisc(math.Pi / 2)
+	r := quarter.Bounds().Dx() / 2
+	shadow, light := quarter.RGBAAt(r/2, r), quarter.RGBAAt(r+r/2, r)
+	if shadow == light || shadow.A != 255 || light.A != 255 {
+		t.Fatal("moon needs distinct opaque light and shadow")
+	}
+	for _, phase := range []float64{0, math.Pi / 3, math.Pi / 2, 2 * math.Pi / 3, math.Pi} {
+		waxing, waning := lunarDisc(phase), lunarDisc(-phase)
+		for y := range 2 * r {
+			for x := range 2 * r {
+				c := waxing.RGBAAt(x, y)
+				if c.A != 0 && c != shadow && c != light {
+					t.Fatalf("phase %.2f has texture at %d,%d: %v", phase, x, y, c)
+				}
+				if waning.RGBAAt(2*r-1-x, y) != c {
+					t.Fatalf("phase %.2f does not mirror at %d,%d", phase, x, y)
+				}
+			}
 		}
 	}
 }

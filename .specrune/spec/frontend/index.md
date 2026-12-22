@@ -113,3 +113,7 @@ file that no row links is reported as an `index-orphan`.
 **Constraint** 仅在有实际内容的顶栏、面板和按钮上监听进出，在窗口作用域共享延迟状态。NSGo 会将监听进出的视图判为可接收指针事件，透明根容器上的监听会阻断用户操作背后的桌面。用 TestRingHoverPreviewAndPin 验证间隙和展开行为。
 
 来源：arc-ring-monitor（2026-12-22）。补充 req:frontend/index#monitor-surfaces，不取代原有约束。
+
+月相展开时，窗口扩展和网页初始化会消耗整段过渡时间。保留可交互的月相，等当前场景首次有效投影或原生降级就绪再启动星环缩放。等待时避免挂载透明的工具按钮，单设透明度仍可能拦截桌面点击。参见 `native/internal/launcher/lunar_transition_test.go`。
+
+来源：lunar-hover（2026-12-22）。补充 req:frontend/index#monitor-hover，沿用现有悬停边界。

@@ -20,6 +20,12 @@ func (o observatory) peekHover(in bool) {
 	}
 }
 
+func (o observatory) pinPreview() {
+	o.hover.cancel()
+	o.hover.peek = false
+	o.pinned.Set(true)
+}
+
 func (o observatory) peek(size core.Size, f, origin orbitFrame) core.Node {
 	row := core.Box("flex-1 flex-row items-center")
 	pin := o.desktopIcon("pin", "固定预览", lucide.Pin, "toggle-pin")
@@ -28,9 +34,7 @@ func (o observatory) peek(size core.Size, f, origin orbitFrame) core.Node {
 			o.Act("compact", "")
 			return
 		}
-		o.hover.cancel()
-		o.hover.peek = false
-		o.pinned.Set(true)
+		o.pinPreview()
 	}
 	pin.Hint = ""
 	pin.Label = ""
@@ -48,11 +52,12 @@ func (o observatory) peek(size core.Size, f, origin orbitFrame) core.Node {
 	root := instrumentLayer(o.projectTags(size, f, true), place(dock, f.x-88, f.y+f.d/2+14, 176, 44))
 	// A snapped dial can travel farther than its radius. Keep a painted
 	// return target underneath the stationary pointer, never a hit shield.
-	if math.Hypot(float64(origin.x-f.x), float64(origin.y-f.y)) > float64(f.d/2+30) {
+	if f.detached(origin) {
 		b := o.desktopIcon("anchor", "进入全桌面", lucide.Orbit, "list")
-		dock := o.desktopGlass(22, b)
+		b.Class = "flex-1 rounded-full"
+		dock := o.desktopGlass(moonFrame/2, b)
 		o.hover.bind(&dock)
-		root.Children = append(root.Children, place(dock, origin.x-22, origin.y-22, 44, 44))
+		root.Children = append(root.Children, place(dock, origin.x-moonFrame/2, origin.y-moonFrame/2, moonFrame, moonFrame))
 	}
 	return root
 }
@@ -175,12 +180,13 @@ func tagPosition(size core.Size, f, origin orbitFrame, i, n int, small, native b
 		y = min(max(y, 138), size.Height-174)
 	}
 	x = min(size.Width-width-8, max(8, x))
-	if small && origin.x > x-26 && origin.x < x+width+26 && origin.y > y-height/2-26 && origin.y < y+height/2+26 {
+	const clearance = moonFrame/2 + 4
+	if small && origin.x > x-clearance && origin.x < x+width+clearance && origin.y > y-height/2-clearance && origin.y < y+height/2+clearance {
 		// A snapped moon keeps a small return target under the pointer.
 		if y < f.y {
-			y = origin.y + height/2 + 26
+			y = origin.y + height/2 + clearance
 		} else {
-			y = origin.y - height/2 - 26
+			y = origin.y - height/2 - clearance
 		}
 	}
 	anchor := core.Point{X: x, Y: y}

@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"math"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -109,15 +110,41 @@ func (o observatory) origin(size core.Size) orbitFrame {
 	return orbitFrame{f.X + moonFrame/2, f.Y + moonFrame/2, 60}
 }
 
+// The remaining margin keeps a resting pointer inside the projected rim.
+// When the moon would fall outside, give its return button a separate slot.
+func (f orbitFrame) detached(origin orbitFrame) bool {
+	return math.Hypot(float64(f.x-origin.x), float64(f.y-origin.y)) > float64(f.d*.43-moonFrame/2)
+}
+
+func previewFrame(size core.Size, origin orbitFrame) orbitFrame {
+	d := min(410, max(296, size.Height*.47))
+	dx, dy := d/2+148, d/2+68
+	f := orbitFrame{min(size.Width-dx, max(dx, origin.x)), min(size.Height-dy, max(dy, origin.y)), d}
+	if !f.detached(origin) {
+		return f
+	}
+	// Slide inward along the dominant edge. The camera and action docks
+	// extend up to 58 points beyond the rim on the vertical axis.
+	clear := func(center, start, gap core.Points) core.Points {
+		if center > start {
+			return max(center, start+gap)
+		}
+		return min(center, start-gap)
+	}
+	gap := d/2 + moonFrame/2 + 10
+	if math.Abs(float64(f.x-origin.x)) > math.Abs(float64(f.y-origin.y)) {
+		f.x = clear(f.x, origin.x, gap)
+	} else {
+		f.y = clear(f.y, origin.y, gap+58)
+	}
+	return f
+}
+
 func orbitAt(mode string, size core.Size, origin orbitFrame) orbitFrame {
 	w, h := size.Width, size.Height
 	switch mode {
 	case preview:
-		d := min(410, max(296, h*.47))
-		// Keep project labels, the dock and the entire ring inside the
-		// usable display, including when the dial is resting in a corner.
-		dx, dy := d/2+148, d/2+68
-		return orbitFrame{min(w-dx, max(dx, origin.x)), min(h-dy, max(dy, origin.y)), d}
+		return previewFrame(size, origin)
 	case atlas:
 		return orbitFrame{w * .5, h * .455, min(w*.57, h-118, 1090)}
 	case ambient:
@@ -190,6 +217,9 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 	if o.Orbit != nil {
 		scene = o.orbitLayer(cx, view.Get, frameNow, size, failed, hover)
 	}
+	if scene == nil {
+		o.menu.previewReady.Set(true)
+	}
 	root := core.View{TestID: "launcher-desktop", Class: "w-full h-full", PointerEvents: core.PointerEventsBoxNone}
 	if scene != nil {
 		root.Children = append(root.Children, core.Show{When: func() bool { return !failed.Get() }, Then: func(*core.Scope) core.Node { return scene }})
@@ -216,22 +246,68 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 		} else {
 			layer = o.workspace(size, id, frame, near, hover)
 		}
-		controls := instrumentLayer(layer)
-		controls.StyleFunc = func() core.Style {
-			faded := core.EaseInOut.At(min(1, max(0, (o.menu.progress.Get()-.2)/.63))) * transition()
-			return core.Style{Opacity: core.Alpha(float32(faded)), Transform: core.Transform{TranslateY: core.Points(9 * (1 - faded))}}
-		}
-		body.Children = append(body.Children, controls)
+		body.Children = append(body.Children, o.revealControls(layer, transition))
 		return body
 	}))
+	root.Children = append(root.Children, o.lunarHandoff(origin, frameNow))
 	return root
+}
+
+// Opacity alone does not disable NSGo hit testing. Keep tools and project
+// tags out of the tree while the moon is waiting for a usable first frame.
+func (o observatory) revealControls(layer core.Node, intro func() float64) core.Node {
+	const start = .2
+	return core.Show{When: func() bool { return o.menu.progress.Get() > start }, Then: func(*core.Scope) core.Node {
+		controls := instrumentLayer(layer)
+		controls.StyleFunc = func() core.Style {
+			a := core.EaseInOut.At(min(1, max(0, (o.menu.progress.Get()-start)/.63)))
+			if intro != nil {
+				a *= intro()
+			}
+			return core.Style{Opacity: core.Alpha(float32(a)), Transform: core.Transform{TranslateY: core.Points(9 * (1 - a))}}
+		}
+		return controls
+	}}
+}
+
+// Keep the dial in place across the native window resize. It shares the
+// orbit's moving centre and fades through its core in both directions.
+func (o observatory) lunarHandoff(origin orbitFrame, now func() orbitFrame) core.Node {
+	return core.Show{When: func() bool {
+		return o.menu.progress.Get() < .38
+	}, Then: func(cx *core.Scope) core.Node {
+		content := lunarDial(cx)
+		lift := func() float64 { return 0 }
+		if core.Untracked(cx, o.State).Page == preview {
+			// A cold WebView can take longer than the entire zoom. Give
+			// immediate feedback and keep the visible moon interactive.
+			if !cx.Env().ReduceMotion() {
+				lift = intro(cx, 260*time.Millisecond)
+			}
+			b := o.button("lunar-hold", "固定预览", o.pinPreview, content)
+			b.Class, b.Style.Hover = "flex-1 rounded-full", nil
+			o.hover.bind(&b)
+			content = b
+		}
+		dial := place(content, origin.x-origin.d/2, origin.y-origin.d/2, origin.d, origin.d)
+		dial.StyleFunc = func() core.Style {
+			f := now()
+			opacity := 1 - core.EaseInOut.At(min(1, o.menu.progress.Get()/.38))
+			return core.Style{Opacity: core.Alpha(float32(opacity)), Transform: core.Transform{
+				TranslateX: f.x - origin.x, TranslateY: f.y - origin.y, Scale: float32(float64(f.d/origin.d) + .24*lift()*opacity),
+			}}
+		}
+		return dial
+	}}
 }
 
 func (o observatory) movingOrbit(child core.Node, frame orbitFrame, frameNow func() orbitFrame) core.Node {
 	v := place(child, frame.x-frame.d/2, frame.y-frame.d/2, frame.d, frame.d)
+	v.TestID = "launcher-orbit-zoom"
 	v.StyleFunc = func() core.Style {
 		f := frameNow()
-		return core.Style{Opacity: core.Alpha(float32(min(1, o.menu.progress.Get()*3))), Transform: core.Transform{
+		// A fully hidden WKWebView may suspend its first animation frame.
+		return core.Style{Opacity: core.Alpha(float32(max(.02, min(1, o.menu.progress.Get()*3)))), Transform: core.Transform{
 			TranslateX: f.x - frame.x, TranslateY: f.y - frame.y, Scale: float32(f.d / frame.d),
 		}}
 	}

@@ -267,15 +267,15 @@ func TestMoonHoverModesAndDirectEscape(t *testing.T) {
 	app.Advance(hoverOpen)
 	page("compact")
 	app.Hover(dial)
-	app.Advance(hoverOpen + menuOpen)
+	app.Advance(hoverOpen + lunarOpen)
 	page(preview)
 	app.Hover("id:launcher-tag-0")
 	app.HoverOut()
 	app.Advance(hoverClose)
-	app.Advance(menuClose + time.Millisecond)
+	app.Advance(lunarClose + time.Millisecond)
 	page("compact")
 	app.Hover(dial)
-	app.Advance(hoverOpen + menuOpen)
+	app.Advance(hoverOpen + lunarOpen)
 	app.Press("id:launcher-pin")
 	app.HoverOut()
 	app.Advance(hoverClose)
@@ -304,7 +304,7 @@ func TestMoonHoverModesAndDirectEscape(t *testing.T) {
 		t.Fatal("escape did not restore moon")
 	}
 	app.Press(dial)
-	app.Advance(menuOpen)
+	app.Advance(lunarOpen)
 	app.Press("id:launcher-anchor")
 	app.Advance(time.Second)
 	if !app.Exists("id:launcher-now") {
@@ -355,13 +355,13 @@ func TestMoonSnapsBeforeHoverAndReturnsToEdge(t *testing.T) {
 	env.WindowFrame = full
 	app.SetEnvironment(env)
 	app.Resize(full.Width, full.Height)
-	app.Advance(menuOpen + time.Millisecond)
+	app.Advance(lunarOpen + time.Millisecond)
 	sky := app.Find("id:launcher-stellar-stars").Bounds()
 	if sky.Origin.X+sky.Size.Width >= full.Width || sky.Size.Width < 290 {
 		t.Fatalf("preview did not detach: %+v", sky)
 	}
 	app.Key("escape")
-	app.Advance(menuClose + time.Millisecond)
+	app.Advance(lunarClose + time.Millisecond)
 	if got := lastFrame(t, app); got != saved {
 		t.Fatalf("expected saved edge %+v got %+v", saved, got)
 	}
