@@ -57,10 +57,17 @@ func (o observatory) peek(size core.Size, f, origin orbitFrame) core.Node {
 	return root
 }
 
+// Keep the labels still as the ring tilts. The other endpoint follows
+// the projected sector, so only a thin connector needs repainting.
+type projectMark struct {
+	root          string
+	tone          core.Color
+	tab, fallback core.Point
+}
+
 func (o observatory) projectTags(size core.Size, f orbitFrame, small bool) core.Node {
 	return core.Dynamic(func(*core.Scope) core.Node {
 		s := o.State()
-		root := instrumentLayer()
 		if len(s.Projects) == 0 {
 			text := o.button("standby", "查看监控项目", o.command("directory"), glyph(lucide.Radar, 16, o.live), hudLabel("暂无活跃项目", 13, ui.Medium, o.ink))
 			text.Class = "flex-1"
@@ -68,8 +75,7 @@ func (o observatory) projectTags(size core.Size, f orbitFrame, small bool) core.
 			if small {
 				o.hover.bind(&b)
 			}
-			root.Children = append(root.Children, place(b, f.x-89, f.y+f.d*.29, 178, 38))
-			return root
+			return place(b, f.x-89, f.y+f.d*.29, 178, 38)
 		}
 		limit := 6
 		if small {
@@ -77,32 +83,22 @@ func (o observatory) projectTags(size core.Size, f orbitFrame, small bool) core.
 		}
 		n := min(limit, len(s.Projects))
 		start := min(max(0, s.Selected-n+1), len(s.Projects)-n)
+		marks := make([]projectMark, 0, n)
+		labels := instrumentLayer()
+		names := o.names.Get()
+		origin := o.origin(size)
 		for i, p := range s.Projects[start : start+n] {
-			index := i + start
-			tone := sectorColor(index, len(s.Projects))
-			side := core.Points(-1)
-			if i%2 == 1 {
-				side = 1
+			idx := start + i
+			tone := sectorColor(idx, len(s.Projects))
+			anchor, box := tagPosition(size, f, origin, i, n, small, o.Orbit == nil)
+			west := anchor.X < f.x
+			a := (anchor.Y - f.y) / f.d
+			dx := f.d * core.Points(math.Sqrt(float64(.25-a*a))) * .94
+			if west {
+				dx = -dx
 			}
-			offset := core.Points(0)
-			if rows := (n + 1 - i%2) / 2; rows > 1 {
-				offset = (core.Points(i/2)/core.Points(rows-1) - .5) * .90
-			}
-			if small && n <= 2 {
-				offset = side * .29
-			}
-			y := f.y + offset*f.d
-			width := min(254, (size.Width-f.d)*.45)
-			x := f.x + side*(f.d/2+width/2+14)
-			if small {
-				width = 164
-				x = f.x + side*(f.d/2+width/2-44)
-			}
-			x = min(size.Width-width/2-8, max(width/2+8, x))
-			a := f.x + side*core.Points(math.Sqrt(float64(.25-offset*offset)))*f.d*.89
-			b := x - side*(width/2-5)
-			root.Children = append(root.Children, leader(a, y-offset*58, b, y, tone))
-			name := o.names.Get()[p.Root]
+			marks = append(marks, projectMark{p.Root, tone, anchor, core.Point{X: f.x + dx, Y: anchor.Y - a*58}})
+			name := names[p.Root]
 			meta := activityLabel(p, statusLabel(p), stageLabel(p, true))
 			if small {
 				meta = activityLabel(p, "", stageLabel(p, true))
@@ -110,43 +106,99 @@ func (o observatory) projectTags(size core.Size, f orbitFrame, small bool) core.
 					meta = activityLabel(p, statusLabel(p), "")
 				}
 			}
-			lines := core.Box("flex-1 min-w-0 gap-[4px]", hudLabel(name, 15, ui.Semibold, o.ink))
-			if side < 0 {
+			lines := core.Box("flex-1 min-w-0 gap-[4px]", o.lettering(name, min(19, max(15, size.Width*.0125)), ui.Semibold, o.ink))
+			if west {
 				lines.Class += " items-end"
 			}
 			if !small && p.Task != "" {
-				lines.Children = append(lines.Children, hudLabel(p.Task, 12, ui.Medium, o.muted))
+				lines.Children = append(lines.Children, o.lettering(p.Task, 13, ui.Medium, o.muted))
 			}
-			lines.Children = append(lines.Children, hudLabel(meta, 12, ui.Medium, tone))
-			tag := o.button("tag-"+strconv.Itoa(index), name+"，"+meta, func() { o.enter(p.Root) }, lines)
-			tag.Class = "flex-1 px-[11px]"
-			tag.Style.CornerRadius = 15
-			height := core.Points(74)
+			lines.Children = append(lines.Children, o.lettering(meta, 13, ui.Medium, tone))
+			tag := o.button("tag-"+strconv.Itoa(idx), name+"，"+meta, func() { o.enter(p.Root) }, lines)
+			tag.Class = "flex-1 px-[10px] rounded-[12px]"
+			tag.Style.Hover = &core.Style{Background: o.sheet.Faded(.74)}
 			if small {
-				tag.Style.Background = o.sheet.Faded(.83)
-				tag.Style.Hover = &core.Style{Background: o.sheet}
-				height = 56
 				o.hover.bind(&tag)
 			}
-			root.Children = append(root.Children, place(tag, x-width/2, y-height/2, width, height))
+			labels.Children = append(labels.Children, place(tag, box.Origin.X, box.Origin.Y, box.Size.Width, box.Size.Height))
 		}
-		return root
+		links := core.Canvas{Class: "absolute inset-0", TestID: "launcher-projected-tags", Style: core.Style{PointerEvents: core.PointerEventsNone}, Draw: func(d *core.Drawing, _ core.Size) {
+			for _, mark := range marks {
+				x, y := o.orbitPoint(mark.root, f, mark.fallback.X, mark.fallback.Y)
+				delta := mark.tab.X - x
+				// Avoid drawing across the core when a user spins a sector to the far side.
+				if (mark.tab.X-f.x)*(x-f.x) < 0 {
+					continue
+				}
+				bend := mark.tab.X - delta*.38
+				drawLead(d, x, y, mark.tab.X, mark.tab.Y, bend, mark.tone, !small)
+			}
+		}}
+		return instrumentLayer(links, labels)
 	})
 }
 
-func leader(x, y, end, top core.Points, tone core.Color) core.Node {
-	return core.Canvas{Class: "absolute inset-0", Style: core.Style{PointerEvents: core.PointerEventsNone},
-		Draw: func(d *core.Drawing, _ core.Size) {
-			d.SetStrokeColor(tone.Faded(.64)).SetLineWidth(1).BeginPath().MoveTo(float32(x), float32(y)).
-				LineTo(float32((x+end)/2), float32(top)).LineTo(float32(end), float32(top)).Stroke()
-			for _, r := range []float32{8, 3.4} {
-				c := tone
-				if r > 4 {
-					c = tone.Faded(.2)
-				}
-				d.SetFillColor(c).BeginPath().Ellipse(float32(end), float32(top), r, r).Fill()
-			}
-		}}
+func tagPosition(size core.Size, f, origin orbitFrame, i, n int, small, native bool) (core.Point, core.Bounds) {
+	// Match the clockwise order of the scene's sector slots, starting
+	// at the north-east in the atlas and north-west in the preview.
+	split := (n + 1) / 2
+	west := i >= split
+	index, count := i, split
+	if west {
+		index, count = n-1-i, n-split
+	}
+	offset := core.Points(0)
+	if count > 1 {
+		offset = (core.Points(index)/core.Points(count-1) - .5) * .60
+	}
+	width, height := min(284, size.Width*.164), core.Points(80)
+	dx := min(size.Width/2-width-22, f.d*core.Points(math.Sqrt(float64(.27-offset*offset)))+size.Width*.052)
+	if small {
+		west = i%2 == 0
+		offset = .445
+		if i == 0 || i == 3 {
+			offset = -.445
+		}
+		width, height = 155, 60
+		dx = f.d * .365
+		if native && offset > 0 {
+			// The native fallback places reset and pause below the rim.
+			width, dx = 133, f.d*.49
+		}
+	}
+	x := f.x + dx
+	if west {
+		x = f.x - dx - width
+	}
+	y := f.y + offset*f.d
+	if !small {
+		y = min(max(y, 138), size.Height-174)
+	}
+	x = min(size.Width-width-8, max(8, x))
+	if small && origin.x > x-26 && origin.x < x+width+26 && origin.y > y-height/2-26 && origin.y < y+height/2+26 {
+		// A snapped moon keeps a small return target under the pointer.
+		if y < f.y {
+			y = origin.y + height/2 + 26
+		} else {
+			y = origin.y - height/2 - 26
+		}
+	}
+	anchor := core.Point{X: x, Y: y}
+	if west {
+		anchor.X += width
+	}
+	return anchor, core.Bounds{Origin: core.Point{X: x, Y: y - height/2}, Size: core.Size{Width: width, Height: height}}
+}
+
+func drawLead(d *core.Drawing, x, y, end, top, bend core.Points, tone core.Color, beacon bool) {
+	d.SetStrokeColor(tone.Faded(.71)).SetLineWidth(1.15).BeginPath().MoveTo(float32(x), float32(y)).
+		LineTo(float32(bend), float32(top)).LineTo(float32(end), float32(top)).Stroke()
+	d.SetFillColor(tone.Faded(.27)).BeginPath().Ellipse(float32(x), float32(y), 8, 8).Fill()
+	d.SetFillColor(tone).BeginPath().Ellipse(float32(x), float32(y), 3.5, 3.5).Fill()
+	if beacon {
+		d.SetFillColor(tone.Faded(.28)).BeginPath().Ellipse(float32(end), float32(top), 7, 7).Fill()
+		d.SetFillColor(tone).BeginPath().Ellipse(float32(end), float32(top), 3, 3).Fill()
+	}
 }
 
 func (o observatory) directory(height core.Points) core.Node {

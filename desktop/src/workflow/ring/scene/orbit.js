@@ -31,6 +31,7 @@ export function createOrbit(host, SR, ui, signal) {
   } = ui
   const $ = (s) => SR.querySelector(s),
     $$ = (s) => SR.querySelectorAll(s)
+  const desktop = ui.desktop
   const study = true
   const TAU = Math.PI * 2
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -247,8 +248,14 @@ export function createOrbit(host, SR, ui, signal) {
     AF[i * 2] = 0.1
     AF[i * 2 + 1] = 1
   }
-  const SEC_A = TAU / NCL
-  const secAng = (k) => Math.PI / 2 - k * SEC_A // 扇区中心角：CHIEF 在正上方，顺时针排
+  // The neural mesh has 13 clusters. The monitor can label a fourteenth
+  // sector (the probe) without rebuilding that mesh or changing its topology.
+  const sectorCount = () => desktop?.sectorCount ?? NCL
+  const secAng = (k) => Math.PI / 2 - (k * TAU) / sectorCount()
+  const sectorIndex = (angle) => {
+    const count = sectorCount()
+    return ((Math.round(((Math.PI / 2 - angle) * count) / TAU) % count) + count) % count
+  }
   const CL = []
   const BUN = [],
     BMAP = {}
@@ -1175,10 +1182,11 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   try {
     renderer = new THREE.WebGLRenderer({
       canvas: cv,
+      alpha: !!desktop,
       antialias: true,
       powerPreference: 'high-performance',
     })
-    renderer.setClearColor(0x03050a, 1)
+    renderer.setClearColor(desktop ? 0x000000 : 0x03050a, desktop ? 0 : 1)
     pr = Math.min(window.devicePixelRatio || 1, 1.75)
     renderer.setPixelRatio(pr)
     scene = new THREE.Scene()
@@ -1190,12 +1198,13 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     world.add(spin)
     buildBrain()
     buildHud()
-    buildSky()
+    if (!desktop) buildSky()
     if (EffectComposer && UnrealBloomPass && RenderPass) {
       composer = new EffectComposer(renderer)
       composer.addPass(new RenderPass(scene, camera))
       bloomPass = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.62, 0.42, 0.3)
       composer.addPass(bloomPass)
+      if (desktop) composer.addPass(desktop.composite)
     } else bloomOn = false
     glOK = true
   } catch (e) {
@@ -1206,6 +1215,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   /* ---------- 信号 ---------- */
   const tmpV = glOK ? new THREE.Vector3() : null,
     tmpW = glOK ? new THREE.Vector3() : null
+  const signalPosition = (slot) => (slot === CRAWLER ? probe.p : CL[slot])
   function sendSignal(a, b, colHex, cb, kind) {
     rateCur++
     lastHand = { a, b, col: colHex, t: 3 }
@@ -1216,8 +1226,8 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     const bun = BMAP[Math.min(a, b) + '-' + Math.max(a, b)]
     const col = hex3(colHex)
     if (!bun) {
-      const A = CL[a].clone(),
-        B = CL[b].clone()
+      const A = signalPosition(a).clone(),
+        B = signalPosition(b).clone()
       signals.push({
         kind,
         path: (u, o) => o.lerpVectors(A, B, u),
@@ -1292,7 +1302,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     const s = scans.find((q) => q.t > 1.2) || scans[0]
     s.t = 0
     s.m.visible = true
-    s.m.position.copy(CL[k])
+    s.m.position.copy(signalPosition(k))
   }
 
   /* ---------- 算力粒子：忙碌的智能体之间来回跑的小光点 + 冲出星环的流星 ---------- */
@@ -1545,7 +1555,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       ty = 0
     switch (MODES[modeI].id) {
       case 'orbit':
-        az = 0.42 * Math.sin(t * 0.07)
+        az = desktop ? 0.32 + 0.05 * Math.sin(t * 0.3) : 0.42 * Math.sin(t * 0.07)
         el = 0.2 + 0.12 * Math.sin(t * 0.051)
         break
       case 'front':
@@ -1553,18 +1563,20 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         el = 0.025 * Math.cos(t * 0.11)
         break
       case 'tilt':
-        az = 0.8 + 0.06 * Math.sin(t * 0.09)
+        az = desktop ? 0.65 + 0.045 * Math.sin(t * 0.18) : 0.8 + 0.06 * Math.sin(t * 0.09)
         el = 0.28 + 0.05 * Math.sin(t * 0.07)
         r = D
-        tx = -0.15
-        ty = 0.14
+        tx = desktop ? -0.04 : -0.15
+        ty = desktop ? 0.04 : 0.14
         break
       case 'close':
         az = 1.02 + 0.12 * Math.sin(t * 0.05)
         el = -0.16 + 0.07 * Math.sin(t * 0.07)
-        r = D * 0.45
-        tx = 1.1
-        ty = 0.35
+        if (!desktop) {
+          r = D * 0.45
+          tx = 1.1
+          ty = 0.35
+        }
         break
     }
     az += cam.yaw
@@ -1733,8 +1745,8 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       })
     })
     // 智能体扇区
-    const sw = RW / NCL
-    for (let k = 0; k < NCL; k++) {
+    const sw = RW / sectorCount()
+    for (let k = 0; k < sectorCount(); k++) {
       const a = AG[k],
         th = secAng(k),
         on = k === 0 || !!a.cur,
@@ -1942,7 +1954,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     if (probe.trail.length > 16) probe.trail.pop()
     writeSignals()
     // HUD 转动
-    spin.rotation.z = animT * 0.035 // 约 3 分钟转一圈
+    spin.rotation.z = desktop ? 0.062 * Math.sin(animT * 0.25) : animT * 0.035
     tickA.rotation.z = animT * 0.02
     tickB.rotation.z = -animT * 0.008
     tapeRing.rotation.z = -animT * 0.028
@@ -1961,7 +1973,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         live = s === cur
       // 这一格此刻转到了哪个智能体的扇区下面
       const th = Math.PI / 2 + s * SA + rot
-      const ag = ((Math.round((Math.PI / 2 + spin.rotation.z - th) / SEC_A) % NCL) + NCL) % NCL,
+      const ag = sectorIndex(th - spin.rotation.z),
         A = AG[ag],
         ac = AGC[ag]
       const load = ag === 0 ? 0.5 : A.cur ? 0.55 + 0.45 * A.prog : A.inbox.length ? 0.22 : 0.06
@@ -2036,6 +2048,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       s.m.material.opacity = (1 - k) * 0.9
       s.m.lookAt(camera.position)
     })
+    if (desktop) return
     streaks.material.uniforms.uTime.value = animT
     streaks.material.uniforms.uBoost.value = boost
     dust.rotation.y = animT * 0.004
@@ -2054,6 +2067,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   function frame(now) {
     if (!playing || signal.aborted) return
     animation = requestAnimationFrame(frame)
+    if (desktop && now - lastNow < 1000 / desktop.fps) return
     const real = (now - lastNow) / 1000,
       dt = Math.min(0.1, real)
     lastNow = now
@@ -2085,7 +2099,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       cam.pitch *= Math.exp(-dt * 0.7)
     }
     camWant(animT)
-    const k = reduce ? 1 : 1 - Math.exp(-dt * (manual ? 15 : 2.6))
+    const k = reduce ? 1 : 1 - Math.exp(-dt * (manual ? 15 : desktop ? 6.5 : 2.6))
     cam.pos.lerp(cam.want, k)
     cam.tgt.lerp(cam.wantT, k)
     const moving = cam.pos.distanceToSquared(cam.want) > 1e-5 || cam.userT > 0
@@ -2094,6 +2108,12 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     camera.position.copy(cam.pos)
     camera.lookAt(cam.tgt)
     updateScene(dt)
+    if (desktop) {
+      camera.clearViewOffset()
+      camera.updateMatrixWorld()
+      spin.updateWorldMatrix(true, false)
+      desktop.onProjection(camera)
+    }
     if (bloomOn && composer) composer.render()
     else renderer.render(scene, camera)
     // 帧率 + 自动降档
@@ -2103,7 +2123,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       fps = Math.round(fpsN / fpsT)
       fpsN = 0
       fpsT = 0
-      if (!paused && fps < 30) lowT++
+      if (!paused && fps < (desktop ? desktop.fps * 0.47 : 30)) lowT++
       else lowT = 0
       if (lowT >= 3) {
         lowT = 0
@@ -2134,7 +2154,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     nr.classList.toggle('narrow', narrow)
     host.classList.toggle('compact', narrow)
     if (!narrow && ui.listOpen) toggleList()
-    const fr = fitIn.getBoundingClientRect()
+    const fr = desktop ? r : fitIn.getBoundingClientRect()
     bs = Math.min(fr.width / 1920, fr.height / 1080)
     // 画板不锁 16:9：宽度或高度多出来的部分直接让画板变大，四周的面板贴着屏幕边
     const BW = fr.width / bs,
@@ -2159,7 +2179,12 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     camera.aspect = W / H
     const t = Math.tan((camera.fov * Math.PI) / 360),
       Rr = 2.95
-    if (narrow) {
+    if (desktop) {
+      // A local square in the transparent monitor. Leave enough room for
+      // the near rim when a tilted orbit is seen in perspective.
+      fitD = (Rr * H) / (Math.min(W, H) * t)
+      camera.clearViewOffset()
+    } else if (narrow) {
       fitD = Math.max((Rr * H) / (0.94 * W * t), Rr / (0.6 * t))
       camera.setViewOffset(W, H, 0, H * 0.02, W, H)
     } else {
@@ -2189,7 +2214,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   function pickAt(x, y) {
     if (!glOK) return -1
     let best = -1,
-      bd = 44 * 44
+      bd = desktop ? clamp(Math.min(W, H) * 0.096, 13, 44) ** 2 : 44 * 44
     const test = (i, p) => {
       const [sx, sy] = screenOf(p)
       const d = (sx - x) ** 2 + (sy - y) ** 2
@@ -2199,7 +2224,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       }
     }
     for (let i = 0; i < NCL; i++) test(i, CL[i])
-    test(CRAWLER, probe.p)
+    if (!desktop || AG[CRAWLER].item) test(CRAWLER, probe.p)
     return best
   }
   function showTip(i) {
@@ -2231,9 +2256,15 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       new THREE.Vector3(),
     )
     if (!pt || Math.hypot(pt.x, pt.y) < 2.3 || Math.hypot(pt.x, pt.y) > 2.63) return -1
-    return (Math.round((Math.PI / 2 - Math.atan2(pt.y, pt.x)) / SEC_A) + NCL) % NCL
+    return sectorIndex(Math.atan2(pt.y, pt.x))
   }
   function hitNode(x, y) {
+    // In an oblique view the rim can overlap a cluster. Prefer the
+    // projected text at that position in the small desktop monitor.
+    if (desktop) {
+      const sector = sectorAt(x, y)
+      return sector < 0 ? pickAt(x, y) : sector
+    }
     const c = pickAt(x, y)
     return c < 0 ? sectorAt(x, y) : c
   }
@@ -2259,7 +2290,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   }
   function adjustZoom(factor) {
     if (!glOK) return
-    cam.zoom = clamp(cam.zoom * factor, 0.46, 1.95)
+    cam.zoom = desktop ? clamp(cam.zoom * factor, 0.94, 1.65) : clamp(cam.zoom * factor, 0.46, 1.95)
     needsT = 0.9
     clearHint()
   }
@@ -2537,6 +2568,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       release(SPRITE)
       release(tapeTex)
       release(ringTex)
+      release(desktop?.composite)
       release(bloomPass)
       release(composer)
       release(renderer)
@@ -2546,6 +2578,19 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   )
   return {
     play,
+    chooseCamera,
+    action,
+    hitNode,
+    scanAt,
+    clearPulses() {
+      signals.length = 0
+      for (const a of AG) a.flash = a.hitT = 0
+      for (const scan of scans) scan.m.visible = false
+    },
+    project(slot, radius) {
+      const a = secAng(slot)
+      return screenOf(new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, -0.04))
+    },
     AG,
     BAD,
     CJK,

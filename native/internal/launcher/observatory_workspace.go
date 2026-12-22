@@ -4,7 +4,6 @@ package launcher
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -12,66 +11,14 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-func (o observatory) scrim(id string) core.Node {
-	return core.Canvas{Class: "absolute inset-0", TestID: "launcher-observatory-dusk", Style: core.Style{PointerEvents: core.PointerEventsNone},
-		Draw: func(d *core.Drawing, size core.Size) {
-			w, h := float32(size.Width), float32(size.Height)
-			shade := core.RGB(0x040c19)
-			if o.contrast {
-				shade = o.sheet
-			}
-			a, b := float32(.92), float32(.44)
-			switch id {
-			case atlas:
-				a, b = .965, .935
-			case ambient:
-				a, b = .89, .58
-			}
-			if o.contrast {
-				a, b = 1, 1
-			}
-			d.SetFillGradient(core.CanvasLinear(0, 0, w, 0, core.GradientStop{Color: shade.Faded(a)}, core.GradientStop{Offset: 1, Color: shade.Faded(b)})).BeginPath().Rect(0, 0, w, h).Fill()
-			d.SetFillGradient(core.CanvasLinear(0, h*.61, 0, h, core.GradientStop{Color: shade.Faded(0)}, core.GradientStop{Offset: 1, Color: shade.Faded(.8)})).BeginPath().Rect(0, h*.61, w, h*.39).Fill()
-			if id == replay || o.contrast {
-				return
-			}
-			stars := rand.New(rand.NewPCG(58, 126))
-			for i := range 3 {
-				d.SetFillColor(o.ink.Faded(.16 + float32(i)*.12)).BeginPath()
-				for range 145 / (i + 1) {
-					r := .4 + .23*float32(i)
-					d.Ellipse(w*stars.Float32(), h*stars.Float32(), r, r)
-				}
-				d.Fill()
-			}
-			if id == ambient {
-				// A thin, tangential atmospheric limb along the bottom edge.
-				r := w * 1.6
-				x, y := w*.85, r+h*.69
-				d.SetFillGradient(core.CanvasRadial(x, y, r-h*.25, x, y, r+h*.22,
-					core.GradientStop{Color: shade.Faded(.72)}, core.GradientStop{Offset: .48, Color: o.tint.Faded(.21)},
-					core.GradientStop{Offset: .53, Color: o.ink.Faded(.86)}, core.GradientStop{Offset: .56, Color: o.tint.Faded(.38)}, core.GradientStop{Offset: 1, Color: o.tint.Faded(0)})).BeginPath().Rect(0, 0, w, h).Fill()
-			}
-		}}
-}
-
 func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *core.Signal[bool], hover func(bool)) core.Node {
 	w, h := size.Width, size.Height
-	margin := min(104, w*.055)
-	title := hudLabel("", 13, ui.Medium, o.muted)
-	title.ContentFunc = func() string {
-		s := o.State()
-		if s.Notice != "" {
-			return s.Notice
-		}
-		if id == replay && s.Current().Root != "" {
-			return o.names.Get()[s.Current().Root]
-		}
-		return fmt.Sprintf("符文星环   /   %02d 个活跃项目", len(s.Projects))
+	margin := min(90, w*.038)
+	brandW, brandH := min(298, w*.182), min(112, w*.068+16)
+	if id == replay {
+		margin = min(106, w*.06)
+		brandW, brandH = w*.38, 44
 	}
-	all := o.button("directory", "所有项目", o.command("directory"), glyph(lucide.Layers, 16, o.ink), hudLabel("所有项目", 14, ui.Semibold, o.ink))
-	all.Class = "h-[38px] px-[9px] rounded-full"
-	bar := core.Box("flex-1 flex-row items-center gap-[12px]", all, hudLabel("/", 13, ui.Medium, o.muted), title)
 	waiting := core.Show{When: func() bool { return o.State().Waiting != "" }, Then: func(*core.Scope) core.Node {
 		text := hudLabel("", 13, ui.Semibold, o.ink)
 		text.ContentFunc = func() string { return o.State().Waiting }
@@ -79,35 +26,38 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 		b.Class = "flex-1 rounded-full"
 		return o.desktopGlass(20, b)
 	}}
-	root := instrumentLayer(place(bar, margin-9, 20, w*.41, 44), place(waiting, w-margin-341, 22, 110, 40), place(o.dock(), w-margin-220, 20, 220, 44),
+	waitX := w - margin - 341
+	if o.Orbit != nil {
+		waitX -= 136
+	}
+	root := instrumentLayer(place(o.masthead(id, w), margin-9, 16, brandW, brandH), place(waiting, waitX, 22, 110, 40), place(o.dock(), w-margin-220, 20, 220, 44),
 		place(o.modes(), w/2-149, h-58, 298, 44))
 	if id == replay {
 		root.Children = append(root.Children, place(o.railHistory(), margin, h-160, w-margin*2, 97))
 	}
-	if id == atlas {
-		root.Children = append(root.Children, o.signals(size))
-	}
+
 	content := core.Dynamic(func(cx *core.Scope) core.Node {
 		page := o.menu.shown.Get()
 		if page == "list" {
 			switch id {
 			case atlas:
-				return o.projectTags(size, f, false)
+				return instrumentLayer(o.signals(size), o.projectTags(size, f, false))
 			case ambient:
 				return o.clock(cx, size, f, near, hover)
 			default:
-				return instrumentLayer(place(o.focus(), margin, h*.133, min(840, w*.392), h*.59), o.callout(f, w))
+				return instrumentLayer(place(o.focus(size), margin, 74, min(800, w*.376), h-247), o.callout(f, size))
 			}
 		}
 		width := min(610, max(392, w*.385))
-		height := min(810, h-163)
+		top := max(82, brandH+24)
+		height := min(810, h-top-81)
 		if id == replay {
 			height = min(810, h-244)
 		}
 		if page == "settings" {
 			height = min(399, height)
 		}
-		panel := place(o.sheetPanel(page, width, height), margin, 82, width, height)
+		panel := place(o.sheetPanel(page, width, height), margin, top, width, height)
 		phase := intro(cx, 170*time.Millisecond)
 		panel.StyleFunc = func() core.Style {
 			return core.Style{Opacity: core.Alpha(float32(phase())), Transform: core.Transform{TranslateX: core.Points(-12 * (1 - phase()))}}
@@ -134,7 +84,13 @@ func (o observatory) sheetPanel(page string, width, height core.Points) core.Nod
 		return o.desktopGlass(23, header, o.dialoguePanel())
 	case "graph":
 		return workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
-			header := core.Box("h-[56px] px-[9px] pl-[18px] flex-row items-center gap-[10px]", glyph(lucide.Workflow, 17, o.tint), hudLabel("实时工作流", 16, ui.Semibold, o.ink), core.Box("flex-1"), o.desktopIcon("list", "关闭", lucide.X, "list"))
+			header := core.Box("h-[56px] px-[9px] pl-[18px] flex-row items-center gap-[10px]", glyph(lucide.Workflow, 17, o.tint), hudLabel("实时工作流", 16, ui.Semibold, o.ink), core.Box("flex-1"))
+			if id := focusStep(p).ID; inspectable(p, id) {
+				chat := o.button("conversation", "查看当前步骤对话", func() { o.Act("step", id) }, glyph(lucide.MessagesSquare, 15, o.tint), hudLabel("步骤对话", 13, ui.Medium, o.tint))
+				chat.Class = "h-[36px] px-[8px] rounded-full"
+				header.Children = append(header.Children, chat)
+			}
+			header.Children = append(header.Children, o.desktopIcon("list", "关闭", lucide.X, "list"))
 			if !canPreview(p) {
 				return o.desktopGlass(23, header, o.empty(p))
 			}
@@ -152,30 +108,49 @@ func (o observatory) clock(cx *core.Scope, size core.Size, f orbitFrame, near *c
 		at := now.Get()
 		cx.AfterFunc(time.Minute-at.Sub(at.Truncate(time.Minute)), func() { now.Set(cx.WallTime()) })
 	})
-	date := hudLabel("", 17, ui.Medium, o.muted)
+	date := o.lettering("", min(22, size.Width*.014), ui.Medium, o.ink)
+	date.Style.LetterSpacingEm = .075
 	date.ContentFunc = func() string {
 		t := now.Get()
 		return t.Format("1月2日") + "  星期" + string([]rune("日一二三四五六")[t.Weekday()])
 	}
-	clock := hudLabel("", min(136, size.Width*.096), 300, o.ink)
+	clock := o.lettering("", min(160, size.Width*.098, size.Height*.18), 200, o.ink)
+	clock.Style.LetterSpacingEm = -.04
+	clock.Style.FontFeatures = map[string]int{"tnum": 1}
 	clock.ContentFunc = func() string { return now.Get().Format("15:04") }
-	block := core.Box("flex-1 justify-center gap-[7px]", date, clock, core.Box("h-[15px]"), workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
-		return o.headline(p, true)
+	block := core.Box("flex-1 justify-center gap-[7px]", core.Box("gap-[7px]", date, clock), core.Box("h-[15px]"), workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
+		return o.headline(p, size, true)
 	}))
-	projects := core.Show{When: near.Get, Then: func(*core.Scope) core.Node {
+	hint := core.Show{When: func() bool { return !near.Get() }, Then: func(*core.Scope) core.Node {
+		return core.View{Class: "flex-row items-center justify-center gap-[7px]", PointerEvents: core.PointerEventsNone, Children: []core.Node{
+			glyph(lucide.MousePointer2, 14, o.muted), o.lettering("靠近星环展开  ·  点击星团进入项目", 12, ui.Medium, o.muted)}}
+	}}
+	projects := core.Show{When: near.Get, Then: func(cx *core.Scope) core.Node {
+		phase := intro(cx, 200*time.Millisecond)
 		return core.Dynamic(func(*core.Scope) core.Node {
 			s := o.State()
-			row := core.Box("flex-1 flex-row items-center justify-center gap-[6px]")
+			row := core.Box("flex-row items-center justify-center gap-[6px]")
 			for i, p := range s.Projects[:min(5, len(s.Projects))] {
-				b := o.button("near-"+fmt.Sprint(i), p.Name, func() { o.enter(p.Root) }, hudLabel("●", 11, ui.Medium, sectorColor(i, len(s.Projects))), hudLabel(o.names.Get()[p.Root], 12, ui.Semibold, o.ink))
-				b.Class = "h-[36px] shrink px-[10px] rounded-full"
-				b.Style.Background = o.sheet.Faded(.78)
+				b := o.button("near-"+fmt.Sprint(i), p.Name, func() { o.enter(p.Root) }, o.beacon(sectorColor(i, len(s.Projects))), o.lettering(o.names.Get()[p.Root], 13, ui.Semibold, o.ink))
+				b.Class = "h-[34px] shrink px-[9px] rounded-full"
 				b.OnMouseEnter = func(core.MouseEvent) { hover(true) }
 				b.OnMouseLeave = func(core.MouseEvent) { hover(false) }
 				row.Children = append(row.Children, b)
 			}
-			return row
+			t := o.lettering(fmt.Sprintf("%02d 个项目", len(s.Projects)), 12, ui.Medium, o.ink)
+			all := o.button("near-all", "所有项目", o.command("directory"), t, glyph(lucide.ChevronDown, 12, o.muted))
+			all.Class = "px-[9px] h-[24px] rounded-full"
+			all.OnMouseEnter = func(core.MouseEvent) { hover(true) }
+			all.OnMouseLeave = func(core.MouseEvent) { hover(false) }
+			reveal := core.Box("flex-1", core.Box("items-center", all), row)
+			reveal.PointerEvents = core.PointerEventsBoxNone
+			reveal.StyleFunc = func() core.Style {
+				return core.Style{Opacity: core.Alpha(float32(phase())), Transform: core.Transform{TranslateY: core.Points((1 - phase()) * 8)}}
+			}
+			return reveal
 		})
 	}}
-	return instrumentLayer(place(block, size.Width*.084, size.Height*.13, size.Width*.35, size.Height*.59), place(projects, f.x-size.Width*.27, f.y+f.d/2+8, size.Width*.54, 38))
+	return instrumentLayer(place(block, size.Width*.092, size.Height*.145, size.Width*.325, size.Height*.59),
+		place(hint, f.x-132, f.y+f.d*.31+28, 264, 24),
+		place(projects, f.x-size.Width*.27, min(f.y+f.d/2+6, size.Height-121), size.Width*.54, 58))
 }

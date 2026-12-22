@@ -111,8 +111,8 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 		}
 	}
 	require("desktop", "stellar-stars", "mode-atlas", "mode-replay", "mode-ambient", "directory", "graph", "compact", "settings", "home", "add", "hide", "visit-1", "visit-3")
-	if app.Find("id:launcher-observatory-dusk").Props.PointerEvents != core.PointerEventsNone {
-		t.Fatal("scrim blocked desktop")
+	if app.Exists("id:launcher-observatory-dusk") {
+		t.Fatal("a desktop-wide background would obscure the wallpaper")
 	}
 	if app.Find("id:launcher-stellar-halo").Props.PointerEvents != core.PointerEventsNone {
 		t.Fatal("decorative backdrop blocks desktop clicks")

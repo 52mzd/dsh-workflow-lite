@@ -53,6 +53,19 @@ console.log(
     ' 个上游模块',
 )
 renameSync(join(ui, 'go.html'), join(ui, 'index.html'))
+// The monitor has its own scheme root. It can load its renderer but
+// can never navigate to the studio, panel or workflow service.
+const monitor = join(stage, 'monitor')
+await build({
+  root,
+  configFile: join(root, 'vite.config.ts'),
+  build: {
+    outDir: monitor,
+    emptyOutDir: true,
+    rollupOptions: { input: join(root, 'monitor.html') },
+  },
+})
+renameSync(join(monitor, 'monitor.html'), join(monitor, 'index.html'))
 const runtime = join(stage, 'runtime')
 rmSync(runtime, { force: true, recursive: true })
 for (const name of ['workflow.mjs', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'skills'])

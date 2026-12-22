@@ -21,8 +21,9 @@ import (
 // UI state is confined to the NSGo event loop. Workers capture a workspace
 // by reference, so a delayed response never gains access to the next folder.
 type Window struct {
-	monitor *monitorWindow
-	ring    *ringReader
+	monitor    *monitorWindow
+	monitorDir string
+	ring       *ringReader
 	projectState
 	panelState
 	tasks      []follow.Entry
@@ -55,6 +56,7 @@ func (w *Window) Root(cx *core.Scope) core.Node {
 	p, err := locations()
 	if err == nil {
 		var v core.WebView
+		w.monitorDir = filepath.Join(filepath.Dir(p.ui), "monitor")
 		w.prepareLauncher(cx)
 		v, err = w.mount(cx, p)
 		if err == nil {

@@ -93,6 +93,8 @@ func (s State) Current() Project {
 type Action func(command, target string)
 
 type View struct {
+	// Orbit is an optional, dedicated local renderer. No studio RPC is attached.
+	Orbit func(*core.Scope) core.WebView
 	State func() State
 	Act   Action
 	Drag  func(core.Node) core.Node

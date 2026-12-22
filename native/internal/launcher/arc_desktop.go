@@ -28,6 +28,7 @@ func MonitorSize(page string, skin Skin) (core.Points, core.Points) {
 }
 
 type observatory struct {
+	projection *core.Signal[*orbitProjection]
 	hud
 	mode     *core.Signal[string]
 	switchTo func(string)
@@ -182,35 +183,33 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 		cx.Animate(390*time.Millisecond, core.EaseInOut, func(t float64) { pose.Set(start.between(next, t)) })
 	})
 	o.page = "list"
-	return core.Dynamic(func(cx *core.Scope) core.Node {
+	o.projection = core.NewSignal[*orbitProjection](cx, nil)
+	frameNow := func() orbitFrame { return origin.between(pose.Get(), core.EaseInOut.At(o.menu.progress.Get())) }
+	failed := core.NewSignal(cx, false)
+	var scene core.Node
+	if o.Orbit != nil {
+		scene = o.orbitLayer(cx, view.Get, frameNow, size, failed, hover)
+	}
+	root := core.View{TestID: "launcher-desktop", Class: "w-full h-full", PointerEvents: core.PointerEventsBoxNone}
+	if scene != nil {
+		root.Children = append(root.Children, core.Show{When: func() bool { return !failed.Get() }, Then: func(*core.Scope) core.Node { return scene }})
+	}
+	root.Children = append(root.Children, core.Dynamic(func(cx *core.Scope) core.Node {
 		id := view.Get()
 		frame := orbitAt(id, size, origin)
-		var pointer func(bool)
-		if id == ambient {
-			pointer = hover
-		}
-		if id == preview {
-			pointer = o.peekHover
-		}
-		sky := o.observatorySky(frame.d, id == replay, id != replay, o.enter, pointer)
-		v := place(sky, frame.x-frame.d/2, frame.y-frame.d/2, frame.d, frame.d)
-		v.StyleFunc = func() core.Style {
-			t := core.EaseInOut.At(o.menu.progress.Get())
-			f := origin.between(pose.Get(), t)
-			return core.Style{Opacity: core.Alpha(float32(min(1, t*3))), Transform: core.Transform{
-				TranslateX: f.x - frame.x, TranslateY: f.y - frame.y, Scale: float32(f.d / frame.d),
-			}}
-		}
-		root := core.View{TestID: "launcher-desktop", Class: "w-full h-full"}
-		transition := intro(cx, 270*time.Millisecond)
-		if id != preview {
-			skyLight := instrumentLayer(o.scrim(id))
-			skyLight.StyleFunc = func() core.Style {
-				return core.Style{Opacity: core.Alpha(float32(transition() * o.menu.progress.Get()))}
+		body := instrumentLayer()
+		if scene == nil || failed.Get() {
+			var pointer func(bool)
+			if id == ambient {
+				pointer = hover
 			}
-			root.Children = append(root.Children, skyLight)
+			if id == preview {
+				pointer = o.peekHover
+			}
+			sky := o.observatorySky(frame.d, id == replay, id != replay, o.enter, pointer)
+			body.Children = append(body.Children, o.movingOrbit(sky, frame, frameNow))
 		}
-		root.Children = append(root.Children, v)
+		transition := intro(cx, 270*time.Millisecond)
 		var layer core.Node
 		if id == preview {
 			layer = o.peek(size, frame, origin)
@@ -222,9 +221,21 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 			faded := core.EaseInOut.At(min(1, max(0, (o.menu.progress.Get()-.2)/.63))) * transition()
 			return core.Style{Opacity: core.Alpha(float32(faded)), Transform: core.Transform{TranslateY: core.Points(9 * (1 - faded))}}
 		}
-		root.Children = append(root.Children, controls)
-		return root
-	})
+		body.Children = append(body.Children, controls)
+		return body
+	}))
+	return root
+}
+
+func (o observatory) movingOrbit(child core.Node, frame orbitFrame, frameNow func() orbitFrame) core.Node {
+	v := place(child, frame.x-frame.d/2, frame.y-frame.d/2, frame.d, frame.d)
+	v.StyleFunc = func() core.Style {
+		f := frameNow()
+		return core.Style{Opacity: core.Alpha(float32(min(1, o.menu.progress.Get()*3))), Transform: core.Transform{
+			TranslateX: f.x - frame.x, TranslateY: f.y - frame.y, Scale: float32(f.d / frame.d),
+		}}
+	}
+	return v
 }
 
 // Scoped to a view transition, never to a live project refresh.
