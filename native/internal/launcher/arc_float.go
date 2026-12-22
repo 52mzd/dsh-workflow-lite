@@ -19,9 +19,8 @@ func (h hud) skinPicker() core.Node {
 		id, title string
 	}{
 		{SkinOriginal, "original", "原版"},
-		{SkinArc, "arc", "弧光 · 浮窗"},
-		{SkinDesktop, "arc-desktop", "弧光 · 全桌面"},
 		{SkinRing, "arc-ring", "弧光 · 星环"},
+		{SkinDesktop, "arc-desktop", "弧光 · 全桌面"},
 	} {
 		selected := choice.skin == h.skin
 		ink := h.muted

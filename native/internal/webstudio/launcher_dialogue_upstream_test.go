@@ -16,8 +16,17 @@ import (
 // Exercise both log formats through the bundled workflow host. A replacement
 // task in the same project must not inherit even one frame of dialogue.
 func TestLauncherDialogueThroughWorkflowHost(t *testing.T) {
+	for _, skin := range []launcher.Skin{launcher.SkinRing, launcher.SkinDesktop} {
+		t.Run(string(skin), func(t *testing.T) { checkLauncherDialogueThroughWorkflowHost(t, skin) })
+	}
+}
+
+func checkLauncherDialogueThroughWorkflowHost(t *testing.T, skin launcher.Skin) {
 	c, _, _, _ := dialogueHarness(t)
 	w, l := c.window, c.window.monitor
+	s := l.state.GetUntracked()
+	s.Skin, s.CanDesktop = skin, true
+	l.state.Set(s)
 	script, err := filepath.Abs("../../../desktop/runtime/workflow.mjs")
 	if err != nil {
 		t.Fatal(err)

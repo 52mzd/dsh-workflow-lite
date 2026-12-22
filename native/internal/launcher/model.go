@@ -38,13 +38,16 @@ type Skin string
 
 const (
 	SkinOriginal Skin = ""
-	SkinArc      Skin = "arc"
 	SkinRing     Skin = "arc-ring"
 	SkinDesktop  Skin = "arc-desktop"
 )
 
 func (s Skin) Valid() bool {
-	return s == SkinOriginal || s == SkinArc || s == SkinDesktop || s == SkinRing
+	return s == SkinOriginal || s.Stellar()
+}
+
+func (s Skin) Stellar() bool {
+	return s == SkinRing || s == SkinDesktop
 }
 
 type State struct {
@@ -67,9 +70,15 @@ func (s State) displaySkin() Skin {
 		return SkinOriginal
 	}
 	if s.Skin == SkinDesktop && !s.CanDesktop {
-		return SkinArc
+		return SkinRing
 	}
 	return s.Skin
+}
+
+// FloatingRing includes the small-screen fallback, without changing the
+// user's saved desktop choice when the display becomes available again.
+func (s State) FloatingRing() bool {
+	return s.displaySkin() == SkinRing
 }
 
 func (s State) Current() Project {

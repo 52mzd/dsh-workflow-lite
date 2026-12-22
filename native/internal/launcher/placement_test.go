@@ -235,7 +235,7 @@ func TestMonitorFillsAnchoredScreenAndRestoresSmallWindow(t *testing.T) {
 	app.SetEnvironment(env)
 	env.WindowFrame = lastFrame(t, app)
 	app.SetEnvironment(env)
-	check(func() { skin.Set(SkinArc) }, panel)
+	check(func() { skin.Set(SkinRing) }, panel)
 	check(func() { page.Set("compact") }, compact)
 }
 

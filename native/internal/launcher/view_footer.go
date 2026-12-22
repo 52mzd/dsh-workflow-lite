@@ -95,6 +95,11 @@ func (h hud) footerButtons(target footerTarget) core.Node {
 	if target.manage {
 		add("manage", "托管会话", lucide.Handshake, h.ink, "manage", target.root, false)
 	}
+	if target.temporary && h.skin == SkinDesktop {
+		// The right-hand panel already previews the temporary workflow.
+		bar.Children = append(bar.Children, core.Box("flex-1 items-center", hudLabel("临时项目 · 只读", 12, ui.Medium, h.muted)))
+		return bar
+	}
 	if target.temporary || h.skin == SkinRing && target.preview && h.page != "graph" {
 		if h.page == "graph" {
 			add("open", "返回项目列表", lucide.Layers, h.tint, "list", "", false)

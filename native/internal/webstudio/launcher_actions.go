@@ -25,18 +25,23 @@ func (w *Window) launcherAction(command, target string) {
 	switch command {
 	case "compact", "list", "graph", "settings":
 		l.setPage(command)
-	case "orbit", "step", "visit", "round", "back", "hover":
-		if state.Skin != launcher.SkinRing {
+	case "orbit", "hover":
+		if !state.FloatingRing() {
+			return
+		}
+		if command == "orbit" {
+			l.setPage("orbit")
+			return
+		}
+		state.ManualExpand = !state.ManualExpand
+		l.prefs.ManualExpand = state.ManualExpand
+		l.state.Set(state)
+		l.save(w.cx)
+	case "step", "visit", "round", "back":
+		if !state.Skin.Stellar() {
 			return
 		}
 		switch command {
-		case "orbit":
-			l.setPage("orbit")
-		case "hover":
-			state.ManualExpand = !state.ManualExpand
-			l.prefs.ManualExpand = state.ManualExpand
-			l.state.Set(state)
-			l.save(w.cx)
 		case "back":
 			if state.Page == "dialogue" {
 				l.setPage(l.stepOrigin)
@@ -155,7 +160,7 @@ func (w *Window) launcherAction(command, target string) {
 		}
 		l.setPage("compact")
 	case "hide":
-		if state.Skin == launcher.SkinRing {
+		if state.Skin.Stellar() {
 			l.setPage("compact")
 		}
 		if !l.main.Visible() {

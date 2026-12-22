@@ -90,10 +90,32 @@ func Graph(project Project, width, height core.Points) core.Node {
 	return hud{}.graph(project, width, height)
 }
 
-func (skin hud) graph(project Project, width, height core.Points) core.Node {
+// Host controls can change before the next step observation. Only overlay
+// the current in-flight step, leaving recorded outcomes and history intact.
+func displayStep(p Project, step Step) Step {
+	if step.ID == "" || step.ID != p.Current || (step.Status != "" && step.Status != "running") {
+		return step
+	}
+	switch {
+	case p.Paused:
+		step.Status = "paused"
+	case p.Status == "waiting":
+		step.Status = "waiting"
+	case liveStep(p, step):
+		step.Status = "running"
+	}
+	return step
+}
+
+func (view hud) graph(project Project, width, height core.Points) core.Node {
 	metrics := standardCards
-	if skin.skin == SkinRing {
+	if view.skin.Stellar() {
 		metrics = ringCards
+		// Short flows can use the spare vertical space between cards.
+		// Long ones retain the exact row pitch used for scroll snapping.
+		if n := len(project.Steps); view.skin == SkinDesktop && n > 0 {
+			metrics.pitch = max(metrics.pitch, min(96, (float32(height)-8)/float32(n)))
+		}
 	}
 	h := metrics.canvasHeight(len(project.Steps), float32(height))
 	nodes, bw, bh := metrics.layout(project, float32(width), h)
@@ -104,21 +126,21 @@ func (skin hud) graph(project Project, width, height core.Points) core.Node {
 	var offset float32
 	if focus, ok := index[focusStep(project).ID]; ok {
 		offset = min(h-float32(height), max(0, nodes[focus].y+(bh-float32(height))/2))
-		if skin.arc() {
+		if view.skin.Stellar() {
 			// Start at a row boundary so the status labels of both edge
 			// cards remain readable when an even number of rows fits.
 			offset = float32(int((offset+.5)/metrics.pitch)) * metrics.pitch
 		}
 	}
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		dark := cx.Dark() || skin.skin == SkinRing && !skin.contrast
+		dark := cx.Dark() || view.skin.Stellar() && !view.contrast
 		p := lightGraph
 		if dark {
 			p = darkGraph
 		}
-		if skin.arc() && !skin.contrast {
-			p.panel, p.text, p.subtle = skin.sheet.Faded(.75), skin.ink, skin.muted
-			p.accent, p.wire, p.success = skin.tint, skin.tint, skin.live
+		if view.skin.Stellar() && !view.contrast {
+			p.panel, p.text, p.subtle = view.sheet.Faded(.75), view.ink, view.muted
+			p.accent, p.wire, p.success = view.tint, view.tint, view.live
 		}
 		frame := core.Style{Width: core.Pt(width), Height: core.Pt(core.Points(h))}
 		// The monitor panel provides the only backdrop, including on hosts
@@ -133,15 +155,13 @@ func (skin hud) graph(project Project, width, height core.Points) core.Node {
 				color := p.wire
 				if !e.Taken {
 					color = color.Faded(.8)
-				} else if skin.arc() && b <= a {
+				} else if view.skin.Stellar() && b <= a {
 					color = p.warn
 				}
 				arrow(d, route(nodes[a], nodes[b], bw, bh, b <= a), color, e.Taken)
 			}
 			for _, n := range nodes {
-				if project.Paused && n.ID == project.Current && n.Status == "running" {
-					n.Status = "paused"
-				}
+				n.Step = displayStep(project, n.Step)
 				p.card(d, n, bw, bh, n.ID == project.Current, dark)
 			}
 		}}
@@ -155,9 +175,9 @@ func (skin hud) graph(project Project, width, height core.Points) core.Node {
 			}))
 		}
 		layers = append(layers, graph)
-		if skin.skin == SkinRing && project.Ref != "" && project.Generation != "" && project.Status != "offline" {
+		if view.skin.Stellar() && project.Ref != "" && project.Generation != "" && project.Status != "offline" {
 			for _, n := range nodes {
-				card := skin.button("step-"+n.ID, "查看"+n.ID+" "+stepTitle(n.Step)+"对话", func() { skin.Act("step", n.ID) })
+				card := view.button("step-"+n.ID, "查看"+n.ID+" "+stepTitle(n.Step)+"对话", func() { view.Act("step", n.ID) })
 				card.Style.Position, card.Style.CornerRadius = core.Absolute, 8
 				card.Style.Left, card.Style.Top = core.Pt(core.Points(n.x)), core.Pt(core.Points(n.y))
 				card.Style.Width, card.Style.Height = core.Pt(core.Points(bw)), core.Pt(core.Points(bh))

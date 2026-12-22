@@ -41,7 +41,7 @@ func (d *dialogueReader) clear() {
 
 func dialogueSelection(s launcher.State) ring.StepRequest {
 	p, d := s.Current(), s.Dialogue
-	if s.Skin != launcher.SkinRing || s.Page != "dialogue" || d.StepID == "" ||
+	if !s.Skin.Stellar() || s.Page != "dialogue" || d.StepID == "" ||
 		p.Root == "" || p.Ref == "" || p.Generation == "" || p.Status == "offline" ||
 		p.Temporary && s.RegisteredOnly || !slices.ContainsFunc(p.Steps, func(step launcher.Step) bool { return step.ID == d.StepID }) {
 		return ring.StepRequest{}
@@ -99,7 +99,7 @@ func (w *Window) refreshLauncherDialogue(ctx context.Context, q ring.StepRequest
 			}
 			next.Messages = monitorMessages(result.Messages)
 			if len(next.Messages) < len(result.Messages) {
-				next.Issue = fmt.Sprintf("浮窗仅显示最近 %d 条消息。", monitorMessageLimit)
+				next.Issue = fmt.Sprintf("桌面监控仅显示最近 %d 条消息。", monitorMessageLimit)
 			}
 		}
 		cx.Post(func() {

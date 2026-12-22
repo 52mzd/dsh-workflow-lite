@@ -82,9 +82,9 @@ file that no row links is reported as an `index-orphan`.
 
 ## 桌面监控的显示与输入区域 {#monitor-surfaces}
 
-**Trigger** 切换监控外观、移动浮窗或展开全桌面仪表。
+**Trigger** 切换监控外观、移动浮窗或展开全桌面星环。
 
-**Constraint** 监控沿用同一窗口、只读订阅和受权限约束的操作入口。外观恢复见 req:frontend/index#studio-appearance。全桌面使用显示器工作区，收起时恢复浮窗锚点，不能把系统回报的全桌面尺寸当作拖动。透明根视图不绘制背景，装饰性仪表底板和连线禁用指针事件。部分窗口系统按矩形计算输入区域，仅靠圆角会挡住背后的桌面。参考 `native/internal/launcher/placement.go`、`arc_desktop.go` 和 `arc_instrument.go`。
+**Constraint** 监控沿用同一窗口、只读订阅和受权限约束的操作入口。外观恢复见 req:frontend/index#studio-appearance。全桌面使用显示器工作区，收起时恢复浮窗锚点，不能把系统回报的全桌面尺寸当作拖动。透明根视图不绘制背景，装饰性星环背景和连线禁用指针事件，旋转和点选的输入区域限制在环内。部分窗口系统按矩形计算输入区域，仅靠圆角会挡住背后的桌面。参考 `native/internal/launcher/placement.go`、`arc_desktop.go` 和 `stellar_scene_desktop.go`。
 
 ## 主窗口与桌面监控的外观偏好 {#studio-appearance}
 

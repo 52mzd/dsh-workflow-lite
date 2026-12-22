@@ -33,8 +33,6 @@ type hud struct {
 	tint, live, danger, selection core.Color
 }
 
-func (h hud) arc() bool { return h.skin == SkinArc || h.skin == SkinDesktop || h.skin == SkinRing }
-
 // WindowContent owns placement for the lifetime of the native window.
 func (v View) WindowContent(cx *core.Scope) core.Node {
 	return v.content(cx, true)
@@ -81,18 +79,32 @@ func (v View) content(cx *core.Scope, standalone bool) core.Node {
 
 func (v View) menuContent(menu menuMotion, names *core.Memo[map[string]string], skin Skin, page func() string) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		h := hud{View: v, page: menu.shown.Get(), skin: skin, menu: menu, names: names, dark: cx.Dark()}
-		if h.skin == SkinRing && !cx.Env().IncreaseContrast() {
+		h := hud{View: v, skin: skin, menu: menu, names: names, dark: cx.Dark()}
+		if h.skin.Stellar() && !cx.Env().IncreaseContrast() {
 			// Deep glass and luminous ink are independent of the wallpaper.
 			h.dark = true
 		}
 		h.appearance(cx)
-		if h.skin == SkinDesktop && h.page != "compact" {
-			size := cx.Env().Window()
-			if fitsDesktop(size) {
-				return h.fullDesktop(size)
-			}
+		if skin == SkinDesktop {
+			// Only resize or fold the scene when the window actually changes.
+			// Page switches belong to the wings, not the camera.
+			expanded := core.NewMemo(cx, func() bool { return menu.shown.Get() != "compact" })
+			return core.Dynamic(func(cx *core.Scope) core.Node {
+				if size := cx.Env().Window(); expanded.Get() && fitsDesktop(size) {
+					return h.fullDesktop(size)
+				}
+				return h.floating(page)
+			})
 		}
+		return h.floating(page)
+	})
+}
+
+func (h hud) floating(page func() string) core.Node {
+	menu := h.menu
+	return core.Dynamic(func(*core.Scope) core.Node {
+		h := h
+		h.page = menu.shown.Get()
 		nodes := []core.Node{h.bar()}
 		if h.page != "compact" {
 			panel := menu.stage("panel", h.panel(), .06, 12, -8, .977)
@@ -168,7 +180,7 @@ func (h *hud) appearance(cx *core.Scope) {
 		h.muted, h.edge = h.ink, h.ink.Faded(.5)
 	}
 	h.tint = glassAccent(env.AccentColor(), h.dark)
-	if h.arc() && !h.contrast {
+	if h.skin.Stellar() && !h.contrast {
 		h.arcAppearance()
 	}
 }
@@ -215,10 +227,8 @@ func (h hud) legibility(radius core.Points, light, dark float32) core.Node {
 	if h.dark {
 		opacity = dark
 	}
-	if h.skin == SkinRing {
+	if h.skin.Stellar() {
 		opacity = min(.86, opacity+.27)
-	} else if h.arc() {
-		opacity = min(.9, opacity+.13)
 	}
 	return core.View{Class: "absolute inset-[1px]", Style: core.Style{
 		CornerRadius: radius - 1, Background: h.sheet.Faded(opacity), PointerEvents: core.PointerEventsNone,
@@ -265,7 +275,7 @@ func (h hud) orb(id, title string, icon symbol, diameter core.Points, selected b
 		backing = h.legibility(diameter/2, .82, .83)
 	}
 	b := h.button(id, title, h.command(id), backing, glyph(icon, diameter*.43, tone))
-	if selected && h.arc() {
+	if selected && h.skin.Stellar() {
 		b.Children = append(b.Children, h.arcRim())
 	}
 	b.Style = b.Style.Merge(style)
@@ -289,7 +299,7 @@ func (h hud) bar() core.Node {
 	}
 	rowHeight := core.Pt(max(height, 58))
 	plate := h.surface(22)
-	if h.arc() {
+	if h.skin.Stellar() {
 		plate.CornerRadius = height / 2
 	}
 	plate.Position, plate.Left, plate.Right, plate.Height = core.Absolute, core.Pt(0), core.Pt(0), core.Pt(height)
@@ -339,10 +349,8 @@ func (h hud) bar() core.Node {
 	toggle.NoFocus = true
 	toggle.Style = toggle.Style.Merge(core.Style{Width: core.Pt(36), Height: rowHeight, CornerRadius: 10, Padding: core.Edges{Right: 11}})
 	var mark core.Node = runeMarkHandle()
-	if h.skin == SkinRing {
+	if h.skin.Stellar() {
 		mark = core.Box("w-[56px] items-center justify-center pl-[6px]", h.stellarMark(46))
-	} else if h.arc() {
-		mark = core.Box("w-[56px] items-center justify-center pl-[6px]", h.arcMark(46))
 	}
 	if h.placement.canDrag() {
 		// Pan activation consumes the press. Keep the two independent
@@ -389,17 +397,16 @@ func (h hud) rail() core.Node {
 func (h hud) summary(s State) (string, string) {
 	p := s.Current()
 	name := "星环"
-	if h.arc() {
-		name = "弧光"
-	}
-	if h.skin == SkinRing {
+	if h.skin == SkinDesktop {
+		name = "弧光 · 全桌面"
+	} else if h.skin == SkinRing {
 		name = "弧光 · 星环"
 	}
 	if s.Notice != "" {
 		return name, s.Notice
 	}
 	if p.Root == "" {
-		if h.skin == SkinRing {
+		if h.skin.Stellar() {
 			return name, "暂无活跃项目"
 		}
 		return name + " · 工作流", "暂无活跃项目"

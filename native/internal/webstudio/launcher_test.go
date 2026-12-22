@@ -31,13 +31,13 @@ func TestLauncherSkinReadsLegacyAndMalformedPreferences(t *testing.T) {
 		{`,"skin":"arc-ring"`, launcher.SkinRing},
 		{`,"skin":"other"`, launcher.SkinOriginal},
 		{`,"skin":42`, launcher.SkinOriginal},
-		{`,"skin":"arc"`, launcher.SkinArc},
+		{`,"skin":"arc"`, launcher.SkinRing},
 		{`,"skin":"arc-desktop"`, launcher.SkinDesktop},
 	} {
-		raw := `{"roots":["project"],"selected":"project","desktop":true,"hidden":true,"registeredOnly":true` + tc.field + `}`
+		raw := `{"roots":["project"],"selected":"project","desktop":true,"hidden":true,"registeredOnly":true,"manualExpand":true` + tc.field + `}`
 		prefs := parseLauncherPrefs(raw)
 		if prefs.Skin != tc.want || prefs.Selected != "project" || !slices.Equal(prefs.Roots, []string{"project"}) ||
-			!prefs.RegisteredOnly || !prefs.Hidden || !prefs.Desktop {
+			!prefs.RegisteredOnly || !prefs.Hidden || !prefs.Desktop || !prefs.ManualExpand {
 			t.Fatalf("lost launcher preferences reading %s: %+v", raw, prefs)
 		}
 	}
@@ -104,8 +104,8 @@ func TestLauncherSkinSelectionAndWindowCapabilities(t *testing.T) {
 			t.Fatal("skin change modified project grants or subscriptions")
 		}
 	}
-	selectSkin(launcher.SkinArc, true)
 	selectSkin(launcher.SkinRing, true)
+	selectSkin("arc", false)
 	selectSkin("astral", false)
 	selectSkin(launcher.SkinDesktop, true)
 	selectSkin(launcher.SkinOriginal, true)
@@ -118,11 +118,34 @@ func TestLauncherSkinSelectionAndWindowCapabilities(t *testing.T) {
 			t.Fatal("desktop mode still available without placement or transparency")
 		}
 		selectSkin(launcher.SkinDesktop, false)
-		selectSkin(launcher.SkinArc, true)
+		selectSkin(launcher.SkinRing, true)
 		app.SetEnvironment(env)
 		if !l.state.GetUntracked().CanDesktop {
 			t.Fatal("desktop mode still unavailable after restoring capabilities")
 		}
+	}
+}
+
+func TestLauncherRingFallbackPreservesDesktopPreference(t *testing.T) {
+	c := clientHarness(t)
+	w := c.window
+	l := &monitorWindow{cx: w.cx, prefs: launcherPrefs{Skin: launcher.SkinDesktop}}
+	l.state = core.NewSignalFunc(w.cx, launcher.State{Skin: l.prefs.Skin, CanDesktop: true, Page: "list"},
+		func(a, b launcher.State) bool { return false })
+	w.monitor = l
+	w.launcherAction("hover", "")
+	w.launcherAction("orbit", "")
+	s := l.state.GetUntracked()
+	if s.ManualExpand || s.Page != "list" {
+		t.Fatal("full desktop accepted floating-only controls")
+	}
+	s.CanDesktop = false
+	l.state.Set(s)
+	w.launcherAction("hover", "")
+	w.launcherAction("orbit", "")
+	raw, _ := w.cx.Storage().GetItem(launcherKey)
+	if s = l.state.GetUntracked(); !s.ManualExpand || s.Page != "orbit" || parseLauncherPrefs(raw).Skin != launcher.SkinDesktop {
+		t.Fatalf("unusable fallback or lost desktop preference: %+v, %s", s, raw)
 	}
 }
 

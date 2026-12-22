@@ -58,7 +58,7 @@ func TestRingHoverPreviewAndPin(t *testing.T) {
 	app.Press(bar)
 	app.Advance(menuClose)
 	page("compact")
-	for _, s := range []State{{Page: "compact", Skin: SkinRing, ManualExpand: true}, {Page: "compact", Skin: SkinArc}, {Page: "compact", Skin: SkinOriginal}, {Page: "compact", Skin: SkinDesktop, CanDesktop: true}} {
+	for _, s := range []State{{Page: "compact", Skin: SkinRing, ManualExpand: true}, {Page: "compact", Skin: SkinOriginal}, {Page: "compact", Skin: SkinDesktop, CanDesktop: true}} {
 		app.HoverOut()
 		state.Set(&s)
 		app.Settle()

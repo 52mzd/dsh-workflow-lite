@@ -24,13 +24,14 @@ type stellarCluster struct {
 }
 
 type stellarSky struct {
-	clusters []stellarCluster
-	targets  []point
-	steps    []Step
-	r        float32
-	center   point
-	spin     float64
-	flatten  float32
+	desktop, interactive bool
+	clusters             []stellarCluster
+	targets              []point
+	steps                []Step
+	r                    float32
+	center               point
+	spin                 float64
+	flatten              float32
 }
 
 var stellarSpectrum = [...]uint32{
@@ -47,7 +48,10 @@ func newStellarSky(p Project) *stellarSky {
 	lobes := max(1, (len(stellarSpectrum)+segments/2)/max(1, segments))
 	n := segments * lobes
 	rng := rand.New(rand.NewPCG(13, 41))
-	sky := &stellarSky{steps: steps, targets: make([]point, n), clusters: make([]stellarCluster, 0, n+1)}
+	sky := &stellarSky{
+		steps: steps, targets: make([]point, n), clusters: make([]stellarCluster, 0, n+1),
+		interactive: p.Generation != "" && p.Ref != "",
+	}
 	// The final, white nucleus is the common hub. It has no step target.
 	for i := 0; i <= n; i++ {
 		c := stellarCluster{color: core.RGB(0xf5fcff)}
@@ -87,7 +91,7 @@ const filamentLength = 15
 // Use the same projected points for hit testing and drawing. No rounding an
 // angle back to a step, which would select the wrong one at a steep tilt.
 func (s *stellarSky) pick(p core.Point) string {
-	if s.r <= 0 {
+	if s.r <= 0 || len(s.steps) == 0 {
 		return ""
 	}
 	best, id := s.r*s.r*.24*.24, ""
@@ -115,11 +119,15 @@ func (s *stellarSky) pick(p core.Point) string {
 
 func (s *stellarSky) draw(d *core.Drawing, size core.Size, cam stellarCamera, t float64) {
 	a := newDial(d, size)
-	if a.r <= 0 || len(s.steps) == 0 {
+	if a.r <= 0 || !s.desktop && len(s.steps) == 0 {
 		s.r = 0
 		return
 	}
-	a.r *= .98
+	if s.desktop {
+		a.r *= .94
+	} else {
+		a.r *= .98
+	}
 	s.r = a.r
 	spin, tilt := cam.spin+t*.085, cam.tilt+.075*math.Sin(t*.64)
 	sx, cx := float32(math.Sin(spin)), float32(math.Cos(spin))
@@ -131,9 +139,17 @@ func (s *stellarSky) draw(d *core.Drawing, size core.Size, cam stellarCamera, t 
 		return point{a.x + x*scale, a.y + (cy*y-sy*v.z)*scale}
 	}
 	d.Save().Translate(a.x, a.y).Scale(1, cy).Rotate(float32(spin))
-	s.engrave(d)
+	if s.desktop {
+		s.desktopRings(d)
+	} else {
+		s.engrave(d)
+	}
 	d.Restore()
 	d.Save().SetComposite(core.CompositeLighter)
+	width, spark := float32(.31), float32(.37)
+	if s.desktop {
+		width, spark = min(.43, .28+a.r*.00045), min(.73, .32+a.r*.001)
+	}
 	for i, cluster := range s.clusters {
 		center := project(cluster.origin)
 		if i < len(s.targets) {
@@ -153,21 +169,30 @@ func (s *stellarSky) draw(d *core.Drawing, size core.Size, cam stellarCamera, t 
 		)).BeginPath().Ellipse(center.x, center.y, r, r).Fill()
 		// Batch all filaments of a cluster into one path. Add sparks only
 		// at the junctions, leaving the filigree visible between them.
-		d.SetStrokeColor(c.Faded(.55)).SetLineWidth(.31).BeginPath()
+		d.SetStrokeColor(c.Faded(.55)).SetLineWidth(width).BeginPath()
 		for j, v := range cluster.strands {
 			q := project(v)
 			if j%filamentLength == 0 {
 				d.MoveTo(q.x, q.y)
 			} else {
 				d.LineTo(q.x, q.y)
+				if s.desktop && j%5 == 3 {
+					next := project(cluster.strands[j-3])
+					d.LineTo(next.x, next.y).MoveTo(q.x, q.y)
+				}
 			}
 		}
 		d.Stroke().SetFillColor(ui.Mix(c, core.RGB(0xffffff), .28)).BeginPath()
 		for j := 1; j < len(cluster.strands); j += 5 {
 			q := project(cluster.strands[j])
-			d.Rect(q.x-.37, q.y-.37, .74, .74)
+			d.Rect(q.x-spark, q.y-spark, 2*spark, 2*spark)
 		}
 		d.Fill()
+		if s.desktop && cluster.live {
+			s.traceSector(d, i, center, c, glow)
+		} else if s.desktop && i == len(s.clusters)-1 {
+			stellarFlare(d, center, c, a.r*glow)
+		}
 	}
 	d.Restore()
 }

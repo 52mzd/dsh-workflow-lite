@@ -25,6 +25,9 @@ func TestArcSkinPicker(t *testing.T) {
 		}}.Content(cx)
 	}, nsgotest.Size(Size("settings")))
 	const prefix = "id:launcher-skin-"
+	if app.Exists(prefix + "arc") {
+		t.Fatal("retired skin is still selectable")
+	}
 	if !app.Find(prefix + "original").Props.Selected {
 		t.Fatal("legacy settings must start on the original skin")
 	}
@@ -39,7 +42,7 @@ func TestArcSkinPicker(t *testing.T) {
 	for _, choice := range []struct {
 		id, title string
 		skin      Skin
-	}{{"arc", "弧光 · 浮窗", SkinArc}, {"arc-ring", "弧光 · 星环", SkinRing}, {"arc-desktop", "弧光 · 全桌面", SkinDesktop}, {"original", "原版", SkinOriginal}} {
+	}{{"arc-ring", "弧光 · 星环", SkinRing}, {"arc-desktop", "弧光 · 全桌面", SkinDesktop}, {"original", "原版", SkinOriginal}} {
 		id := prefix + choice.id
 		if b := app.Find(id); b.Props.Disabled || b.Props.Label != choice.title || b.Frame.Size.Height < 44 {
 			t.Fatalf("unusable picker %s", choice.title)
@@ -51,10 +54,10 @@ func TestArcSkinPicker(t *testing.T) {
 	}
 }
 
-func TestArcFloatKeepsScrollDuringUpdates(t *testing.T) {
+func TestRingKeepsScrollDuringUpdates(t *testing.T) {
 	current := reviewProject()
 	current.Name = "Workflow Lite"
-	s := State{Skin: SkinArc, Page: "list"}
+	s := State{Skin: SkinRing, Page: "list"}
 	for _, name := range []string{"A", "B", "C", "D", "E"} {
 		s.Projects = append(s.Projects, Project{Name: name, Root: "/" + name, Status: "chat"})
 	}
@@ -80,13 +83,13 @@ func TestArcFloatKeepsScrollDuringUpdates(t *testing.T) {
 	}
 }
 
-func TestArcFloatProjectSelectionAndLiveTrail(t *testing.T) {
+func TestRingProjectSelectionAndLiveTrail(t *testing.T) {
 	flow := reviewProject()
 	flow.Name, flow.Task, flow.Host = "Workflow Lite", "项目监控", "codex"
 	chat := Project{Root: "/chat", Name: "SpecRune", Host: "dsh", Temporary: true, Status: "chat"}
 	var state *core.Signal[*State]
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		state = core.NewSignal(cx, &State{Skin: SkinArc, Page: "list", Projects: []Project{flow, chat}})
+		state = core.NewSignal(cx, &State{Skin: SkinRing, Page: "list", Projects: []Project{flow, chat}})
 		return View{State: func() State { return *state.Get() }, Act: func(cmd, target string) {
 			s := *state.Get()
 			switch cmd {

@@ -57,7 +57,14 @@ func parseLauncherPrefs(raw string) launcherPrefs {
 		return launcherPrefs{}
 	}
 	var skin launcher.Skin
-	if json.Unmarshal(saved.Skin, &skin) == nil && skin.Valid() {
+	if json.Unmarshal(saved.Skin, &skin) != nil {
+		return saved.launcherPrefs
+	}
+	// Only previously saved preferences may name the retired floating skin.
+	if skin == "arc" {
+		skin = launcher.SkinRing
+	}
+	if skin.Valid() {
 		saved.launcherPrefs.Skin = skin
 	}
 	return saved.launcherPrefs

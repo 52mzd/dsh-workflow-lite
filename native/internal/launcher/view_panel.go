@@ -11,11 +11,7 @@ import (
 )
 
 func (h hud) panel() core.Node {
-	// On a full desktop the graph already occupies its own surface.
 	panelPage := h.page
-	if h.skin == SkinDesktop && panelPage == "graph" {
-		panelPage = "list"
-	}
 	title := "监控项目"
 	body := h.list
 	switch panelPage {
@@ -71,15 +67,7 @@ func (h hud) panel() core.Node {
 		header.Children = append(header.Children, back)
 		if panelPage == "dialogue" {
 			heading.Content = ""
-			heading.ContentFunc = func() string {
-				s := h.State()
-				for _, step := range s.Current().Steps {
-					if step.ID == s.Dialogue.StepID {
-						return step.ID + " " + stepTitle(step)
-					}
-				}
-				return title
-			}
+			heading.ContentFunc = h.dialogueTitle
 		}
 	}
 	header.Children = append(header.Children, heading, core.Box("flex-1 min-w-0 items-end", info))
@@ -136,7 +124,7 @@ func (h hud) row(cx *core.Scope, item func() Project, index func() int) core.Nod
 		if p.managed() && p.Paused {
 			status = lucide.CirclePause
 		}
-		if h.arc() {
+		if h.skin.Stellar() {
 			return h.arcProject(p, selected.Get(), kind, status)
 		}
 		mark := h.muted
@@ -167,9 +155,13 @@ func (h hud) row(cx *core.Scope, item func() Project, index func() int) core.Nod
 		// Reveal the row and its steps on selection, never on a progress
 		// refresh while the user is browsing other monitored projects.
 		row.Reveal(core.RevealOptions{Vertical: core.ScrollAlignNearest})
+		if h.skin == SkinDesktop {
+			// The desktop has a dedicated chronological execution list.
+			return nil
+		}
 		return workflowView(item, h.trail)
 	}}
-	if h.arc() {
+	if h.skin.Stellar() {
 		return h.arcRow(row, pick, track)
 	}
 	pick.Style = pick.Style.Merge(core.Style{Height: core.Pt(58), Padding: core.Edges{Left: 11, Right: 10}, Margin: core.Edges{Left: 8, Right: 8, Top: 2, Bottom: 2},
@@ -244,7 +236,7 @@ func (h hud) trail(p Project) core.Node {
 		}
 		mark := core.View{Class: "items-center justify-center w-[18px] h-[18px] rounded-full", Style: core.Style{Background: ink}, Children: []core.Node{glyph(icon, 12, h.sheet)}}
 		children := []core.Node{connector, mark}
-		if h.arc() {
+		if h.skin.Stellar() {
 			children = append(children, hudLabel(step.ID+" "+stepTitle(step), 11, ui.Semibold, ink))
 		} else {
 			title := hudLabel(stepTitle(step), 11, ui.Medium, ink)
@@ -280,7 +272,7 @@ func (h hud) trail(p Project) core.Node {
 	}
 	b := h.button("trail", "预览工作流与最近步骤", h.command("graph"), cells...)
 	b.Style.Gap = 0
-	if h.arc() {
+	if h.skin.Stellar() {
 		b.Style.Height, b.Style.CornerRadius = core.Pt(62), 14
 		b.Style.Padding = core.Edges{Left: 9, Right: 9}
 		return b
@@ -360,7 +352,7 @@ func (h hud) settings() core.Node {
 		b := h.button(id, title, press, glyph(icon, 18, h.tint),
 			core.Box("flex-1 min-w-0 gap-[3px]", hudLabel(title, 13, ui.Semibold, h.ink), sub), glyph(lucide.ChevronRight, 14, h.muted))
 		b.AccessibilityDescriptionFunc = detail
-		if h.skin == SkinRing {
+		if h.skin.Stellar() {
 			b.Class = "h-[48px] shrink-0"
 		} else {
 			b.Style = b.Style.Merge(ui.FillRest)
@@ -422,7 +414,7 @@ func (h hud) settings() core.Node {
 		remove,
 		action("hide-panel", "隐藏桌面监控", func() string { return "从主窗口侧栏「桌面监控」找回" }, lucide.EyeOff, h.command("hide")),
 		action("quit", "退出应用", func() string { return "同时关闭工作台和桌面监控" }, lucide.Power, h.command("quit")))
-	if h.skin == SkinRing {
+	if h.skin.Stellar() {
 		return core.Box("flex-1 min-h-0", h.skinPicker(), core.Scroll{TestID: "launcher-settings-scroll", Style: ui.FillRest, Children: actions})
 	}
 	return core.Box("flex-1", append([]core.Node{h.skinPicker()}, actions...)...)

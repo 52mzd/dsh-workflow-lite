@@ -27,11 +27,7 @@ func (c stellarCamera) drag(delta core.Point) stellarCamera {
 // observation can change the light on a node without resetting the view.
 func (h hud) stellarScene() core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		motion := stellarMotion{
-			camera:  core.NewSignal(cx, stellarCamera{tilt: .26}),
-			paused:  core.NewSignal(cx, false),
-			elapsed: core.NewSignal(cx, 0.0),
-		}
+		motion := newStellarMotion(cx)
 		return workflowView(func() Project { return h.State().Current() }, func(p Project) core.Node {
 			if !canPreview(p) || p.Root == "" || p.Status == "offline" || p.Generation == "" || p.Ref == "" {
 				return h.empty(p)
@@ -39,7 +35,7 @@ func (h hud) stellarScene() core.Node {
 			return core.Dynamic(func(cx *core.Scope) core.Node {
 				motion.animate(cx)
 				return core.Box("flex-1 min-h-0",
-					core.Box("flex-1 min-h-0", motion.field(h, newStellarSky(p)), motion.controls(h)), h.stellarVisits(p))
+					core.Box("flex-1 min-h-0", motion.field(h, newStellarSky(p)), motion.controls(h, 0)), h.stellarVisits(p))
 			})
 		})
 	})
@@ -49,6 +45,14 @@ type stellarMotion struct {
 	camera  *core.Signal[stellarCamera]
 	paused  *core.Signal[bool]
 	elapsed *core.Signal[float64]
+}
+
+func newStellarMotion(cx *core.Scope) stellarMotion {
+	return stellarMotion{
+		camera:  core.NewSignal(cx, stellarCamera{tilt: .26}),
+		paused:  core.NewSignal(cx, false),
+		elapsed: core.NewSignal(cx, 0.0),
+	}
 }
 
 func (m stellarMotion) animate(cx *core.Scope) {
@@ -74,11 +78,27 @@ func (m stellarMotion) animate(cx *core.Scope) {
 }
 
 func (m stellarMotion) field(h hud, sky *stellarSky) core.Node {
+	v := m.gestures(h, sky, core.Point{})
+	v.Class, v.TestID = "flex-1 min-h-0", "launcher-stellar-field"
+	v.Children = []core.Node{m.stars(sky)}
+	return v
+}
+
+func (m stellarMotion) stars(sky *stellarSky) core.Canvas {
+	return core.Canvas{
+		Class: "absolute inset-0", TestID: "launcher-stellar-stars",
+		Style: core.Style{PointerEvents: core.PointerEventsNone},
+		Draw: func(d *core.Drawing, size core.Size) {
+			sky.draw(d, size, m.camera.Get(), m.elapsed.Get())
+		},
+	}
+}
+
+func (m stellarMotion) gestures(h hud, sky *stellarSky, origin core.Point) core.View {
 	var start stellarCamera
 	var moved bool
-	return core.View{
-		Class: "flex-1 min-h-0", TestID: "launcher-stellar-field",
-		Hint:  "拖动旋转星环，点击星团查看步骤对话",
+	v := core.View{
+		Hint:  "拖动旋转星环",
 		Style: core.Style{Cursor: core.CursorGrab}, PointerEvents: core.PointerEventsBoxOnly,
 		PanActivation: core.PanActivation{ActiveOffsetX: 3, ActiveOffsetY: 3},
 		OnPressDown:   func(core.PressEvent) { moved = false },
@@ -88,22 +108,20 @@ func (m stellarMotion) field(h hud, sky *stellarSky) core.Node {
 			}
 			m.camera.Set(start.drag(e.Translation))
 		},
-		OnPress: func(e core.PressEvent) {
-			if id := sky.pick(e.Position); !moved && id != "" {
+	}
+	if sky.interactive {
+		v.Hint += "，点击星团查看步骤对话"
+		v.OnPress = func(e core.PressEvent) {
+			at := core.Point{X: e.Position.X + origin.X, Y: e.Position.Y + origin.Y}
+			if id := sky.pick(at); !moved && id != "" {
 				h.Act("step", id)
 			}
-		},
-		Children: []core.Node{core.Canvas{
-			Class: "absolute inset-0", TestID: "launcher-stellar-stars",
-			Style: core.Style{PointerEvents: core.PointerEventsNone},
-			Draw: func(d *core.Drawing, size core.Size) {
-				sky.draw(d, size, m.camera.Get(), m.elapsed.Get())
-			},
-		}},
+		}
 	}
+	return v
 }
 
-func (m stellarMotion) controls(h hud) core.Node {
+func (m stellarMotion) controls(h hud, diameter core.Points) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		if cx.Env().ReduceMotion() {
 			return nil
@@ -113,6 +131,9 @@ func (m stellarMotion) controls(h hud) core.Node {
 			label, icon = "继续星环动画", lucide.Play
 		}
 		b := h.button("stellar-pause", label, func() { m.paused.Set(!m.paused.GetUntracked()) }, glyph(icon, 15, h.tint))
+		if diameter > 0 {
+			return h.skyControl(b, diameter, false)
+		}
 		b.Class = "absolute right-[14px] bottom-[4px] w-[32px] h-[32px]"
 		b.Style.CornerRadius, b.Style.Background = 16, h.wash
 		return b

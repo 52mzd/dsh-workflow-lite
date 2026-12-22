@@ -97,6 +97,43 @@ func TestLauncherDialogueCancellation(t *testing.T) {
 	}
 }
 
+func TestLauncherDesktopDialogueNavigation(t *testing.T) {
+	c, _, _, at := dialogueHarness(t)
+	w, l := c.window, c.window.monitor
+	s := l.state.GetUntracked()
+	s.CanDesktop = true
+	l.state.Set(s)
+	w.launcherAction("skin", string(launcher.SkinDesktop))
+	project := s.Current()
+	project.Recent, project.RecentAt = project.Steps, []int64{at}
+	other := project
+	other.Root = t.TempDir()
+	l.publish([]launcher.Project{project, other}, "", nil)
+
+	read := func(command, target string) {
+		t.Helper()
+		w.launcherAction(command, target)
+		c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+		if s := l.state.GetUntracked(); s.Page != "dialogue" || len(s.Dialogue.Messages) != 1 || s.Dialogue.Messages[0].Text != "审查中" {
+			t.Fatalf("%s opened the wrong step: %+v", command, s)
+		}
+	}
+	w.launcherAction("graph", "")
+	read("step", "2.2")
+	w.launcherAction("back", "")
+	if s := l.state.GetUntracked(); s.Page != "graph" || s.Dialogue.StepID != "" || l.dialogue.reader != nil {
+		t.Fatal("back did not close the desktop dialogue and restore the graph")
+	}
+	read("visit", "0")
+	w.launcherAction("select", other.Root)
+	if s := l.state.GetUntracked(); s.Current().Root != other.Root || s.Page != "list" || len(s.Dialogue.Messages) != 0 || l.dialogue.reader != nil {
+		t.Fatal("a project switch retained the previous conversation")
+	}
+	if p := l.prefs; len(p.Roots) != 0 || p.Selected != "" || len(w.grants) != 0 {
+		t.Fatal("temporary desktop selection granted workspace access")
+	}
+}
+
 func TestLauncherDialogueBounds(t *testing.T) {
 	rows := make([]evidence.Message, 42)
 	for i := range rows {

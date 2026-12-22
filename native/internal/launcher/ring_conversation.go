@@ -13,6 +13,16 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+func (h hud) dialogueTitle() string {
+	s := h.State()
+	for _, step := range s.Current().Steps {
+		if step.ID == s.Dialogue.StepID {
+			return step.ID + " " + stepTitle(step)
+		}
+	}
+	return "步骤对话"
+}
+
 func (h hud) dialoguePanel() core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		dialogue := core.NewMemoFunc(cx, func() Dialogue { return h.State().Dialogue },
