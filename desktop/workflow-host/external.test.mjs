@@ -688,6 +688,7 @@ test('private launcher observes two roots, preserves real review order and canno
       graph.recent.map((step) => step.id),
       ['2.1', '2.2', '2.3', '2.2'],
     )
+    assert.deepEqual(graph.recentAt, [at, at + 10, at + 20, at + 30])
     assert.deepEqual(
       graph.recent.map((step) => step.title),
       ['Work', '审查', '修复', '审查'],
@@ -1115,7 +1116,8 @@ for (const host of ['codex', 'dsh']) {
         confirmed.recent.map((s) => s.id),
         ['2.1', '2.2'],
       )
-      assert.deepEqual(pending, { ...confirmed, recent: pending.recent })
+      assert.deepEqual(confirmed.recentAt, [at, at + 10])
+      assert.deepEqual(pending, { ...confirmed, recent: pending.recent, recentAt: [at + 10] })
       assert.deepEqual((await read([requestOnly])).recent, [])
       // A request and a confirmed dispatch may share the same clock tick.
       const simultaneous = await read([requestOnly, check(at)])
@@ -1136,7 +1138,8 @@ for (const host of ['codex', 'dsh']) {
         ['2.2', '2.3'],
       )
       const prior = await read([fix, check(at + 10), implement(at)])
-      assert.deepEqual(repairing, { ...prior, recent: repairing.recent })
+      assert.deepEqual(prior.recentAt, [at, at + 10, at + 20])
+      assert.deepEqual(repairing, { ...prior, recent: repairing.recent, recentAt: [at + 10, at + 20] })
     }),
   )
 }

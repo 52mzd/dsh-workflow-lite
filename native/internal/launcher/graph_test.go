@@ -20,8 +20,8 @@ func TestScrollablePreviewKeepsActiveAndReturnPaths(t *testing.T) {
 		}
 		for _, current := range p.Steps {
 			p.Current = current.ID
-			height := canvasHeight(size, 254)
-			nodes, w, h := layout(p, 340, height)
+			height := standardCards.canvasHeight(size, 254)
+			nodes, w, h := standardCards.layout(p, 340, height)
 			found := false
 			for i, n := range nodes {
 				if n.ID == current.ID {

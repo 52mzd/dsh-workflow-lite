@@ -21,7 +21,8 @@ type Project struct {
 	Current               string // Step ID
 	Steps                 []Step
 	Edges                 []Edge
-	Recent                []Step // chronological observations, may contain repeats
+	Recent                []Step  // chronological observations, may contain repeats
+	RecentAt              []int64 // aligned millisecond timestamps of actual visits
 }
 
 type Step struct {
@@ -38,11 +39,12 @@ type Skin string
 const (
 	SkinOriginal Skin = ""
 	SkinArc      Skin = "arc"
+	SkinRing     Skin = "arc-ring"
 	SkinDesktop  Skin = "arc-desktop"
 )
 
 func (s Skin) Valid() bool {
-	return s == SkinOriginal || s == SkinArc || s == SkinDesktop
+	return s == SkinOriginal || s == SkinArc || s == SkinDesktop || s == SkinRing
 }
 
 type State struct {
@@ -51,8 +53,10 @@ type State struct {
 	Projects       []Project // active projects only
 	RegisteredOnly bool
 	Selected       int
-	Page           string // compact, list, graph, settings
-	Desktop        bool   // user prefers the desktop layer
+	Page           string // compact, list, graph, settings, orbit, dialogue
+	ManualExpand   bool
+	Dialogue       Dialogue // ephemeral, only while inspecting one step
+	Desktop        bool     // user prefers the desktop layer
 	CanLevel       bool
 	Notice         string
 	Waiting        string // short label for an actionable request in this app
@@ -86,4 +90,5 @@ type View struct {
 	Drop  func([]string)
 
 	placement *placement
+	hover     *hoverMenu
 }

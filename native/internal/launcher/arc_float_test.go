@@ -39,7 +39,7 @@ func TestArcSkinPicker(t *testing.T) {
 	for _, choice := range []struct {
 		id, title string
 		skin      Skin
-	}{{"arc", "弧光 · 浮窗", SkinArc}, {"arc-desktop", "弧光 · 全桌面", SkinDesktop}, {"original", "原版", SkinOriginal}} {
+	}{{"arc", "弧光 · 浮窗", SkinArc}, {"arc-ring", "弧光 · 星环", SkinRing}, {"arc-desktop", "弧光 · 全桌面", SkinDesktop}, {"original", "原版", SkinOriginal}} {
 		id := prefix + choice.id
 		if b := app.Find(id); b.Props.Disabled || b.Props.Label != choice.title || b.Frame.Size.Height < 44 {
 			t.Fatalf("unusable picker %s", choice.title)

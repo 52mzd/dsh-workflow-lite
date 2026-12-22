@@ -21,14 +21,16 @@ type vertex struct {
 
 type point struct{ x, y float32 }
 
-func canvasHeight(count int, viewport float32) float32 {
-	return max(viewport, float32(min(count, previewLimit))*stepPitch+8)
+type graphMetrics struct{ pitch, height float32 }
+
+var standardCards = graphMetrics{pitch: stepPitch, height: cardHeight}
+var ringCards = graphMetrics{pitch: 70, height: 48}
+
+func (m graphMetrics) canvasHeight(count int, viewport float32) float32 {
+	return max(viewport, float32(min(count, previewLimit))*m.pitch+8)
 }
 
-// Preserve the source order and the same input/output sides at every zoom.
-// Three full cards fit at reading size. Longer guides scroll to the current
-// visit and remain scrollable, including steps before the visible window.
-func layout(p Project, w, h float32) ([]vertex, float32, float32) {
+func previewSteps(p Project) []Step {
 	start := max(0, len(p.Steps)-previewLimit)
 	if start > 0 {
 		focus := focusStep(p).ID
@@ -39,13 +41,20 @@ func layout(p Project, w, h float32) ([]vertex, float32, float32) {
 			}
 		}
 	}
-	steps := p.Steps[start:min(len(p.Steps), start+previewLimit)]
+	return p.Steps[start:min(len(p.Steps), start+previewLimit)]
+}
+
+// Preserve the source order and the same input/output sides at every zoom.
+// Three full cards fit at reading size. Longer guides scroll to the current
+// visit and remain scrollable, including steps before the visible window.
+func (m graphMetrics) layout(p Project, w, h float32) ([]vertex, float32, float32) {
+	steps := previewSteps(p)
 	nodes := make([]vertex, len(steps))
-	top := (h - float32(len(steps)-1)*stepPitch - cardHeight) / 2
+	top := (h - float32(len(steps)-1)*m.pitch - m.height) / 2
 	for i, s := range steps {
-		nodes[i] = vertex{Step: s, x: 49, y: top + float32(i)*stepPitch}
+		nodes[i] = vertex{Step: s, x: 49, y: top + float32(i)*m.pitch}
 	}
-	return nodes, w - 98, cardHeight
+	return nodes, w - 98, m.height
 }
 
 // Every wire leaves the square output and lands at the round input. Use
@@ -82,8 +91,12 @@ func Graph(project Project, width, height core.Points) core.Node {
 }
 
 func (skin hud) graph(project Project, width, height core.Points) core.Node {
-	h := canvasHeight(len(project.Steps), float32(height))
-	nodes, bw, bh := layout(project, float32(width), h)
+	metrics := standardCards
+	if skin.skin == SkinRing {
+		metrics = ringCards
+	}
+	h := metrics.canvasHeight(len(project.Steps), float32(height))
+	nodes, bw, bh := metrics.layout(project, float32(width), h)
 	index := make(map[string]int, len(nodes))
 	for i, n := range nodes {
 		index[n.ID] = i
@@ -94,11 +107,11 @@ func (skin hud) graph(project Project, width, height core.Points) core.Node {
 		if skin.arc() {
 			// Start at a row boundary so the status labels of both edge
 			// cards remain readable when an even number of rows fits.
-			offset = float32(int((offset+.5)/stepPitch)) * stepPitch
+			offset = float32(int((offset+.5)/metrics.pitch)) * metrics.pitch
 		}
 	}
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		dark := cx.Dark()
+		dark := cx.Dark() || skin.skin == SkinRing && !skin.contrast
 		p := lightGraph
 		if dark {
 			p = darkGraph
@@ -142,6 +155,15 @@ func (skin hud) graph(project Project, width, height core.Points) core.Node {
 			}))
 		}
 		layers = append(layers, graph)
+		if skin.skin == SkinRing && project.Ref != "" && project.Generation != "" && project.Status != "offline" {
+			for _, n := range nodes {
+				card := skin.button("step-"+n.ID, "查看"+n.ID+" "+stepTitle(n.Step)+"对话", func() { skin.Act("step", n.ID) })
+				card.Style.Position, card.Style.CornerRadius = core.Absolute, 8
+				card.Style.Left, card.Style.Top = core.Pt(core.Points(n.x)), core.Pt(core.Points(n.y))
+				card.Style.Width, card.Style.Height = core.Pt(core.Points(bw)), core.Pt(core.Points(bh))
+				layers = append(layers, card)
+			}
+		}
 		return core.Scroll{TestID: "launcher-graph-scroll", ContentOffset: core.Point{Y: core.Points(offset)},
 			Style:    core.Style{Width: core.Pt(width), Height: core.Pt(height)},
 			Children: []core.Node{core.View{Style: frame, Children: layers}},

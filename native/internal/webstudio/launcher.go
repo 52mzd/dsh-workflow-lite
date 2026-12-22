@@ -30,6 +30,8 @@ type monitorWindow struct {
 	done         chan struct{}
 	picking      bool
 	noticeID     uint64
+	dialogue     dialogueReader
+	stepOrigin   string
 }
 
 type launcherPrefs struct {
@@ -37,6 +39,7 @@ type launcherPrefs struct {
 	Selected       string        `json:"selected"`
 	Desktop        bool          `json:"desktop"`
 	Hidden         bool          `json:"hidden"`
+	ManualExpand   bool          `json:"manualExpand,omitempty"`
 	RegisteredOnly bool          `json:"registeredOnly,omitempty"`
 	Skin           launcher.Skin `json:"skin,omitempty"`
 }
@@ -73,7 +76,7 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 	}
 	initial := launcher.State{
 		Page: "compact", Skin: l.prefs.Skin, RegisteredOnly: l.prefs.RegisteredOnly,
-		Desktop: l.prefs.Desktop, CanLevel: desktop.Capabilities(cx).Level,
+		ManualExpand: l.prefs.ManualExpand, Desktop: l.prefs.Desktop, CanLevel: desktop.Capabilities(cx).Level,
 	}
 	l.state = core.NewSignalFunc(cx, initial, func(a, b launcher.State) bool { return reflect.DeepEqual(a, b) })
 	width, height := launcher.Size(initial.Page)
@@ -107,6 +110,7 @@ func (w *Window) startLauncher(p paths) {
 		return
 	}
 	cx := w.cx
+	w.bindLauncherDialogue()
 	// A window close keeps the editor, its unsaved history, and the job alive.
 	// An explicit app quit still travels through onQuit and the save barrier.
 	l.main.OnClosing(cx, func(c *desktop.WindowClosing) {
@@ -154,6 +158,7 @@ func (l *monitorWindow) stop() {
 func (l *monitorWindow) setPage(page string) {
 	s := l.state.GetUntracked()
 	s.Page = page
+	s.Dialogue = launcher.Dialogue{}
 	l.state.Set(s)
 }
 func (l *monitorWindow) notice(message string) {
@@ -263,7 +268,8 @@ func (prefs launcherPrefs) visibleProjects(rows []launcher.Project, root string,
 func (l *monitorWindow) publish(rows []launcher.Project, root string, r *output) {
 	l.rows = rows
 	s := l.state.GetUntracked()
-	previous := s.Current().Root
+	before := s.Current()
+	previous := before.Root
 	s.RegisteredOnly = l.prefs.RegisteredOnly
 	s.Selected = 0
 	s.Waiting = ""
@@ -288,7 +294,13 @@ func (l *monitorWindow) publish(rows []launcher.Project, root string, r *output)
 			s.Selected = i
 		}
 	}
-	if s.Page == "graph" && previous != "" && s.Current().Root != previous {
+	after := s.Current()
+	if s.Page == "dialogue" && (before.Root != after.Root || before.Ref != after.Ref ||
+		before.Generation != after.Generation || before.Temporary != after.Temporary || after.Status == "offline" ||
+		!slices.ContainsFunc(after.Steps, func(step launcher.Step) bool { return step.ID == s.Dialogue.StepID })) {
+		s.Page, s.Dialogue = "list", launcher.Dialogue{}
+	}
+	if (s.Page == "graph" || s.Page == "orbit") && previous != "" && after.Root != previous {
 		s.Page = "list"
 	}
 	l.state.Set(s)
@@ -325,7 +337,7 @@ func (w *Window) showLauncher() {
 		return
 	}
 	state := l.state.GetUntracked()
-	state.Page, state.Desktop = "list", false
+	state.Page, state.Desktop, state.Dialogue = "list", false, launcher.Dialogue{}
 	l.state.Set(state)
 	if l.prefs.Hidden || l.prefs.Desktop {
 		l.prefs.Hidden, l.prefs.Desktop = false, false

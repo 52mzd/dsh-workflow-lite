@@ -103,6 +103,21 @@ func (db *Service) task(ctx context.Context, scope Scope, req request) (any, err
 	if !ok || req.Root != "" && req.Root != s.Root || !db.allowed(ctx, scope, s) {
 		return nil, missing
 	}
+	return db.readSource(ctx, scope, s, req.Route == "task-docs", func(current snapshot) any {
+		switch req.Route {
+		case "workflow":
+			return current.canvas
+		case "chat":
+			return current.conversation(&db.chats, req.Visit)
+		default:
+			return current
+		}
+	})
+}
+
+// Callers supply a freshly authorized source. Check it again after reading
+// documents, projecting the workflow and resolving any requested messages.
+func (db *Service) readSource(ctx context.Context, scope Scope, s source, docs bool, render func(snapshot) any) (any, error) {
 	p := s.project
 	base := p.open()
 	if base == nil {
@@ -121,7 +136,7 @@ func (db *Service) task(ctx context.Context, scope Scope, req request) (any, err
 	}
 	defer dir.Close()
 	var response any
-	if req.Route == "task-docs" {
+	if docs {
 		reader := documentReader{ctx: ctx, project: p.Path, entriesLeft: 8192, bytesLeft: 16 << 20}
 		var aliases map[string]bool
 		if !s.temporary && !e.Recreated {
@@ -137,14 +152,7 @@ func (db *Service) task(ctx context.Context, scope Scope, req request) (any, err
 		if err != nil {
 			return nil, err
 		}
-		switch req.Route {
-		case "workflow":
-			response = current.canvas
-		case "chat":
-			response = current.conversation(&db.chats, req.Visit)
-		default:
-			response = current
-		}
+		response = render(current)
 	}
 	if !db.allowed(ctx, scope, s) || !p.same(base) {
 		return nil, missing

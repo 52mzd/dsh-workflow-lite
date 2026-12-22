@@ -101,3 +101,11 @@ file that no row links is reported as an `index-orphan`.
 **Constraint** 两套外观必须在同一变更中提供等效入口、可用条件和结果。页面复用 Workspace 的组件与操作，工具栏从 studio/commands 的同一清单派生。新增页面同步检查经典导航及星环入口。星环全窗独立显示，在场景上打开面板，保留镜头和任务，关闭后核验权限再显示。禁止以切回经典代替星环接入。验收覆盖两种外观的可达性、往返和只读限制，见 TestWKWebViewRing 和 commands.spec.ts。
 
 来源：native-specrune-ring（2026-12-22）。与 req:frontend/index#studio-appearance 中的桌面监控偏好相互独立。
+
+## 透明浮窗的悬停边界 {#monitor-hover}
+
+**Trigger** 监听桌面监控的指针进出或在多块玻璃之间共享悬停状态。
+
+**Constraint** 仅在有实际内容的顶栏、面板和按钮上监听进出，在窗口作用域共享延迟状态。NSGo 会将监听进出的视图判为可接收指针事件，透明根容器上的监听会阻断用户操作背后的桌面。用 TestRingHoverPreviewAndPin 验证间隙和展开行为。
+
+来源：arc-ring-monitor（2026-12-22）。补充 req:frontend/index#monitor-surfaces，不取代原有约束。

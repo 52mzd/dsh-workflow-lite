@@ -27,6 +27,8 @@ type Scope struct {
 	Identity os.FileInfo
 	Active   func(context.Context) []Target
 	Managed  func(string, follow.Entry, []upstream.Session) ([]upstream.Session, error)
+
+	boundOnly bool // an auto-discovered monitor row cannot borrow studio history access
 }
 
 type Target struct {
@@ -219,7 +221,7 @@ func (db *Service) active(ctx context.Context, scope Scope, only string) map[str
 		if base == nil {
 			continue
 		}
-		temporary := !db.authorized(scope, p)
+		temporary := scope.boundOnly || !db.authorized(scope, p)
 		if temporary {
 			guide, _ := openDocument(base, "workflow.md")
 			if guide == nil {

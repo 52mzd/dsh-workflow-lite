@@ -127,6 +127,7 @@ func (r *launcherReader) read(ctx context.Context) launcher.Project {
 		Current       string
 		Updated       int64
 		Steps, Recent []launcher.Step
+		RecentAt      []int64
 		Edges         []launcher.Edge
 	}
 	if err != nil || json.Unmarshal(raw, &graph) != nil || graph.Steps == nil {
@@ -138,7 +139,7 @@ func (r *launcherReader) read(ctx context.Context) launcher.Project {
 	project := launcher.Project{
 		Root: r.root, Name: filepath.Base(r.root), Task: entry.Title, Ref: entry.Ref, Generation: entry.Generation,
 		Updated: max(entry.Updated, graph.Updated), Status: "active",
-		Current: graph.Current, Steps: graph.Steps, Edges: graph.Edges, Recent: graph.Recent,
+		Current: graph.Current, Steps: graph.Steps, Edges: graph.Edges, Recent: graph.Recent, RecentAt: graph.RecentAt,
 	}
 	r.entry, r.guideStamp, r.rows = entry, guide.ModTime(), sessions
 	r.refresh = time.Now().Add(30 * time.Second)

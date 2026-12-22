@@ -100,7 +100,12 @@ export async function launcherGraph(
       ? [{ from: source, to: target, taken: taken.has(id), ...(ring && { when: data?.when }) }]
       : [],
   )
-  const recent = recentEvents(progress.recent).flatMap((id) => byId.get(id) ?? [])
+  // Preserve the original occurrence time through filtering and the bounded
+  // trail. A review may appear several times with the same step ID.
+  const recent = recentEvents(progress.recent).flatMap(({ id, at }) => {
+    const step = byId.get(id)
+    return step ? [{ step, at }] : []
+  })
   // A timestamp shared by independent calls cannot identify the live card.
   const last = timeline?.visits.at(-1)
   const ambiguous = last?.tied && last.at === progress.latest?.at
@@ -109,7 +114,8 @@ export async function launcherGraph(
   return {
     steps,
     edges,
-    recent,
+    recent: recent.map(({ step }) => step),
+    recentAt: recent.map(({ at }) => at),
     ...timeline,
     ...(canvas && { canvas }),
     current: ambiguous ? undefined : steps.find((step) => step.status === 'running')?.id,

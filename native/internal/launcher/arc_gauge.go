@@ -110,6 +110,10 @@ func (h hud) arcMeter(p Project, diameter core.Points) core.Node {
 	count := completion(p)
 	meter := core.Canvas{Class: "absolute inset-0", Draw: func(d *core.Drawing, s core.Size) {
 		a := newDial(d, s)
+		if h.skin == SkinRing {
+			h.stellarGauge(a, count)
+			return
+		}
 		a.stroke(.97, 0, 360, .8, h.edge)
 		a.scale(60, .70, .745, .8, h.tint.Faded(.45))
 		a.segments(count, .855, 3, h.tint)

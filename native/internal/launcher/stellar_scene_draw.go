@@ -1,0 +1,212 @@
+//go:build windows || (darwin && !ios) || (linux && !android)
+
+package launcher
+
+import (
+	"math"
+	"math/rand/v2"
+	"unicode/utf8"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+)
+
+// Coordinates are in radii of the outer dial. Only geometry changes on a
+// camera move. The local random walks stay identical across status updates.
+type stellarPoint struct{ x, y, z float32 }
+
+type stellarCluster struct {
+	origin  stellarPoint
+	color   core.Color
+	strands []stellarPoint
+	step    string
+	live    bool
+}
+
+type stellarSky struct {
+	clusters []stellarCluster
+	targets  []point
+	steps    []Step
+	r        float32
+	center   point
+	spin     float64
+	flatten  float32
+}
+
+var stellarSpectrum = [...]uint32{
+	0x46ffe1, 0x929aff, 0xff689f, 0xff76dc, 0x6296ff, 0x50e6ff,
+	0xffc565, 0xff8761, 0xdfff66, 0x76ffbd, 0x61f4ff, 0xc8bcff,
+}
+
+func newStellarSky(p Project) *stellarSky {
+	// Use the same focus window as the adjacent workflow preview.
+	steps := previewSteps(p)
+	segments := len(steps)
+	// Several lobes for a short workflow keep the total vertex count
+	// bounded and keep each step's targets in its own dial sector.
+	lobes := max(1, (len(stellarSpectrum)+segments/2)/max(1, segments))
+	n := segments * lobes
+	rng := rand.New(rand.NewPCG(13, 41))
+	sky := &stellarSky{steps: steps, targets: make([]point, n), clusters: make([]stellarCluster, 0, n+1)}
+	// The final, white nucleus is the common hub. It has no step target.
+	for i := 0; i <= n; i++ {
+		c := stellarCluster{color: core.RGB(0xf5fcff)}
+		paths := 28
+		if i < n {
+			step := steps[i/lobes]
+			c.step, c.live = step.ID, liveStep(p, step)
+			c.color = core.RGB(stellarSpectrum[i*len(stellarSpectrum)/n])
+			if !completedStep(step) && step.ID != p.Current {
+				c.color = c.color.Faded(.70)
+			}
+			a := (float64(i)+.5)*2*math.Pi/float64(n) - math.Pi/2
+			c.origin = stellarPoint{.414 * float32(math.Cos(a)), .414 * float32(math.Sin(a)), .16 * float32(math.Sin(3*a))}
+			paths = 144 / n
+		}
+		c.strands = make([]stellarPoint, 0, paths*filamentLength)
+		for range paths {
+			v := c.origin
+			if i == n {
+				v.x += float32(rng.NormFloat64()) * .091
+				v.y += float32(rng.NormFloat64()) * .091
+			}
+			for range filamentLength {
+				v.x += (c.origin.x-v.x)*.062 + .037*float32(rng.NormFloat64())
+				v.y += (c.origin.y-v.y)*.062 + .037*float32(rng.NormFloat64())
+				v.z += (c.origin.z-v.z)*.062 + .037*float32(rng.NormFloat64())
+				c.strands = append(c.strands, v)
+			}
+		}
+		sky.clusters = append(sky.clusters, c)
+	}
+	return sky
+}
+
+const filamentLength = 15
+
+// Use the same projected points for hit testing and drawing. No rounding an
+// angle back to a step, which would select the wrong one at a steep tilt.
+func (s *stellarSky) pick(p core.Point) string {
+	if s.r <= 0 {
+		return ""
+	}
+	best, id := s.r*s.r*.24*.24, ""
+	for i, target := range s.targets {
+		dx, dy := target.x-float32(p.X), target.y-float32(p.Y)
+		if d := dx*dx + dy*dy; d < best {
+			best, id = d, s.clusters[i].step
+		}
+	}
+	// At a steep tilt a foreground cluster can overlap a rim label.
+	// Favor a direct click on the luminous core in that case.
+	if best < s.r*s.r*.075*.075 {
+		return id
+	}
+	// The engraved step numbers are also direct targets. Undo the
+	// dial transform before locating a sector of the outer bezel.
+	x, y := (float32(p.X)-s.center.x)/s.r, (float32(p.Y)-s.center.y)/(s.r*s.flatten)
+	if r2 := x*x + y*y; r2 >= .73*.73 && r2 < 1.03*1.03 {
+		turns := (math.Atan2(float64(y), float64(x)) + math.Pi/2 - s.spin) / (2 * math.Pi)
+		turns -= math.Floor(turns)
+		return s.steps[min(len(s.steps)-1, int(turns*float64(len(s.steps))))].ID
+	}
+	return id
+}
+
+func (s *stellarSky) draw(d *core.Drawing, size core.Size, cam stellarCamera, t float64) {
+	a := newDial(d, size)
+	if a.r <= 0 || len(s.steps) == 0 {
+		s.r = 0
+		return
+	}
+	a.r *= .98
+	s.r = a.r
+	spin, tilt := cam.spin+t*.085, cam.tilt+.075*math.Sin(t*.64)
+	sx, cx := float32(math.Sin(spin)), float32(math.Cos(spin))
+	sy, cy := float32(math.Sin(tilt)), float32(math.Cos(tilt))
+	s.center, s.spin, s.flatten = point{a.x, a.y}, spin, cy
+	project := func(v stellarPoint) point {
+		x, y := cx*v.x-sx*v.y, sx*v.x+cx*v.y
+		scale := a.r / (1 - .24*(sy*y+cy*v.z))
+		return point{a.x + x*scale, a.y + (cy*y-sy*v.z)*scale}
+	}
+	d.Save().Translate(a.x, a.y).Scale(1, cy).Rotate(float32(spin))
+	s.engrave(d)
+	d.Restore()
+	d.Save().SetComposite(core.CompositeLighter)
+	for i, cluster := range s.clusters {
+		center := project(cluster.origin)
+		if i < len(s.targets) {
+			s.targets[i] = center
+		}
+		c := cluster.color
+		glow := float32(.88)
+		if cluster.live {
+			glow += .06 * (1 + float32(math.Sin(t*3)))
+		}
+		r := a.r * .32
+		d.SetFillGradient(core.CanvasRadial(center.x, center.y, 0, center.x, center.y, r,
+			core.GradientStop{Color: c.Faded(glow)},
+			core.GradientStop{Offset: .27, Color: c.Faded(.37)},
+			core.GradientStop{Offset: .63, Color: c.Faded(.085)},
+			core.GradientStop{Offset: 1, Color: c.Faded(0)},
+		)).BeginPath().Ellipse(center.x, center.y, r, r).Fill()
+		// Batch all filaments of a cluster into one path. Add sparks only
+		// at the junctions, leaving the filigree visible between them.
+		d.SetStrokeColor(c.Faded(.55)).SetLineWidth(.31).BeginPath()
+		for j, v := range cluster.strands {
+			q := project(v)
+			if j%filamentLength == 0 {
+				d.MoveTo(q.x, q.y)
+			} else {
+				d.LineTo(q.x, q.y)
+			}
+		}
+		d.Stroke().SetFillColor(ui.Mix(c, core.RGB(0xffffff), .28)).BeginPath()
+		for j := 1; j < len(cluster.strands); j += 5 {
+			q := project(cluster.strands[j])
+			d.Rect(q.x-.37, q.y-.37, .74, .74)
+		}
+		d.Fill()
+	}
+	d.Restore()
+}
+
+func (s *stellarSky) engrave(d *core.Drawing) {
+	a := dial{Drawing: d, r: s.r}
+	ice := core.RGB(0xcbf3ff)
+	d.SetFillColor(core.RGBA(0x020917, .7)).BeginPath().Ellipse(0, 0, a.r, a.r).Fill()
+	a.stroke(.99, 0, 360, .5, ice.Faded(.5))
+	a.stroke(.92, 0, 360, .45, ice.Faded(.35))
+	a.stroke(.73, 0, 360, .8, ice.Faded(.36))
+	a.scale(144, .75, .80, 1.55, ice.Faded(.66))
+	a.scale(144, .765, .78, 2.0, ice.Faded(.85))
+	a.scale(120, .935, .946, .62, ice.Faded(.43))
+	a.scale(36, .955, .99, 1, ice.Faded(.5))
+	arc := float32(360) / float32(len(s.steps))
+	for i, v := range s.steps {
+		start := arc * float32(i)
+		cluster := s.clusters[i*(len(s.clusters)-1)/len(s.steps)]
+		c := cluster.color
+		a.stroke(.915, start+1, start+arc-1, 1, c.Faded(.65))
+		a.stroke(.805, start+2, start+arc-2, 1, c.Faded(.45))
+		a.dot(.96, start, .86, c)
+		if cluster.live {
+			a.stroke(.95, start+1, start+arc-1, 2.4, c)
+			a.dot(.95, start+arc-1, 1.7, ice)
+		}
+		title := v.ID
+		if label := stepTitle(v); label != "" && utf8.RuneCountInString(v.ID+" "+label) <= min(12, int(arc/6)) {
+			title += " " + label
+		}
+		if utf8.RuneCountInString(v.ID) <= 6 {
+			angle := radians(start+arc/2) + math.Pi/2
+			d.Save().Rotate(angle).Translate(0, -s.r*.86)
+			if math.Cos(s.spin+float64(angle)) < 0 {
+				d.Rotate(math.Pi)
+			}
+			d.SetFillColor(ice).SetTextAlign(core.TextAlignCenter).FillText(title, 0, 2, core.Font{Size: 8, Weight: ui.Semibold})
+			d.Restore()
+		}
+	}
+}

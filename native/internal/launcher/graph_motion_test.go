@@ -44,7 +44,7 @@ func TestArrivalStopsWhenWindowIsHidden(t *testing.T) {
 
 func TestArrivalFollowsOnlyTheLatestConfirmedVisit(t *testing.T) {
 	p := reviewProject()
-	nodes, w, h := layout(p, 340, 254)
+	nodes, w, h := standardCards.layout(p, 340, 254)
 	idx := map[string]int{"2.1": 0, "2.2": 1, "2.3": 2}
 	check := func(want []point) {
 		t.Helper()

@@ -29,3 +29,11 @@
 **Trigger** 任务已创建或激活但尚未读阶段指南，或同一张卡片被反复访问。
 
 **Constraint** `desktop/workflow-host/follow.ts` 把有效会话命令计入最近轨迹，文档推断和调度意图不算执行。按真实时序选择连线。复审后直接汇总时，从审查连向汇总，按卡片位置连接会误报成修复失败。时间戳相同且指向不同步骤时不得猜测顺序。仅当同一条成功命令内有串行分段的证据时，最近轨迹可按分段顺序展示，原始时间和审查分支判定不变。旧版日志缺少派发回执时，最近轨迹不显示该请求。
+
+## 从监控轨迹打开步骤对话 {#monitor-visit}
+
+**Trigger** 从最近执行记录请求对话，或在对话打开时补回早期记录。
+
+**Constraint** 最近轨迹是经过筛选的有限序列。应按当前授权的任务身份、步骤和实际执行时间确认唯一访问，刷新时保持已验证的访问标识。若发生歧义或权限失效，应清空内容，不能改为显示另一轮同名步骤的对话。验证见 step_dialogue_test.go 和 TestLauncherDialogueThroughWorkflowHost。
+
+来源：arc-ring-monitor（2026-12-22）。补充 req:backend/desktop-sessions#observed-trail，沿用 req:backend/desktop-sessions#preview-authority 的权限范围。

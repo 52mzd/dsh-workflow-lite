@@ -68,13 +68,13 @@ export function recentEvents(rows: ObservedVisits[]) {
       }
     }
   }
-  const result: string[] = []
+  const result: { id: string; at: number }[] = []
   for (const at of [...byTime.keys()].sort((a, b) => b - a)) {
     const group = byTime.get(at)
     if (!group) break
     if (!group.visible) continue
     const remaining = RECENT_LIMIT - result.length
-    result.unshift(...group.ids.slice(-remaining))
+    result.unshift(...group.ids.slice(-remaining).map((id) => ({ id, at })))
     if (result.length === RECENT_LIMIT) break
   }
   return result

@@ -96,7 +96,18 @@ func (p graphPalette) card(d *core.Drawing, n vertex, w, h float32, current, dar
 	}
 	d.SetStrokeColor(border).SetLineWidth(weight).BeginPath().RoundRect(x, y, w, h, 7).Stroke().SetLineDash()
 	d.SetTextAlign(core.TextAlignLeft).SetTextBaseline(core.BaselineMiddle)
-	p.chip(d, x+12, y-8, state, tone)
+	// The four-row ring preview reserves a column for status, keeping
+	// both lanes available for returns. Other skins use the canvas chip.
+	right, center, second := x+w-10, y+23, y+43
+	if h == ringCards.height {
+		font := core.Font{Size: 11, Weight: ui.Semibold}
+		right -= d.MeasureText(state, font) + 6
+		d.SetFillColor(tone).FillText(state, right, y+h/2, font)
+		right -= 8
+		center, second = y+15, y+33
+	} else {
+		p.chip(d, x+12, y-8, state, tone)
+	}
 	meta := designFor(n.Step)
 	titleX := x + 12
 	if meta.icon != nil {
@@ -112,16 +123,21 @@ func (p graphPalette) card(d *core.Drawing, n vertex, w, h float32, current, dar
 	}
 	font := core.Font{Size: 13, Weight: ui.Semibold}
 	title := strings.TrimSpace(n.ID + " " + meta.title)
-	first, last := graphLabel(title, meta.description == "", func(text string) bool { return d.MeasureText(text, font) <= x+w-titleX-10 })
-	center := y + 23
+	first, last := graphLabel(title, meta.description == "", func(text string) bool { return d.MeasureText(text, font) <= right-titleX })
 	if last == "" && meta.description == "" {
 		center = y + h/2 + 1
 	}
 	d.SetFillColor(p.text).FillText(first, titleX, center, font)
 	if last != "" {
-		d.FillText(last, titleX, y+43, font)
+		d.FillText(last, titleX, second, font)
 	} else if meta.description != "" {
-		d.SetFillColor(p.subtle).FillText(meta.description, x+12, y+44, core.Font{Size: 11, Weight: ui.Medium})
+		left := x + 12
+		if h == ringCards.height {
+			left = titleX
+		}
+		font := core.Font{Size: 11, Weight: ui.Medium}
+		desc, _ := graphLabel(meta.description, false, func(text string) bool { return d.MeasureText(text, font) <= right-left })
+		d.SetFillColor(p.subtle).FillText(desc, left, second+1, font)
 	}
 	// Hollow input and solid square output match the editor's ports.
 	d.SetFillColor(p.panel).BeginPath().Ellipse(x, y+h/2, 3.2, 3.2).Fill()

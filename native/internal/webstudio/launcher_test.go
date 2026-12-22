@@ -28,6 +28,7 @@ func TestLauncherSkinReadsLegacyAndMalformedPreferences(t *testing.T) {
 		want  launcher.Skin
 	}{
 		{"", launcher.SkinOriginal},
+		{`,"skin":"arc-ring"`, launcher.SkinRing},
 		{`,"skin":"other"`, launcher.SkinOriginal},
 		{`,"skin":42`, launcher.SkinOriginal},
 		{`,"skin":"arc"`, launcher.SkinArc},
@@ -104,6 +105,7 @@ func TestLauncherSkinSelectionAndWindowCapabilities(t *testing.T) {
 		}
 	}
 	selectSkin(launcher.SkinArc, true)
+	selectSkin(launcher.SkinRing, true)
 	selectSkin("astral", false)
 	selectSkin(launcher.SkinDesktop, true)
 	selectSkin(launcher.SkinOriginal, true)

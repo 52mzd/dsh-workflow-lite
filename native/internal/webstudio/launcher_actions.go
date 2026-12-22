@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
@@ -24,12 +25,33 @@ func (w *Window) launcherAction(command, target string) {
 	switch command {
 	case "compact", "list", "graph", "settings":
 		l.setPage(command)
+	case "orbit", "step", "visit", "round", "back", "hover":
+		if state.Skin != launcher.SkinRing {
+			return
+		}
+		switch command {
+		case "orbit":
+			l.setPage("orbit")
+		case "hover":
+			state.ManualExpand = !state.ManualExpand
+			l.prefs.ManualExpand = state.ManualExpand
+			l.state.Set(state)
+			l.save(w.cx)
+		case "back":
+			if state.Page == "dialogue" {
+				l.setPage(l.stepOrigin)
+			} else {
+				l.setPage("list")
+			}
+		case "step", "visit", "round":
+			l.inspectStep(state, command, target)
+		}
 	case "skin":
 		skin := launcher.Skin(target)
 		if !skin.Valid() || skin == launcher.SkinDesktop && !state.CanDesktop {
 			return
 		}
-		state.Skin, state.Page = skin, "list"
+		state.Skin, state.Page, state.Dialogue = skin, "list", launcher.Dialogue{}
 		l.prefs.Skin = skin
 		l.state.Set(state)
 		l.save(w.cx)
@@ -133,6 +155,9 @@ func (w *Window) launcherAction(command, target string) {
 		}
 		l.setPage("compact")
 	case "hide":
+		if state.Skin == launcher.SkinRing {
+			l.setPage("compact")
+		}
 		if !l.main.Visible() {
 			l.main.Focus()
 		}
@@ -142,6 +167,49 @@ func (w *Window) launcherAction(command, target string) {
 	case "quit":
 		desktop.RequestQuit(w.cx)
 	}
+}
+
+// Prefer the observed time to a round number. Only an older bundled host
+// without timestamps needs to count repeated visits from the tail.
+func (l *monitorWindow) inspectStep(s launcher.State, command, target string) {
+	p := s.Current()
+	if p.Ref == "" || p.Generation == "" || p.Status == "offline" {
+		return
+	}
+	step, round := target, 0
+	var at int64
+	switch command {
+	case "visit":
+		n, err := strconv.Atoi(target)
+		if err != nil || n < 0 || n >= len(p.Recent) {
+			return
+		}
+		step = p.Recent[n].ID
+		if len(p.RecentAt) == len(p.Recent) {
+			at = p.RecentAt[n]
+			break
+		}
+		for _, later := range p.Recent[n+1:] {
+			if later.ID == step {
+				round--
+			}
+		}
+	case "round":
+		n, err := strconv.Atoi(target)
+		if s.Page != "dialogue" || err != nil || n <= 0 || n > s.Dialogue.Total {
+			return
+		}
+		step, round = s.Dialogue.StepID, n
+	}
+	if step == "" || !slices.ContainsFunc(p.Steps, func(x launcher.Step) bool { return x.ID == step }) {
+		return
+	}
+	if s.Page != "dialogue" {
+		l.stepOrigin = s.Page
+	}
+	s.Page = "dialogue"
+	s.Dialogue = launcher.Dialogue{StepID: step, Round: round, At: at, Loading: true}
+	l.state.Set(s)
 }
 
 // Accept local folders only. Dropped paths have the same canonicalization as
