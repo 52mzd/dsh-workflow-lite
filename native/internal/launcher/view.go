@@ -54,6 +54,10 @@ func (v View) content(cx *core.Scope, standalone bool) core.Node {
 		return projectNames(v.State().Projects)
 	}, maps.Equal[map[string]string, map[string]string])
 	cx.OnKey("escape", func() {
+		if skin.Get() == SkinDesktop && page.Get() != "compact" {
+			v.Act("compact", "")
+			return
+		}
 		switch page.Get() {
 		case "dialogue":
 			v.Act("back", "")
@@ -68,7 +72,7 @@ func (v View) content(cx *core.Scope, standalone bool) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		render := v
 		style := skin.Get()
-		if style == SkinRing {
+		if style.Stellar() {
 			render.hover = &hoverMenu{}
 			render.hover.init(cx, v)
 			render.Act = render.hover.action(v.Act)
@@ -86,15 +90,7 @@ func (v View) menuContent(menu menuMotion, names *core.Memo[map[string]string], 
 		}
 		h.appearance(cx)
 		if skin == SkinDesktop {
-			// Only resize or fold the scene when the window actually changes.
-			// Page switches belong to the wings, not the camera.
-			expanded := core.NewMemo(cx, func() bool { return menu.shown.Get() != "compact" })
-			return core.Dynamic(func(cx *core.Scope) core.Node {
-				if size := cx.Env().Window(); expanded.Get() && fitsDesktop(size) {
-					return h.fullDesktop(size)
-				}
-				return h.floating(page)
-			})
+			return h.observatory(cx)
 		}
 		return h.floating(page)
 	})
@@ -398,7 +394,7 @@ func (h hud) summary(s State) (string, string) {
 	p := s.Current()
 	name := "星环"
 	if h.skin == SkinDesktop {
-		name = "弧光 · 全桌面"
+		name = "符文星环 · 全桌面"
 	} else if h.skin == SkinRing {
 		name = "弧光 · 星环"
 	}

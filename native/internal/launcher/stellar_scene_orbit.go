@@ -5,7 +5,6 @@ package launcher
 import (
 	"math"
 	"math/rand/v2"
-	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -18,37 +17,84 @@ func sectorColor(index, count int) core.Color {
 	return core.RGB(stellarSpectrum[index*len(stellarSpectrum)/count])
 }
 
+// A key is the opaque target of an interaction, never the label to paint.
+// Project keys may be absolute paths. Only the display name is engraved.
+type stellarSector struct {
+	key, title, detail      string
+	info, status            string
+	tone                    core.Color
+	current, live, complete bool
+}
+
+func stepSectors(p Project) []stellarSector {
+	steps := previewSteps(p)
+	sectors := make([]stellarSector, len(steps))
+	for i, step := range steps {
+		label, _ := darkGraph.state(displayStep(p, step))
+		sectors[i] = stellarSector{
+			key: step.ID, title: strings.TrimSpace(step.ID + " " + stepTitle(step)), detail: label,
+			tone: sectorColor(i, len(steps)), current: step.ID == p.Current,
+			live: liveStep(p, step), complete: completedStep(step),
+		}
+	}
+	return sectors
+}
+
+func projectSectors(s State) []stellarSector {
+	names := projectNames(s.Projects)
+	count := min(previewLimit, len(s.Projects))
+	start := min(max(0, s.Selected-count+1), len(s.Projects)-count)
+	sectors := make([]stellarSector, 0, count)
+	for i, p := range s.Projects[start : start+count] {
+		stage, task := "", ""
+		if canPreview(p) && p.Status != "offline" && (!p.Temporary || p.Generation != "") {
+			stage = stageLabel(p, true)
+			task = p.Task
+		}
+		if stage == "" {
+			stage = statusLabel(p)
+		}
+		sectors = append(sectors, stellarSector{
+			key: p.Root, title: names[p.Root], detail: activityLabel(p, stage, ""),
+			info: task, status: statusLabel(p), tone: sectorColor(i+start, len(s.Projects)),
+			current: true, live: p.Status == "waiting", complete: p.Status == "completed",
+		})
+	}
+	return sectors
+}
+
 func newDesktopSky(p Project) *stellarSky {
 	if !canPreview(p) || p.Root == "" || p.Status == "offline" || p.Temporary && p.Generation == "" {
 		p = Project{}
 	}
-	s := newStellarSky(p)
-	s.desktop = true
-	if len(s.steps) == 0 {
+	return desktopField(stepSectors(p), p.Generation != "" && p.Ref != "")
+}
+
+func desktopField(sectors []stellarSector, interactive bool) *stellarSky {
+	s := stellarField(sectors, interactive, true)
+	if len(sectors) == 0 {
 		s.clusters = standbyGalaxy(s.clusters[0])
 		return s
 	}
-	// Several lobes can belong to the same step. Keep their hue close to
-	// their engraved sector and give only its middle lobe the live beacon.
-	s.steps = slices.Clone(s.steps)
-	lobes := len(s.targets) / len(s.steps)
-	for i, step := range s.steps {
+	// Multiple lobes can belong to a single sector. Keep a broad spectrum
+	// even in a single-project view. Only the middle lobe traces activity.
+	lobes := len(s.targets) / len(sectors)
+	for i, sector := range sectors {
 		group := s.clusters[i*lobes : (i+1)*lobes]
-		mid := group[lobes/2]
-		mid.color = sectorColor(i, len(s.steps))
-		if !completedStep(step) && step.ID != p.Current {
-			mid.color = mid.color.Faded(.70)
+		c := sector.tone
+		if !sector.complete && !sector.current {
+			c = c.Faded(.70)
 		}
-		group[lobes/2] = mid
 		for j := range group {
-			if j != lobes/2 {
+			if j == lobes/2 {
+				group[j].color = c
+			} else {
 				group[j].live = false
-				if len(s.steps) > 1 {
-					group[j].color = ui.Mix(mid.color, group[j].color, .3)
+				if lobes <= 3 {
+					group[j].color = ui.Mix(c, group[j].color, .66)
 				}
 			}
 		}
-		s.steps[i] = displayStep(p, step)
 	}
 	return s
 }
@@ -86,14 +132,14 @@ func standbyGalaxy(coreStar stellarCluster) []stellarCluster {
 // canvas means an animation frame only has to repaint the rotating mesh.
 func stellarBackdrop(d *core.Drawing, size core.Size) {
 	a := newDial(d, size)
-	ice, blue := core.RGB(0xc9faff), core.RGB(0x68d6ff)
+	ice, blue := core.RGB(0xe7f2ff), core.RGB(0x93b1ce)
 	d.SetFillGradient(core.CanvasRadial(a.x, a.y, 0, a.x, a.y, a.r,
-		core.GradientStop{Color: core.RGBA(0x133651, .93)},
-		core.GradientStop{Offset: .32, Color: core.RGBA(0x08162b, .95)},
-		core.GradientStop{Offset: .72, Color: core.RGBA(0x020817, .94)},
-		core.GradientStop{Offset: .93, Color: core.RGBA(0x001428, .90)},
-		core.GradientStop{Offset: .985, Color: core.RGBA(0x05253d, .79)},
-		core.GradientStop{Offset: 1, Color: core.RGBA(0x0f4357, .50)},
+		core.GradientStop{Color: core.RGBA(0x29313e, .95)},
+		core.GradientStop{Offset: .32, Color: core.RGBA(0x151922, .95)},
+		core.GradientStop{Offset: .72, Color: core.RGBA(0x070b12, .94)},
+		core.GradientStop{Offset: .93, Color: core.RGBA(0x06090f, .93)},
+		core.GradientStop{Offset: .985, Color: core.RGBA(0x06080d, .86)},
+		core.GradientStop{Offset: 1, Color: core.RGBA(0x090d17, .50)},
 	)).BeginPath().Ellipse(a.x, a.y, a.r, a.r).Fill()
 	rng := rand.New(rand.NewPCG(25, 31))
 	for _, magnitude := range []float32{.32, .64, 1} {
@@ -105,30 +151,49 @@ func stellarBackdrop(d *core.Drawing, size core.Size) {
 		}
 		d.Fill()
 	}
-	a.stroke(.997, 0, 360, 1, ice.Faded(.72))
+	a.stroke(.997, 0, 360, .65, ice.Faded(.33))
 	a.stroke(.987, 0, 360, .7, blue.Faded(.5))
 	a.stroke(.948, 0, 360, 1, ice.Faded(.27))
-	a.scale(240, .966, .975, .85, blue.Faded(.49))
-	a.scale(48, .953, .98, 1.1, ice.Faded(.7))
+	a.scale(360, .969, .976, .7, blue.Faded(.59))
+	a.scale(48, .962, .98, .84, ice.Faded(.55))
 	for angle := float32(0); angle < 360; angle += 90 {
-		a.stroke(.989, angle+4, angle+29, 2, ice.Faded(.8))
-		a.stroke(.985, angle+31, angle+55, 1, blue)
-		a.dot(.967, angle, 2, ice)
+		a.stroke(.989, angle+4, angle+29, 1, ice.Faded(.58))
+		a.stroke(.985, angle+31, angle+55, .8, blue.Faded(.47))
+		a.dot(.967, angle, 1.1, ice)
 	}
 }
 
 func (s *stellarSky) desktopRings(d *core.Drawing) {
 	a := dial{Drawing: d, r: s.r}
-	ice, aqua := core.RGB(0xe5fbff), core.RGB(0x72e4ff)
-	// A double glass track with a graduated inner light bar.
-	a.stroke(.86, 0, 360, .17*a.r, core.RGBA(0x021224, .83))
-	a.stroke(.95, 0, 360, 1, aqua.Faded(.52))
-	a.stroke(.775, 0, 360, .8, ice.Faded(.44))
-	a.stroke(.71, 0, 360, .8, aqua.Faded(.42))
-	a.scale(120, .724, .764, a.r*.013, ice.Faded(.44))
-	a.scale(120, .736, .753, a.r*.013, ice.Faded(.91))
-	a.scale(60, .957, .981, 1.1, ice.Faded(.6))
-	if len(s.steps) == 0 {
+	ice, aqua := core.RGB(0xeaf4ff), core.RGB(0x99ecff)
+	// Graduated light bars, fine separator rings and the engraved sectors
+	// revolve as one dial. Reuse the same paths across colour groups.
+	a.stroke(.853, 0, 360, .18*a.r, core.RGBA(0x0a0e14, .76))
+	a.stroke(.95, 0, 360, .6, ice.Faded(.34))
+	a.stroke(.798, 0, 360, .7, ice.Faded(.34))
+	a.stroke(.694, 0, 360, .7, ice.Faded(.48))
+	a.scale(120, .681, .689, .75, ice.Faded(.4))
+	a.scale(60, .954, .972, 1, ice.Faded(.42))
+	a.scale(84, .71, .778, a.r*.037, ice.Faded(.09))
+	for tier := 0; tier < 4; tier++ {
+		r := .772 - .017*float32(tier)
+		for _, blue := range []bool{true, false} {
+			c := ice
+			if blue {
+				c = aqua
+			}
+			d.SetStrokeColor(c.Faded(.93 - .095*float32(tier))).SetLineWidth(a.r * .034).BeginPath()
+			for i := 0; i < 84; i++ {
+				if (i%17 < 3) != blue || (i*29+i/7)%5 < tier {
+					continue
+				}
+				angle := 360 * float32(i) / 84
+				d.MoveTo(a.pos(r, angle)).LineTo(a.pos(r+.009, angle))
+			}
+			d.Stroke()
+		}
+	}
+	if len(s.sectors) == 0 {
 		for start := float32(0); start < 360; start += 90 {
 			a.stroke(.896, start+4, start+74, 1.1, aqua.Faded(.55))
 			a.stroke(.835, start+21, start+85, 1, ice.Faded(.42))
@@ -136,53 +201,98 @@ func (s *stellarSky) desktopRings(d *core.Drawing) {
 		}
 		return
 	}
-	arc := 360 / float32(len(s.steps))
-	lobes := (len(s.clusters) - 1) / len(s.steps)
-	for i, step := range s.steps {
+	arc := 360 / float32(len(s.sectors))
+	lobes := (len(s.clusters) - 1) / len(s.sectors)
+	labels := s.fitLabels(d, arc)
+	d.SetTextAlign(core.TextAlignCenter)
+	for i, sector := range labels.entries {
 		start, end := arc*float32(i)+1, arc*float32(i+1)-1
 		cluster := s.clusters[i*lobes+lobes/2]
 		c := cluster.color
-		a.stroke(.937, start, end, 1.85, c)
-		a.dot(.937, start, 1.55, c)
+		a.stroke(.822, start, end, 1.4, c)
+		d.SetStrokeColor(c).SetLineWidth(1).BeginPath().MoveTo(a.pos(.822, start)).LineTo(a.pos(.905, start)).Stroke()
+		a.dot(.937, start, 1.1, c)
 		if cluster.live {
-			a.stroke(.859, start, end, .15*a.r, c.Faded(.15))
-			a.stroke(.79, start, end, 2, c)
-			a.stroke(.987, start, end, 2.5, c)
-			a.dot(.987, end, 2.4, ice)
-		} else if completedStep(step) {
-			a.stroke(.79, start, end, 1.2, c.Faded(.76))
+			a.stroke(.867, start, end, .093*a.r, c.Faded(.13))
+			a.stroke(.79, start, end, 1.25, c)
+			a.stroke(.943, start, end, 1.5, c)
+			a.dot(.943, end, 1.9, ice)
+		} else if sector.complete {
+			a.stroke(.91, start, end, .7, c.Faded(.56))
 		}
-		angle := radians((start+end)/2) + math.Pi/2
-		d.Save().Rotate(angle).Translate(0, -s.r*.86)
-		if math.Cos(s.spin+float64(angle)) < 0 {
-			d.Rotate(math.Pi)
+		middle := (start + end) / 2
+		s.faceLabel(d, middle)
+		y := float32(labels.font.Size) * .34
+		if a.r >= 140 {
+			d.SetFillColor(ui.Mix(c, ice, .48)).FillText(sector.detail, 0, float32(labels.font.Size)*.95, labels.small)
+			y = -.1 * float32(labels.font.Size)
 		}
-		font := core.Font{Size: core.Points(max(10, min(16, a.r*.048))), Weight: ui.Semibold}
-		width := min(.74*a.r, .84*a.r*(end-start)*math.Pi/180)
-		text, _ := graphLabel(strings.TrimSpace(step.ID+" "+stepTitle(step)), false, func(label string) bool {
-			return d.MeasureText(label, font) <= width
-		})
-		d.SetTextAlign(core.TextAlignCenter)
-		y := float32(font.Size) * .34
-		if a.r >= 270 {
-			label, _ := darkGraph.state(step)
-			small := core.Font{Size: font.Size * .75, Weight: ui.Medium}
-			d.SetFillColor(ui.Mix(c, ice, .48)).FillText(label, 0, float32(font.Size)*1.04, small)
-			y = -.07 * float32(font.Size)
-		}
-		d.SetFillColor(ice).FillText(text, 0, y, font)
+		d.SetFillColor(ice).FillText(sector.title, 0, y, labels.font)
 		d.Restore()
+		if arc >= 120 && sector.status != "" {
+			// In a small project set, use the spare space on each side of
+			// its name for the task title and the client state.
+			s.faceLabel(d, middle-arc*.32)
+			d.SetFillColor(c).FillText(sector.status, 0, 2, labels.small).Restore()
+			if sector.info != "" {
+				s.faceLabel(d, middle+arc*.32)
+				d.SetFillColor(ice.Faded(.8)).FillText(sector.info, 0, 2, labels.small).Restore()
+			}
+		}
+	}
+}
+
+// Measure each immutable snapshot once per diameter, not on every frame.
+// Long project names must fit within their own clickable arc.
+type sectorLabels struct {
+	r           float32
+	font, small core.Font
+	entries     []stellarSector
+}
+
+func (s *stellarSky) fitLabels(d *core.Drawing, arc float32) sectorLabels {
+	if s.labels.r == s.r {
+		return s.labels
+	}
+	font := core.Font{Size: core.Points(max(8, min(15, s.r*.036))), Weight: ui.Semibold}
+	small := core.Font{Size: font.Size * .78, Weight: ui.Medium}
+	labels := sectorLabels{r: s.r, font: font, small: small, entries: make([]stellarSector, len(s.sectors))}
+	width := min(.48*s.r, .78*s.r*(arc-2)*math.Pi/180)
+	fit := func(text string, f core.Font) string {
+		if text == "" {
+			return ""
+		}
+		line, _ := graphLabel(text, false, func(v string) bool { return d.MeasureText(v, f) <= width })
+		return line
+	}
+	for i, v := range s.sectors {
+		v.title = fit(v.title, font)
+		v.detail = fit(v.detail, small)
+		if arc >= 120 {
+			v.info = fit(v.info, small)
+		}
+		labels.entries[i] = v
+	}
+	s.labels = labels
+	return labels
+}
+
+func (s *stellarSky) faceLabel(d *core.Drawing, angle float32) {
+	rad := angle * math.Pi / 180
+	d.Save().Rotate(rad).Translate(0, -s.r*.868)
+	if math.Cos(s.spin+float64(rad)) < 0 {
+		d.Rotate(math.Pi)
 	}
 }
 
 func (s *stellarSky) traceSector(d *core.Drawing, i int, center point, c core.Color, glow float32) {
-	sector := i / (len(s.targets) / len(s.steps))
-	angle := s.spin + (float64(sector)+.5)*2*math.Pi/float64(len(s.steps))
+	sector := i / (len(s.targets) / len(s.sectors))
+	angle := s.spin + (float64(sector)+.5)*2*math.Pi/float64(len(s.sectors))
 	sin, cos := math.Sincos(angle)
 	x := s.center.x + s.r*.709*float32(sin)
 	y := s.center.y - s.r*.709*float32(cos)*s.flatten
 	a := dial{d, center.x, center.y, s.r * glow}
-	a.stroke(.09, 0, 360, 1, c.Faded(.66))
+	a.stroke(.076, 0, 360, .85, c.Faded(.66))
 	a.stroke(.102, 225, 310, 1, c)
 	d.SetStrokeColor(c.Faded(.87)).SetLineWidth(.9).BeginPath().MoveTo(x, y).LineTo(center.x, center.y).Stroke()
 	d.SetFillColor(core.RGB(0xffffff)).BeginPath().Ellipse(x, y, 2, 2).Fill()

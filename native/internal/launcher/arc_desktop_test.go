@@ -8,16 +8,21 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestArcDesktopLayout(t *testing.T) {
 	for _, w := range []core.Points{1120, 1200, 1440, 2560, 3440} {
 		for _, h := range []core.Points{640, 800, 1100, 1500, 2160} {
-			l := arrangeDesktop(core.Size{Width: w, Height: h})
-			if l.x-l.offset-l.wing/2 < 15 || l.diameter/2+16 > l.offset-l.wing/2 || l.diameter+180 > h ||
-				l.height(l.maxRows) > h-48 || l.wing < 340 || l.diameter < 350 || l.rows < 5 || l.rows > l.maxRows {
-				t.Fatalf("clipped monitor at %v by %v: %+v", w, h, l)
+			size := core.Size{Width: w, Height: h}
+			for _, mode := range []string{preview, replay, atlas, ambient} {
+				for _, origin := range []orbitFrame{{32, 32, 60}, {w - 32, h - 32, 60}} {
+					f := orbitAt(mode, size, origin)
+					if f.x-f.d/2 < 0 || f.x+f.d/2 > w || f.y-f.d/2 < 0 || f.y+f.d/2 > h-58 {
+						t.Fatalf("clipped %s on %v: %+v", mode, size, f)
+					}
+				}
 			}
 		}
 	}
@@ -42,7 +47,7 @@ func TestDesktopStepStatusMatchesAcrossCanvases(t *testing.T) {
 			p.Status, p.Paused, p.Generation = tc.project, tc.paused, "v1"
 			p.Steps = []Step{{ID: p.Current, Title: "审查", Status: tc.step}}
 			p.Recent, p.Edges = nil, nil
-			s := State{Page: "list", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}}
+			s := State{Page: "graph", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}}
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 				return View{State: func() State { return s }}.Content(cx)
 			}, nsgotest.Size(1440, 900), nsgotest.ManualFrames())
@@ -79,7 +84,7 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 			command, target = cmd, arg
 			s := *state.Get()
 			switch cmd {
-			case "list", "graph", "settings", "compact":
+			case "peek", "directory", "list", "graph", "settings", "compact":
 				s.Page = cmd
 			case "step", "visit":
 				s.Page = "dialogue"
@@ -105,13 +110,18 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 			}
 		}
 	}
-	require("desktop", "stellar-stars", "project-0", "project-1", "graph-canvas", "compact", "settings", "home", "add", "hide", "step-2.2", "visit-1", "visit-3")
+	require("desktop", "stellar-stars", "mode-atlas", "mode-replay", "mode-ambient", "directory", "graph", "compact", "settings", "home", "add", "hide", "visit-1", "visit-3")
+	if app.Find("id:launcher-observatory-dusk").Props.PointerEvents != core.PointerEventsNone {
+		t.Fatal("scrim blocked desktop")
+	}
 	if app.Find("id:launcher-stellar-halo").Props.PointerEvents != core.PointerEventsNone {
 		t.Fatal("decorative backdrop blocks desktop clicks")
 	}
 	if app.Find("id:launcher-arc-count").Text != "2 / 9" {
 		t.Fatal("must count step states, not repeated visits")
 	}
+	app.Press("id:launcher-graph")
+	require("graph-canvas", "step-2.2")
 	const pause = "id:launcher-stellar-pause"
 	app.Press(pause)
 	original := app.Find("id:launcher-stellar-stars").Bounds()
@@ -128,32 +138,31 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 		if command != action.cmd || target != action.arg {
 			t.Fatalf("wrong dialogue %s %s", command, target)
 		}
-		require("dialogue", "round-1", "round-2", "back", "project-0")
+		require("dialogue", "round-1", "round-2", "back")
 		checkCamera()
 		app.Press("id:launcher-back")
+		app.Press("id:launcher-graph")
 		require("graph-canvas")
 		checkCamera()
 	}
 	app.Press("id:launcher-settings")
-	require("skin-original", "skin-arc-ring", "skin-arc-desktop", "graph-canvas", "list")
+	require("skin-original", "skin-arc-ring", "skin-arc-desktop", "list")
 	checkCamera()
-	app.Press("id:launcher-settings")
-	checkCamera()
-	baseline := app.Find("id:launcher-graph-scroll").Frame.Size.Height
-	app.Press("id:launcher-zoom")
-	if app.Find("id:launcher-graph-scroll").Frame.Size.Height <= baseline {
-		t.Fatal("the expanded timeline did not reveal additional steps")
-	}
-	checkCamera()
-	app.Key("escape")
+	app.Press("id:launcher-list")
+	app.Press("id:launcher-directory")
+	require("project-0", "project-1")
 	app.Press("id:launcher-project-1")
-	if target != chat.Root || app.Exists("id:launcher-graph-canvas") || app.Exists("id:launcher-visit-1") || app.Exists("id:launcher-arc-count") || app.Exists("id:launcher-manage") {
+	if state.Get().Current().Root != chat.Root || state.Get().Page != "list" {
+		t.Fatal("directory selection didn't enter the project")
+	}
+	if app.Exists("id:launcher-graph-canvas") || app.Exists("id:launcher-visit-1") || app.Exists("id:launcher-arc-count") || app.Exists("id:launcher-manage") {
 		t.Fatal("unbound chat inherited an unrelated workflow or action")
 	}
 	require("stellar-stars", "stellar-reset")
 	if app.Exists("id:launcher-open") {
 		t.Fatal("temporary project exposed workspace controls")
 	}
+	app.Press("id:launcher-directory")
 	app.Press("id:launcher-project-0")
 	app.Advance(1200 * time.Millisecond)
 	publish := func(s State) { state.Set(&s); app.Settle() }
@@ -167,17 +176,22 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 	flow.Managed, flow.JobID = true, "run"
 	s.Projects = []Project{flow, chat}
 	publish(s)
-	require("pause", "step-2.3")
+	require("pause")
+	app.Press("id:launcher-graph")
+	require("step-2.3")
 	if !app.Find("id:launcher-visit-3").Props.Disabled {
 		t.Fatal("removed step still advertises dialogue")
 	}
 	if app.Exists("id:launcher-step-2.2") {
 		t.Fatal("stale current step")
 	}
+	s.Page = "graph"
 	flow.Status, s.Waiting = "waiting", "待审批"
 	s.Projects = []Project{flow, chat}
 	publish(s)
-	require("waiting", "details")
+	require("waiting")
+	app.Press("id:launcher-list")
+	require("details")
 	if app.Exists("id:launcher-pause") || app.Exists("id:launcher-graph-arrival") {
 		t.Fatal("approval should stop live actions and animation")
 	}
@@ -187,11 +201,10 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 	}
 	app.Resize(1120, 640)
 	app.Press("id:launcher-settings")
-	require("desktop", "skin-original", "skin-arc-ring", "skin-arc-desktop", "graph-canvas")
-	app.Key("escape")
+	require("desktop", "skin-original", "skin-arc-ring", "skin-arc-desktop")
 	app.Key("escape")
 	app.Advance(menuClose + time.Millisecond)
-	app.Resize(Size("compact"))
+	app.Resize(MonitorSize("compact", SkinDesktop))
 	if app.Exists("id:launcher-desktop") || state.Get().Page != "compact" {
 		t.Fatal("could not exit the desktop view")
 	}
@@ -218,17 +231,138 @@ func TestArcDesktopEnvironmentAndFallback(t *testing.T) {
 	}
 }
 
-func TestDesktopPanelHeightFollowsContent(t *testing.T) {
-	l := arrangeDesktop(core.Size{Width: 3440, Height: 1304})
-	p := reviewProject()
-	s := State{Projects: []Project{p}}
-	if empty, one := l.visibleRows(State{}), l.visibleRows(s); empty >= one || one >= l.rows {
-		t.Fatalf("short projects should shrink both panels: empty=%d one=%d max=%d", empty, one, l.rows)
+func TestMoonHoverModesAndDirectEscape(t *testing.T) {
+	var state *core.Signal[*State]
+	flow := reviewProject()
+	flow.Name, flow.Generation = "Flow", "v1"
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		state = core.NewSignal(cx, &State{Skin: SkinDesktop, CanDesktop: true, Page: "compact", ManualExpand: true, Projects: []Project{flow}})
+		return View{State: func() State { return *state.Get() }, Act: func(cmd, arg string) {
+			next := *state.Get()
+			switch cmd {
+			case "select":
+				return
+			case "step":
+				next.Page = "dialogue"
+				next.Dialogue = Dialogue{StepID: arg}
+			default:
+				next.Page = cmd
+			}
+			state.Set(&next)
+		}}.Content(cx)
+	}, nsgotest.Size(1440, 850), nsgotest.ManualFrames())
+	page := func(want string) {
+		t.Helper()
+		if s := state.Get(); s.Page != want {
+			t.Fatalf("got %s want %s", s.Page, want)
+		}
 	}
-	for range 20 {
-		s.Projects = append(s.Projects, p)
+	const dial = "id:launcher-toggle"
+	if frame := app.Find(dial).Bounds(); frame.Size.Width != moonFrame || frame.Size.Height != moonFrame {
+		t.Fatal(frame)
 	}
-	if l.visibleRows(s) != l.rows {
-		t.Fatal("crowded list must scroll within the available height")
+	app.Hover(dial)
+	app.Advance(hoverOpen / 2)
+	app.HoverOut()
+	app.Advance(hoverOpen)
+	page("compact")
+	app.Hover(dial)
+	app.Advance(hoverOpen + menuOpen)
+	page(preview)
+	app.Hover("id:launcher-tag-0")
+	app.HoverOut()
+	app.Advance(hoverClose)
+	app.Advance(menuClose + time.Millisecond)
+	page("compact")
+	app.Hover(dial)
+	app.Advance(hoverOpen + menuOpen)
+	app.Press("id:launcher-pin")
+	app.HoverOut()
+	app.Advance(hoverClose)
+	app.Advance(menuClose + time.Millisecond)
+	page(preview)
+	app.Press("id:launcher-tag-0")
+	app.Advance(time.Second)
+	page("list")
+	app.Press("id:launcher-conversation")
+	page("dialogue")
+	for _, mode := range []string{atlas, ambient, replay, ambient} {
+		app.Press("id:launcher-mode-" + mode)
+		app.Advance(time.Second)
+		page("dialogue")
+		if !app.Exists("id:launcher-dialogue") || state.Get().Dialogue.StepID != flow.Current {
+			t.Fatal("mode lost selection")
+		}
+		if raw, _ := app.Storage().GetItem(modeKey); raw != mode {
+			t.Fatal("mode was not saved")
+		}
+	}
+	app.Key("escape")
+	app.Advance(menuClose + time.Millisecond)
+	page("compact")
+	if !app.Exists("id:launcher-lunar-dial") {
+		t.Fatal("escape did not restore moon")
+	}
+	app.Press(dial)
+	app.Advance(menuOpen)
+	app.Press("id:launcher-anchor")
+	app.Advance(time.Second)
+	if !app.Exists("id:launcher-now") {
+		t.Fatal("ambient mode lost after collapse")
+	}
+	app.Hover("id:launcher-stellar-field")
+	app.Advance(time.Second)
+	if !app.Exists("id:launcher-near-0") {
+		t.Fatal("ambient mode did not reveal projects")
+	}
+}
+
+func TestMoonSnapsBeforeHoverAndReturnsToEdge(t *testing.T) {
+	env := launcherDesktop("compact")
+	env.WindowFrame = desktop.WindowFrame{X: 1196, Y: 66, Width: moonFrame, Height: moonFrame, Move: true}
+	var state *core.Signal[State]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		desktop.SetWindowTransparent(cx, true)
+		state = core.NewSignalFunc(cx, State{Skin: SkinDesktop, Page: "compact", CanDesktop: true}, func(a, b State) bool { return a.Page == b.Page })
+		return View{State: state.Get, Act: func(cmd, target string) {
+			s := state.GetUntracked()
+			s.Page = cmd
+			state.Set(s)
+		}}.WindowContent(cx)
+	}, nsgotest.Environment(env), nsgotest.Size(moonFrame, moonFrame), nsgotest.ManualFrames())
+	const button = "id:launcher-toggle"
+	app.Hover(button)
+	app.Drag(button, core.Point{X: 10, Y: 76})
+	app.Advance(85 * time.Millisecond)
+	mid := lastFrame(t, app)
+	if mid.X <= 1206 || mid.X >= 1216 {
+		t.Fatalf("no snap animation: %+v", mid)
+	}
+	app.Advance(time.Second)
+	saved := lastFrame(t, app)
+	if state.Get().Page != "compact" || saved.X != 1216 || saved.Y != 142 {
+		t.Fatalf("drag triggered preview or lost position: %+v", saved)
+	}
+	env.WindowFrame = saved
+	app.SetEnvironment(env)
+	app.HoverOut()
+	app.Hover(button)
+	app.Advance(hoverOpen)
+	full := lastFrame(t, app)
+	if full.Width != 1280 || full.Height != 770 || state.Get().Page != preview {
+		t.Fatalf("no preview: %+v", full)
+	}
+	env.WindowFrame = full
+	app.SetEnvironment(env)
+	app.Resize(full.Width, full.Height)
+	app.Advance(menuOpen + time.Millisecond)
+	sky := app.Find("id:launcher-stellar-stars").Bounds()
+	if sky.Origin.X+sky.Size.Width >= full.Width || sky.Size.Width < 290 {
+		t.Fatalf("preview did not detach: %+v", sky)
+	}
+	app.Key("escape")
+	app.Advance(menuClose + time.Millisecond)
+	if got := lastFrame(t, app); got != saved {
+		t.Fatalf("expected saved edge %+v got %+v", saved, got)
 	}
 }

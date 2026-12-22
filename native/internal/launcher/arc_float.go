@@ -20,7 +20,7 @@ func (h hud) skinPicker() core.Node {
 	}{
 		{SkinOriginal, "original", "原版"},
 		{SkinRing, "arc-ring", "弧光 · 星环"},
-		{SkinDesktop, "arc-desktop", "弧光 · 全桌面"},
+		{SkinDesktop, "arc-desktop", "符文星环 · 全桌面"},
 	} {
 		selected := choice.skin == h.skin
 		ink := h.muted

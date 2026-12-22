@@ -37,16 +37,21 @@ func (m *hoverMenu) bind(surface *core.View) {
 }
 
 func (m *hoverMenu) init(cx *core.Scope, v View) {
+	page := "list"
+	if core.Untracked(cx, v.State).displaySkin() == SkinDesktop {
+		page = "peek"
+	}
+	manual := func(s State) bool { return page == "list" && s.ManualExpand }
 	m.enter = func(core.MouseEvent) {
 		m.cancel()
-		if s := v.State(); s.Page != "compact" || s.ManualExpand {
+		if s := v.State(); s.Page != "compact" || manual(s) {
 			return
 		}
 		m.stop = cx.AfterFunc(hoverOpen, func() {
 			s := v.State()
-			if s.Page == "compact" && !s.ManualExpand && (v.placement == nil || v.placement.drag == nil) {
+			if s.Page == "compact" && !manual(s) && (v.placement == nil || v.placement.drag == nil) {
 				m.peek = true
-				v.Act("list", "")
+				v.Act(page, "")
 			}
 		})
 	}
@@ -56,7 +61,7 @@ func (m *hoverMenu) init(cx *core.Scope, v View) {
 			return
 		}
 		m.stop = cx.AfterFunc(hoverClose, func() {
-			if m.peek && v.State().Page == "list" && (v.placement == nil || v.placement.drag == nil) {
+			if m.peek && v.State().Page == page && (v.placement == nil || v.placement.drag == nil) {
 				m.peek = false
 				v.Act("compact", "")
 			}
@@ -64,7 +69,7 @@ func (m *hoverMenu) init(cx *core.Scope, v View) {
 	}
 	cx.Cleanup(func() { m.cancel(); m.peek = false })
 	cx.Effect(func() {
-		if v.State().Page != "list" {
+		if v.State().Page != page {
 			m.peek = false
 		}
 	})

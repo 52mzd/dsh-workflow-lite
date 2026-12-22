@@ -3,73 +3,246 @@
 package launcher
 
 import (
+	"time"
+
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// Lay out the orbit first. Wider displays increase the diameter and panel
-// width, not the distance between the controls and their subject.
-type desktopLayout struct {
-	x, y, diameter, wing, offset core.Points
-	rows, maxRows                int
+const (
+	moonFrame core.Points = 64
+	modeKey               = "studio.launcher.observatory"
+	atlas                 = "atlas"
+	replay                = "replay"
+	ambient               = "ambient"
+	preview               = "peek"
+)
+
+// MonitorSize keeps the native hit window tight around the folded dial.
+func MonitorSize(page string, skin Skin) (core.Points, core.Points) {
+	if page == "compact" && skin == SkinDesktop {
+		return moonFrame, moonFrame
+	}
+	return Size(page)
 }
 
-const desktopGraphChrome core.Points = 108
+type observatory struct {
+	hud
+	mode     *core.Signal[string]
+	switchTo func(string)
+	pinned   *core.Signal[bool]
+}
 
-func arrangeDesktop(size core.Size) desktopLayout {
+func (h hud) observatory(cx *core.Scope) core.Node {
+	saved := core.Untracked(cx, func() string { value, _ := cx.Storage().GetItem(modeKey); return value })
+	if saved != atlas && saved != ambient {
+		saved = replay
+	}
+	o := observatory{hud: h, mode: core.NewSignal(cx, saved), pinned: core.NewSignal(cx, false)}
+	o.switchTo = func(mode string) {
+		o.mode.Set(mode)
+		_ = cx.Storage().SetItem(modeKey, mode)
+	}
+	cx.Effect(func() {
+		if h.menu.shown.Get() != preview {
+			o.pinned.Set(false)
+		}
+	})
+	expanded := core.NewMemo(cx, func() bool { return h.menu.shown.Get() != "compact" })
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		if size := cx.Env().Window(); expanded.Get() && fitsDesktop(size) {
+			return o.stage(cx, size)
+		}
+		return o.moon(cx)
+	})
+}
+
+func (o observatory) moon(cx *core.Scope) core.Node {
+	b := o.button("toggle", "", func() { o.Act(preview, ""); o.pinned.Set(true) }, core.Box("w-[60px] h-[60px]", lunarDial(cx)))
+	b.Class = "w-[64px] h-[64px] rounded-full"
+	b.Style.Hover = nil
+	b.OnFileDrop = o.Drop
+	b.LabelFunc = func() string {
+		name, detail := o.summary(o.State())
+		return name + "，" + detail + "，移入预览或按住拖动"
+	}
+	o.hover.bind(&b)
+	if o.placement.canDrag() {
+		o.placement.bindDrag(&b)
+		start := b.OnPressDown
+		b.OnPressDown = func(e core.PressEvent) { o.hover.cancel(); start(e) }
+	}
+	b.Children = append(b.Children, core.Show{When: func() bool {
+		s := o.State()
+		if s.Waiting != "" {
+			return true
+		}
+		for _, p := range s.Projects {
+			if p.Status == "waiting" {
+				return true
+			}
+		}
+		return false
+	}, Then: func(*core.Scope) core.Node {
+		return core.View{Class: "absolute top-[2px] right-[2px] w-[13px] h-[13px] rounded-full", Style: core.Style{Background: o.danger, BorderWidth: 1, BorderColor: o.ink, PointerEvents: core.PointerEventsNone}}
+	}})
+	v := core.Box("w-full h-full items-center justify-center", b)
+	v.TestID = "launcher"
+	return v
+}
+
+type orbitFrame struct{ x, y, d core.Points }
+
+func (f orbitFrame) between(to orbitFrame, t float64) orbitFrame {
+	a := core.Points(t)
+	return orbitFrame{f.x + (to.x-f.x)*a, f.y + (to.y-f.y)*a, f.d + (to.d-f.d)*a}
+}
+
+func (o observatory) origin(size core.Size) orbitFrame {
+	a := anchor{X: 20, Y: 36, Right: true}
+	if o.placement != nil {
+		a = o.placement.anchor
+	}
+	f := a.frameIn(core.Bounds{Size: size}, core.Size{Width: moonFrame, Height: moonFrame})
+	return orbitFrame{f.X + moonFrame/2, f.Y + moonFrame/2, 60}
+}
+
+func orbitAt(mode string, size core.Size, origin orbitFrame) orbitFrame {
 	w, h := size.Width, size.Height
-	wing := min(452, max(342, w*.252))
-	margin := min(40, w*.016)
-	gap := min(64, w*.019)
-	d := min(1100, h-184, w-2*(wing+margin+gap))
-	pitch := core.Points(ringCards.pitch)
-	maxRows := min(previewLimit, int((h-48-desktopGraphChrome)/pitch))
-	rows := min(maxRows, min(8, max(6, int((d+32)/pitch)-1)))
-	return desktopLayout{
-		x: w / 2, y: h / 2, diameter: d, wing: wing,
-		offset: (d+wing)/2 + gap, rows: rows, maxRows: maxRows,
+	switch mode {
+	case preview:
+		d := min(410, max(296, h*.47))
+		// Keep project labels, the dock and the entire ring inside the
+		// usable display, including when the dial is resting in a corner.
+		dx, dy := d/2+148, d/2+68
+		return orbitFrame{min(w-dx, max(dx, origin.x)), min(h-dy, max(dy, origin.y)), d}
+	case atlas:
+		return orbitFrame{w * .5, h * .455, min(w*.57, h-118, 1090)}
+	case ambient:
+		return orbitFrame{w * .7, h * .443, min(w*.49, h-168, 904)}
+	default:
+		return orbitFrame{w * .704, h * .421, min(w*.488, h*.707, 1010)}
 	}
 }
 
-func (l desktopLayout) height(rows int) core.Points {
-	return desktopGraphChrome + core.Points(rows)*core.Points(ringCards.pitch)
+// Overlay stacks only position their contents. The desktop must still
+// deliver hover, drag and clicks to the actual orbit underneath.
+func instrumentLayer(children ...core.Node) core.View {
+	return core.View{Class: "absolute inset-0", PointerEvents: core.PointerEventsBoxNone, Children: children}
 }
 
-// The two wings share a baseline. Reserve two rows in standby and one
-// more for each extra project. A bound task needs room for its recent
-// visits even if the workflow itself has very few steps.
-func (l desktopLayout) visibleRows(s State) int {
-	p := s.Current()
-	rows := 2
-	if canPreview(p) {
-		rows = 5
-	}
-	rows += max(0, len(s.Projects)-1)
-	if canPreview(p) {
-		rows = max(rows, len(p.Steps))
-	}
-	return min(l.rows, rows)
+func place(child core.Node, x, y, w, h core.Points) core.View {
+	return core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Position: core.Absolute, Left: core.Pt(x), Top: core.Pt(y), Width: core.Pt(w), Height: core.Pt(h)}, Children: []core.Node{child}}
 }
 
-// Only the five visible surfaces may receive input. In particular neither
-// the root nor the unpainted space beside the orbit is a drag target.
-func (h hud) fullDesktop(size core.Size) core.Node {
-	l := arrangeDesktop(size)
-	h.page = "list"
-	stage := func(id string, child core.Node, x, y, width, height, dx, dy core.Points) core.Node {
-		v := h.menu.stage(id, child, .06, float64(dx), float64(dy), .963)
-		v.Style = core.Style{Position: core.Absolute, Left: core.Pt(x - width/2), Top: core.Pt(y - height/2), Width: core.Pt(width), Height: core.Pt(height)}
-		return v
+// Keep one timeline for the ring's centre and diameter. Changes to the
+// selected visit, dialogue contents or monitor feed don't reset the camera.
+func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
+	origin := o.origin(size)
+	view := core.NewMemo(cx, func() string {
+		if o.menu.shown.Get() == preview {
+			return preview
+		}
+		return o.mode.Get()
+	})
+	pose := core.NewSignal(cx, orbitAt(view.GetUntracked(), size, origin))
+	near := core.NewSignal(cx, false)
+	var leave func() bool
+	hover := func(in bool) {
+		if leave != nil {
+			leave()
+			leave = nil
+		}
+		if in {
+			near.Set(true)
+		} else {
+			leave = cx.AfterFunc(470*time.Millisecond, func() { near.Set(false) })
+		}
 	}
-	edge := l.diameter/2 + 46
-	return core.View{TestID: "launcher-desktop", Class: "w-full h-full", Children: []core.Node{
-		stage("sky", h.desktopSky(l.diameter), l.x, l.y, l.diameter, l.diameter, 0, 0),
-		stage("identity", h.desktopHeader(), l.x, l.y-edge, min(l.diameter, 404), 64, 0, 14),
-		stage("controls", h.desktopControls(), l.x, l.y+edge, 344, 56, 0, -14),
-		stage("projects", h.desktopProjects(l), l.x-l.offset, l.y, l.wing, l.height(l.rows), 18, 0),
-		stage("workflow", h.desktopWorkflow(l), l.x+l.offset, l.y, l.wing, l.height(l.maxRows), -18, 0),
-	}}
+	cx.Cleanup(func() {
+		if leave != nil {
+			leave()
+		}
+	})
+	cx.Effect(func() {
+		id := view.Get()
+		next := orbitAt(id, size, origin)
+		if id != ambient {
+			near.Set(false)
+		}
+		if id == ambient && !near.Get() {
+			next.d *= .61
+		}
+		start := pose.GetUntracked()
+		if cx.Env().ReduceMotion() || next == start {
+			pose.Set(next)
+			return
+		}
+		cx.Animate(390*time.Millisecond, core.EaseInOut, func(t float64) { pose.Set(start.between(next, t)) })
+	})
+	o.page = "list"
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		id := view.Get()
+		frame := orbitAt(id, size, origin)
+		var pointer func(bool)
+		if id == ambient {
+			pointer = hover
+		}
+		if id == preview {
+			pointer = o.peekHover
+		}
+		sky := o.observatorySky(frame.d, id == replay, id != replay, o.enter, pointer)
+		v := place(sky, frame.x-frame.d/2, frame.y-frame.d/2, frame.d, frame.d)
+		v.StyleFunc = func() core.Style {
+			t := core.EaseInOut.At(o.menu.progress.Get())
+			f := origin.between(pose.Get(), t)
+			return core.Style{Opacity: core.Alpha(float32(min(1, t*3))), Transform: core.Transform{
+				TranslateX: f.x - frame.x, TranslateY: f.y - frame.y, Scale: float32(f.d / frame.d),
+			}}
+		}
+		root := core.View{TestID: "launcher-desktop", Class: "w-full h-full"}
+		transition := intro(cx, 270*time.Millisecond)
+		if id != preview {
+			skyLight := instrumentLayer(o.scrim(id))
+			skyLight.StyleFunc = func() core.Style {
+				return core.Style{Opacity: core.Alpha(float32(transition() * o.menu.progress.Get()))}
+			}
+			root.Children = append(root.Children, skyLight)
+		}
+		root.Children = append(root.Children, v)
+		var layer core.Node
+		if id == preview {
+			layer = o.peek(size, frame, origin)
+		} else {
+			layer = o.workspace(size, id, frame, near, hover)
+		}
+		controls := instrumentLayer(layer)
+		controls.StyleFunc = func() core.Style {
+			faded := core.EaseInOut.At(min(1, max(0, (o.menu.progress.Get()-.2)/.63))) * transition()
+			return core.Style{Opacity: core.Alpha(float32(faded)), Transform: core.Transform{TranslateY: core.Points(9 * (1 - faded))}}
+		}
+		root.Children = append(root.Children, controls)
+		return root
+	})
+}
+
+// Scoped to a view transition, never to a live project refresh.
+func intro(cx *core.Scope, duration time.Duration) func() float64 {
+	if cx.Env().ReduceMotion() {
+		return func() float64 { return 1 }
+	}
+	t := core.NewSignal(cx, 0.0)
+	cx.Animate(duration, core.EaseOut, t.Set)
+	return t.Get
+}
+
+func (o observatory) enter(root string) {
+	if root != "" {
+		o.Act("select", root)
+		o.switchTo(replay)
+	}
+	o.Act("list", "")
 }
 
 func (h hud) desktopGlass(radius core.Points, children ...core.Node) core.View {
@@ -77,60 +250,23 @@ func (h hud) desktopGlass(radius core.Points, children ...core.Node) core.View {
 		Children: append([]core.Node{h.legibility(radius, .38, .40)}, children...)}
 }
 
-func (h hud) desktopHeader() core.Node {
-	name := hudLabel("", 16, ui.Semibold, h.ink)
-	name.TestID = "launcher-name"
-	name.ContentFunc = func() string {
-		s := h.State()
-		if p := s.Current(); p.Root != "" {
-			return h.names.Get()[p.Root]
-		}
-		return "弧光 · 全桌面"
+func (o observatory) modes() core.Node {
+	row := core.Box("flex-1 flex-row items-center p-[4px]")
+	for _, v := range []struct{ id, label string }{{atlas, "01 · 星图"}, {replay, "02 · 回溯"}, {ambient, "03 · 伴随"}} {
+		b := o.button("mode-"+v.id, v.label, func() { o.switchTo(v.id) }, hudLabel(v.label, 12, ui.Semibold, o.ink))
+		b.Class = "flex-1 h-[34px] rounded-full"
+		b.Selected = func() bool { return o.mode.Get() == v.id }
+		b.Style.Selected = &core.Style{Background: o.selection}
+		row.Children = append(row.Children, b)
 	}
-	meta := hudLabel("", 12, ui.Medium, h.muted)
-	meta.TestID = "launcher-status"
-	meta.ContentFunc = func() string {
-		s := h.State()
-		if p := s.Current(); s.Notice == "" && p.managed() {
-			return activityLabel(p, managementLabel(p), "")
-		}
-		_, detail := h.summary(s)
-		return detail
-	}
-	dot := core.View{Class: "w-[7px] h-[7px] rounded-full", StyleFunc: func() core.Style {
-		return core.Style{Background: h.dot(h.State().Current())}
-	}}
-	status := core.Box("flex-1 min-w-0 gap-[4px]", name, core.Box("flex-row items-center gap-[7px]", dot, meta))
-	waiting := core.Show{When: func() bool { return h.State().Waiting != "" }, Then: func(*core.Scope) core.Node {
-		label := hudLabel("", 12, ui.Semibold, h.tint)
-		label.ContentFunc = func() string { return h.State().Waiting }
-		b := h.button("waiting", "查看待处理请求", h.command("waiting"), glyph(lucide.Bell, 15, h.tint), label)
-		b.Class = "h-[44px] px-[12px] rounded-full"
-		b.Style.Background = h.wash
-		return b
-	}}
-	return h.desktopGlass(32, core.Box("flex-1 flex-row items-center pl-[9px] pr-[14px] gap-[12px]", h.stellarMark(48), status, waiting))
+	return o.desktopGlass(22, row)
 }
 
-func (h hud) desktopControls() core.Node {
-	control := func(id, title string, icon symbol) core.View {
-		b := h.button(id, title, h.command(id), glyph(icon, 16, h.ink), hudLabel(title, 12, ui.Semibold, h.ink))
-		b.Class = "flex-1 min-w-0 h-[44px] rounded-full"
-		return b
-	}
-	settings := control("settings", "设置", lucide.Settings2)
-	settings.Selected = func() bool { return h.menu.shown.Get() == "settings" }
-	settings.Style.Selected = &core.Style{Background: h.selection}
-	settings.OnPress = func(core.PressEvent) {
-		if settings.Selected() {
-			h.Act("list", "")
-		} else {
-			h.Act("settings", "")
-		}
-	}
-	dock := core.Box("flex-1 flex-row items-center px-[6px]",
-		control("home", "工作台", lucide.Monitor), settings,
-		core.View{Class: "h-[18px] w-[1px]", Style: core.Style{Background: h.edge}},
-		control("hide", "隐藏", lucide.EyeOff), control("compact", "收起", lucide.ChevronsUp))
-	return h.desktopGlass(28, dock)
+func (o observatory) dock() core.Node {
+	return o.desktopGlass(22, core.Box("flex-1 flex-row items-center",
+		o.desktopIcon("home", "工作台", lucide.Monitor, "home"),
+		o.desktopIcon("add", "添加项目", lucide.Plus, "add"),
+		o.desktopIcon("settings", "监控设置", lucide.Settings2, "settings"),
+		o.desktopIcon("hide", "隐藏", lucide.EyeOff, "hide"),
+		o.desktopIcon("compact", "收起 · Esc", lucide.ChevronsRight, "compact")))
 }

@@ -23,6 +23,10 @@ func (w *Window) launcherAction(command, target string) {
 	}
 	state := l.state.GetUntracked()
 	switch command {
+	case "peek", "directory":
+		if state.Skin == launcher.SkinDesktop && state.CanDesktop {
+			l.setPage(command)
+		}
 	case "compact", "list", "graph", "settings":
 		l.setPage(command)
 	case "orbit", "hover":

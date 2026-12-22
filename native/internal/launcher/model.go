@@ -56,7 +56,7 @@ type State struct {
 	Projects       []Project // active projects only
 	RegisteredOnly bool
 	Selected       int
-	Page           string // compact, list, graph, settings, orbit, dialogue
+	Page           string // compact, peek, list, directory, graph, settings, orbit, dialogue
 	ManualExpand   bool
 	Dialogue       Dialogue // ephemeral, only while inspecting one step
 	Desktop        bool     // user prefers the desktop layer

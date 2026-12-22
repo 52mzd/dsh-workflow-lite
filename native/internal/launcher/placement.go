@@ -212,7 +212,7 @@ func BindPlacement(cx *core.Scope, size func() (core.Points, core.Points), deskt
 func bindMonitorPlacement(cx *core.Scope, page func() string, skin func() Skin, desktopOnly func() bool) *placement {
 	return bindPlacement(cx, func() windowLayout {
 		shown := page()
-		w, h := Size(shown)
+		w, h := MonitorSize(shown, skin())
 		return windowLayout{
 			size: core.Size{Width: w, Height: h},
 			fill: shown != "compact" && skin() == SkinDesktop && desktop.Transparent(cx),

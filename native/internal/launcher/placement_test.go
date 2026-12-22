@@ -169,7 +169,7 @@ func TestMonitorFillsAnchoredScreenAndRestoresSmallWindow(t *testing.T) {
 		VisibleFrame: core.Bounds{Origin: core.Point{X: -1460, Y: -40}, Size: core.Size{Width: 1400, Height: 700}},
 	}
 	const saved = `{"Display":"left","Right":true,"Bottom":true,"X":72,"Y":44}`
-	compact := desktop.WindowFrame{Move: true, X: -500, Y: 536, Width: 368, Height: 80}
+	compact := desktop.WindowFrame{Move: true, X: -196, Y: 552, Width: moonFrame, Height: moonFrame}
 	panel := desktop.WindowFrame{Move: true, X: -592, Y: 116, Width: 460, Height: 500}
 	full := desktop.WindowFrame{Move: true, X: -1460, Y: -40, Width: 1400, Height: 700}
 	env.WindowFrame = compact
@@ -236,7 +236,7 @@ func TestMonitorFillsAnchoredScreenAndRestoresSmallWindow(t *testing.T) {
 	env.WindowFrame = lastFrame(t, app)
 	app.SetEnvironment(env)
 	check(func() { skin.Set(SkinRing) }, panel)
-	check(func() { page.Set("compact") }, compact)
+	check(func() { page.Set("compact") }, desktop.WindowFrame{Move: true, X: -500, Y: 536, Width: 368, Height: 80})
 }
 
 func TestMonitorFallsBackToSmallWindow(t *testing.T) {
@@ -272,7 +272,8 @@ func TestMonitorFallsBackToSmallWindow(t *testing.T) {
 
 func TestMonitorFoldsBeforeDesktopResizeArrives(t *testing.T) {
 	env := launcherDesktop("compact")
-	compact := env.WindowFrame
+	compact := desktop.WindowFrame{Move: true, X: 1196, Y: 66, Width: moonFrame, Height: moonFrame}
+	env.WindowFrame = compact
 	var page *core.Signal[string]
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		desktop.SetWindowTransparent(cx, true)

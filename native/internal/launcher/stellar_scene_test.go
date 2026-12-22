@@ -119,7 +119,7 @@ func TestStellarProjectedHitTargets(t *testing.T) {
 		sky.draw(&core.Drawing{}, size, cam, 0)
 		for i, q := range sky.targets {
 			hit := sky.pick(core.Point{X: core.Points(q.x), Y: core.Points(q.y)})
-			if want := sky.clusters[i].step; hit != want {
+			if want := sky.clusters[i].key; hit != want {
 				t.Errorf("tilt %f hit %q, want %q", cam.tilt, hit, want)
 			}
 		}

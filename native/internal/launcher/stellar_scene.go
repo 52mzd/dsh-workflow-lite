@@ -42,6 +42,8 @@ func (h hud) stellarScene() core.Node {
 }
 
 type stellarMotion struct {
+	enter   func(string)
+	hover   func(bool)
 	camera  *core.Signal[stellarCamera]
 	paused  *core.Signal[bool]
 	elapsed *core.Signal[float64]
@@ -89,7 +91,11 @@ func (m stellarMotion) stars(sky *stellarSky) core.Canvas {
 		Class: "absolute inset-0", TestID: "launcher-stellar-stars",
 		Style: core.Style{PointerEvents: core.PointerEventsNone},
 		Draw: func(d *core.Drawing, size core.Size) {
-			sky.draw(d, size, m.camera.Get(), m.elapsed.Get())
+			t := 0.0
+			if !sky.desktop {
+				t = m.elapsed.Get()
+			}
+			sky.draw(d, size, m.camera.Get(), t)
 		},
 	}
 }
@@ -109,16 +115,40 @@ func (m stellarMotion) gestures(h hud, sky *stellarSky, origin core.Point) core.
 			m.camera.Set(start.drag(e.Translation))
 		},
 	}
-	if sky.interactive {
-		v.Hint += "，点击星团查看步骤对话"
+	if m.enter != nil || sky.interactive {
+		if m.enter != nil {
+			v.Hint += "，点击星团进入项目"
+		} else {
+			v.Hint += "，点击星团查看步骤对话"
+		}
 		v.OnPress = func(e core.PressEvent) {
+			if moved {
+				return
+			}
 			at := core.Point{X: e.Position.X + origin.X, Y: e.Position.Y + origin.Y}
-			if id := sky.pick(at); !moved && id != "" {
-				h.Act("step", id)
+			if sky.desktop {
+				at = sky.localPoint(at, m.drift())
+			}
+			target := sky.pick(at)
+			if m.enter != nil {
+				if target == "" {
+					target = h.State().Current().Root
+				}
+				m.enter(target)
+			} else if target != "" {
+				h.Act("step", target)
 			}
 		}
 	}
+	m.bindHover(&v)
 	return v
+}
+
+func (m stellarMotion) bindHover(v *core.View) {
+	if m.hover != nil {
+		v.OnMouseEnter = func(core.MouseEvent) { m.hover(true) }
+		v.OnMouseLeave = func(core.MouseEvent) { m.hover(false) }
+	}
 }
 
 func (m stellarMotion) controls(h hud, diameter core.Points) core.Node {
@@ -132,6 +162,7 @@ func (m stellarMotion) controls(h hud, diameter core.Points) core.Node {
 		}
 		b := h.button("stellar-pause", label, func() { m.paused.Set(!m.paused.GetUntracked()) }, glyph(icon, 15, h.tint))
 		if diameter > 0 {
+			m.bindHover(&b)
 			return h.skyControl(b, diameter, false)
 		}
 		b.Class = "absolute right-[14px] bottom-[4px] w-[32px] h-[32px]"

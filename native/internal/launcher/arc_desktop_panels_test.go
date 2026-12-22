@@ -14,7 +14,7 @@ func TestDesktopTrailKeepsEarlierVisitTargets(t *testing.T) {
 	p.Generation = "task-1"
 	p.Recent = append(p.Recent, p.Recent...)
 	p.Recent = append(p.Recent, p.Recent[:4]...)
-	s := State{Page: "list", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}}
+	s := State{Page: "directory", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}}
 	var action [2]string
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return View{State: func() State { return s }, Act: func(cmd, arg string) { action = [2]string{cmd, arg} }}.Content(cx)
@@ -24,12 +24,12 @@ func TestDesktopTrailKeepsEarlierVisitTargets(t *testing.T) {
 	if v.Offset.Y <= 0 || v.Offset.Y+v.Frame.Size.Height < v.Content.Height-1 || app.Find("id:launcher-projects-scroll").Frame.Size.Height < 102 {
 		t.Fatalf("latest visit or project clipped: %v, %v of %v", v.Offset, v.Frame, v.Content)
 	}
-	app.Press("id:launcher-visit-11")
+	app.Press("id:launcher-trail-visit-11")
 	if action != [2]string{"visit", "11"} {
 		t.Fatalf("latest visit: %v", action)
 	}
 	app.ScrollTo(id, core.Point{})
-	app.Press("id:launcher-visit-0")
+	app.Press("id:launcher-trail-visit-0")
 	if action != [2]string{"visit", "0"} {
 		t.Fatalf("earliest visit: %v", action)
 	}

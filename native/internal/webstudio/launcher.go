@@ -86,7 +86,7 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 		ManualExpand: l.prefs.ManualExpand, Desktop: l.prefs.Desktop, CanLevel: desktop.Capabilities(cx).Level,
 	}
 	l.state = core.NewSignalFunc(cx, initial, func(a, b launcher.State) bool { return reflect.DeepEqual(a, b) })
-	width, height := launcher.Size(initial.Page)
+	width, height := launcher.MonitorSize(initial.Page, initial.Skin)
 	win := desktop.OpenWindow(cx, desktop.WindowOptions{
 		Key: "studio-launcher", Title: "桌面监控 · Workflow Lite", Width: width, Height: height, Hidden: true,
 		Transparent: true, NoShadow: true, SkipTaskbar: true, TitleBar: core.TitleBarHidden,
