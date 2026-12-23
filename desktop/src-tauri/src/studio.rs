@@ -129,7 +129,7 @@ impl Studio {
         let plan = Plan::dispatch(
             root,
             event.host.clone(),
-            event.workflow.as_deref().unwrap_or("Workflow Lite"),
+            event.workflow.as_deref().unwrap_or("SpecRune"),
             event.prompt.as_deref().ok_or("缺少执行内容")?,
             event.instance.clone(),
             old.as_ref(),

@@ -30,7 +30,7 @@ const props = {
 }
 it('offers a project picker when no project is authorized', () => {
   const markup = renderToStaticMarkup(<WorkbenchHome root="" {...props} />)
-  expect(markup).toContain('>Workflow Lite</h1>')
+  expect(markup).toContain('>SpecRune</h1>')
   expect(markup).toContain('打开工作区')
   expect(markup).toContain('新建工作流')
   expect(markup).toContain('多端接力')
@@ -40,6 +40,7 @@ it.each([
   ['/Users/name/Downloads/codes/repo/', 'repo'],
   ['C:\\Users\\name\\work\\desktop', 'desktop'],
   ['/home/name/projects/studio', 'studio'],
+  ['/codes/Workflow Lite', 'Workflow Lite'],
 ])('uses the project folder as the heading for %s', (root, name) => {
   const html = renderToStaticMarkup(<WorkbenchHome root={root} {...props} />)
   expect(html).toContain('>' + name + '</h1>')

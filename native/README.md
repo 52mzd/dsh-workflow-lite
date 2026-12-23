@@ -1,4 +1,4 @@
-# Workflow Lite Go
+# SpecRune 桌面版
 
 实验分支的桌面入口直接加载仓库里的原版 Workflow Lite。macOS、Windows、Linux 用 NSGo 创建窗口，系统 WebView 只访问应用内的前端文件。工作流界面、画布和运行视图随仓库源码一起构建。流程服务由随应用分发的 Node.js 运行，Go 负责窗口、工作区授权、会话读取、文件选择和本地客户端调度。无需启动 Tauri、Rust 或网页服务器。
 
@@ -152,7 +152,7 @@
 
 ## 应用图标
 
-macOS 使用 [Icon Composer 源文件](assets/AppIcon.icon/icon.json)。更新图层后，在装有 Xcode 26 或更高版本和 Node.js 的 Mac 上，从本目录运行 `./assets/export-icons.sh` 生成应用内明暗图标和其他平台的 PNG 资源。
+SpecRune 的 E2 羽翼图标由三条横羽和薄荷绿对勾组成。macOS 使用 [Icon Composer 源文件](assets/AppIcon.icon/icon.json)。更新图层后，在装有 Xcode 26 或更高版本和 Node.js 的 Mac 上，从本目录运行 `./assets/export-icons.sh` 生成应用内明暗图标和其他平台的 PNG 资源。
 
 ## 符文星环
 

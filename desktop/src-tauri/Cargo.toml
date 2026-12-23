@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.90"
 license = "MIT"
-description = "Workflow Lite for SpecRune, DSH and Codex"
+description = "SpecRune desktop app for DSH and Codex"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

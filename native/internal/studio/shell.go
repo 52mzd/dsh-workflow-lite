@@ -14,6 +14,8 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+const appName = "SpecRune"
+
 type symbol = func() *core.SVG
 
 func libraryMessage(message string) core.Node {
@@ -22,7 +24,7 @@ func libraryMessage(message string) core.Node {
 
 func editorRoot(cx *core.Scope) core.Node {
 	cx.SetLocale("zh-Hans")
-	cx.SetTitle("Workflow Lite Go")
+	cx.SetTitle(appName)
 	ui.SetAdapt(cx, ui.Adapt{Touch: ui.TouchAuto, Compact: ui.CompactAuto, System: ui.SystemAuto})
 	store := cx.Storage()
 	l, err := loadLibrary(store)
@@ -284,7 +286,7 @@ func (a *app) menus() {
 	}
 	type item = desktop.MenuItem
 	a.cx.SetApplicationMenu([]item{
-		{Label: "Workflow Lite Go", Items: []item{{Role: desktop.MenuAbout}, {Label: "设置…", Shortcut: "mod+,", OnSelect: func() { a.modal.Set("settings") }}, {Separator: true}, {Role: desktop.MenuHide}, {Role: desktop.MenuHideOthers}, {Role: desktop.MenuShowAll}, {Separator: true}, {Role: desktop.MenuQuit}}},
+		{Label: appName, Items: []item{{Role: desktop.MenuAbout}, {Label: "设置…", Shortcut: "mod+,", OnSelect: func() { a.modal.Set("settings") }}, {Separator: true}, {Role: desktop.MenuHide}, {Role: desktop.MenuHideOthers}, {Role: desktop.MenuShowAll}, {Separator: true}, {Role: desktop.MenuQuit}}},
 		{Label: "文件", Items: []item{{Label: "新建工作流…", Shortcut: "mod+n", OnSelect: a.newDocument}, {Label: "导入工作流…", Shortcut: "mod+o", OnSelect: a.importDocument}, {Label: "保存", Shortcut: "mod+s", OnSelect: func() {
 			if a.flush() {
 				a.notify("已保存到本机")

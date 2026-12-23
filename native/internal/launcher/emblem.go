@@ -33,16 +33,6 @@ func Emblem(size core.Points) core.Node {
 	})
 }
 
-//go:embed feather.svg
-var featherSVG []byte
-
-var runeMark = core.MustParseSVG(featherSVG)
-
 func runeMarkHandle() core.Node {
-	white := core.RGB(0xffffff)
-	return core.Box("w-[56px] h-[56px] shrink-0 items-center justify-center",
-		core.View{Class: "w-[40px] h-[40px] ml-[4px] items-center justify-center", Style: core.Style{
-			CornerRadius: 11, BorderCurve: core.BorderCurveContinuous,
-			Gradients: []core.Gradient{core.LinearGradient(135, core.RGBA(0x586c7d, .95), core.RGBA(0x233143, .94))},
-		}, Children: []core.Node{core.Icon{SVG: runeMark, Style: core.Style{Width: core.Pt(28), Height: core.Pt(28), Color: white}}}})
+	return core.Box("w-[56px] h-[56px] shrink-0 items-center justify-center pl-[4px]", Emblem(40))
 }

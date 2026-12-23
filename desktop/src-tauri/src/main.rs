@@ -67,7 +67,7 @@ fn main() {
             export_flow
         ])
         .build(tauri::generate_context!())
-        .expect("不能启动 Workflow Lite");
+        .expect("不能启动 SpecRune");
     app.run(|app, event| match event {
         tauri::RunEvent::WindowEvent {
             event: tauri::WindowEvent::CloseRequested { api, .. },

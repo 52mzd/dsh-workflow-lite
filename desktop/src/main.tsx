@@ -304,7 +304,7 @@ function App() {
   }
   async function runWorkflow(input: StudioLaunch) {
     if (input.root !== root) throw Error('工作区已切换，请重新执行。')
-    const name = input.workflow || 'Workflow Lite'
+    const name = input.workflow || 'SpecRune'
     if (input.instance && linked && !linkedTask) throw Error('任务已失效或归档，请重新选择关联任务')
     if (input.resume && linked && input.task !== linked)
       throw Error('会话与关联任务不匹配，请改用新会话')
@@ -426,7 +426,7 @@ function App() {
             >
               <img src={icon} alt="" />
               <div>
-                <strong>Workflow Lite</strong>
+                <strong>SpecRune</strong>
                 <span>{root ? base(root) : '选择工作区'}</span>
               </div>
               <ChevronsUpDown size={15} />

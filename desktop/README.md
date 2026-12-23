@@ -1,4 +1,4 @@
-# Workflow Lite 桌面版
+# SpecRune 桌面版
 
 「工作流」直接使用 Workflow Lite 原版编辑器和工作流中心。可以编辑步骤、连线和触发器，管理版本、记忆与实例，用 DSH 或 Codex 运行整张图。需要把不同步骤分给不同客户端时，使用「多端接力」。
 
@@ -8,7 +8,7 @@
 
 | 平台 | 安装方式 | 从源码构建时另需 |
 | --- | --- | --- |
-| macOS | 解压 ZIP，将 Workflow Lite.app 移至「应用程序」 | Xcode Command Line Tools |
+| macOS | 解压 ZIP，将 SpecRune.app 移至「应用程序」 | Xcode Command Line Tools |
 | Windows | 运行 NSIS 的 `.exe` 安装程序 | Microsoft C++ Build Tools、WebView2、Rust MSVC 工具链 |
 | Ubuntu 24.04 | 用系统软件安装器打开 `.deb` | WebKitGTK 4.1、GTK 3 等开发包，见上方构建任务 |
 

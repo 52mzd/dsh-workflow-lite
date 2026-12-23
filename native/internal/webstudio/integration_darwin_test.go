@@ -121,7 +121,7 @@ func runWKTest(home string) error {
 	var failure error
 	nsgo.Run(func(cx *core.Scope) core.Node {
 		fail := func(err error) { failure = err; cx.Quit() }
-		cx.SetTitle("Workflow Lite · WKWebView 集成测试")
+		cx.SetTitle(appName + " · WKWebView 集成测试")
 		if scenario == "launcher" {
 			w.prepareLauncher(cx)
 		}

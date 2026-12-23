@@ -18,6 +18,8 @@ import (
 	"github.com/nsgo-dev/nsgo/desktop"
 )
 
+const appName = "SpecRune"
+
 // UI state is confined to the NSGo event loop. Workers capture a workspace
 // by reference, so a delayed response never gains access to the next folder.
 type Window struct {
@@ -52,7 +54,7 @@ type state struct {
 
 func (w *Window) Root(cx *core.Scope) core.Node {
 	cx.SetLocale("zh-Hans")
-	cx.SetTitle("Workflow Lite Go")
+	cx.SetTitle(appName)
 	p, err := locations()
 	if err == nil {
 		var v core.WebView
@@ -64,7 +66,7 @@ func (w *Window) Root(cx *core.Scope) core.Node {
 			return w.shell(cx, v)
 		}
 	}
-	return core.Text{Class: "p-6", Content: "无法加载 Workflow Lite。" + err.Error()}
+	return core.Text{Class: "p-6", Content: "无法加载 " + appName + "。" + err.Error()}
 }
 
 func (w *Window) mount(cx *core.Scope, p paths) (core.WebView, error) {

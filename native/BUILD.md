@@ -1,4 +1,4 @@
-# 构建与同步原版 Workflow Lite
+# 构建 SpecRune 桌面版与同步上游 Workflow Lite
 
 在完整仓库中开发，保留根目录的 `src/`、`desktop/` 和 `native/`。准备 Go 1.27.5、Node.js 24 或更高版本和 npm。NSGo CLI 使用 [go.mod](go.mod) 固定的 v0.7.0。打包还需要 curl 和 tar，Linux 主机打包 Windows 时需要 unzip。macOS 构建需要 Xcode Command Line Tools。
 
@@ -17,7 +17,7 @@ make run
 
 ## 交付桌面程序
 
-从 `native/` 运行。程序目录位于 `dist/studio/`。首次打包会下载指定架构的 Node.js 24.24.0 官方发行包，按[固定的校验值](../desktop/scripts/go-node.mjs)验证后在本机缓存。打包脚本只从发行包提取运行时和许可证。
+从 `native/` 运行。程序目录位于 `dist/studio/`。macOS 产物为 `SpecRune-<版本>-macos_<架构>/SpecRune.app`。首次打包会下载指定架构的 Node.js 24.24.0 官方发行包，按[固定的校验值](../desktop/scripts/go-node.mjs)验证后在本机缓存。打包脚本只从发行包提取运行时和许可证。
 
 | 命令 | 目标 |
 | --- | --- |

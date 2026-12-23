@@ -149,7 +149,7 @@ export function WorkbenchHome({
               <Waypoints size={15} />
               {root ? '当前项目' : '工作流与任务'}
             </div>
-            <h1 title={root || undefined}>{root ? folderName(root) : 'Workflow Lite'}</h1>
+            <h1 title={root || undefined}>{root ? folderName(root) : 'SpecRune'}</h1>
             <div className={css.actions}>
               <button
                 className={css.primary}

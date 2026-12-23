@@ -98,7 +98,7 @@ export function Preferences({
       {error && <p className="warning">{error}</p>}
       <footer>
         <small>
-          桌面版 v{import.meta.env.DESKTOP_VERSION} · Workflow Lite v
+          SpecRune v{import.meta.env.DESKTOP_VERSION} · Workflow Lite v
           {import.meta.env.WORKFLOW_VERSION}
         </small>
         <div className="grow" />

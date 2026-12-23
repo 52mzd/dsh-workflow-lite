@@ -121,7 +121,7 @@ func (ws *workspace) plan(ctx context.Context, h service, in launch) (launch, er
 }
 
 func (w *Window) execute(ws *workspace, in launch, client clientInfo, respond answer) {
-	name := cmp.Or(in.Workflow, "Workflow Lite")
+	name := cmp.Or(in.Workflow, appName)
 	req := runner.Request{
 		Name: name, Workspace: ws.path, Engine: in.Host, HistoryDir: filepath.Join(w.data, "runs"),
 		Instance: in.Instance, Executable: client.Path, Model: client.Model,
