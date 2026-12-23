@@ -53,7 +53,7 @@ func (w *Window) launcherAction(command, target string) {
 				l.setPage("list")
 			}
 		case "step", "visit", "round":
-			l.inspectStep(state, command, target)
+			w.inspectStep(state, command, target)
 		}
 	case "skin":
 		skin := launcher.Skin(target)
@@ -180,7 +180,7 @@ func (w *Window) launcherAction(command, target string) {
 
 // Prefer the observed time to a round number. Only an older bundled host
 // without timestamps needs to count repeated visits from the tail.
-func (l *monitorWindow) inspectStep(s launcher.State, command, target string) {
+func (w *Window) inspectStep(s launcher.State, command, target string) {
 	p := s.Current()
 	if p.Ref == "" || p.Generation == "" || p.Status == "offline" {
 		return
@@ -214,11 +214,11 @@ func (l *monitorWindow) inspectStep(s launcher.State, command, target string) {
 		return
 	}
 	if s.Page != "dialogue" {
-		l.stepOrigin = s.Page
+		w.monitor.stepOrigin = s.Page
 	}
 	s.Page = "dialogue"
 	s.Dialogue = launcher.Dialogue{StepID: step, Round: round, At: at, Loading: true}
-	l.state.Set(s)
+	w.openLauncherDialogue(s)
 }
 
 // Accept local folders only. Dropped paths have the same canonicalization as

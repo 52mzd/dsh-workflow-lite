@@ -74,6 +74,177 @@ func TestLauncherDialogueDSHOnDemandAndRefresh(t *testing.T) {
 	}
 }
 
+func dialogueRounds(t *testing.T) (clientScreen, *previewGate) {
+	t.Helper()
+	c, log, rows, at := dialogueHarness(t)
+	w, l := c.window, c.window.monitor
+	p := l.state.GetUntracked().Current()
+	p.Recent = []launcher.Step{p.Steps[0], p.Steps[0]}
+	p.RecentAt = []int64{at, at + 3}
+	l.publish([]launcher.Project{p}, "", nil)
+	bindingFile(t, log, rows+fmt.Sprintf(`{"type":"assistant/message","time":%d,"data":{"turn":1,"message":{"role":"assistant","source":{"kind":"model"},"content":[{"type":"text","text":"复审中"}]}}}
+`, at+4))
+	result := fmt.Sprintf(`{"steps":[{"id":"2.2"}],"visits":[{"id":"2.2","at":%d},{"id":"2.2","at":%d}],"owners":["dsh_worker","dsh_worker"],"canvas":{}}`, at, at+3)
+	h := &previewGate{service: &capture{result: json.RawMessage(result)}, release: make(chan struct{}), canceled: make(chan struct{})}
+	w.host = h
+	return c, h
+}
+
+func TestLauncherDialogueReusesTaskAcrossRounds(t *testing.T) {
+	c, h := dialogueRounds(t)
+	close(h.release)
+	w, l := c.window, c.window.monitor
+	p := l.state.GetUntracked().Current()
+	read := func(command, arg string, round int, text string) {
+		t.Helper()
+		w.launcherAction(command, arg)
+		if d := l.state.GetUntracked().Dialogue; !d.Loading || len(d.Messages) != 0 {
+			t.Fatal("switch retained the previous visit", d)
+		}
+		c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+		d := l.state.GetUntracked().Dialogue
+		if d.Round != round || d.Total != 2 || d.At != p.RecentAt[round-1] || len(d.Messages) != 1 || d.Messages[0].Text != text {
+			t.Fatal("wrong round", d)
+		}
+	}
+	read("step", "2.2", 2, "复审中")
+	read("round", "1", 1, "审查中")
+	read("visit", "1", 2, "复审中")
+	if h.calls.Load() != 1 {
+		t.Fatalf("switch repeated cold projection, calls = %d", h.calls.Load())
+	}
+	w.launcherAction("back", "")
+	read("visit", "0", 1, "审查中")
+	if h.calls.Load() != 2 {
+		t.Fatal("reopening reused a closed reader")
+	}
+	// A cached projection cannot substitute for a live task binding.
+	bindingFile(t, filepath.Join(p.Root, ".specrune/.runtime/sessions/dsh_worker.json"), "{}")
+	w.launcherAction("round", "2")
+	c.WaitUntil(2*time.Second, func() bool { return l.state.GetUntracked().Page == "list" })
+	if l.dialogue.reader != nil || len(l.state.GetUntracked().Dialogue.Messages) != 0 {
+		t.Fatal("revoked task retained a dialogue")
+	}
+}
+
+func TestLauncherDialogueReselectAfterStaleVisit(t *testing.T) {
+	c, h := dialogueRounds(t)
+	close(h.release)
+	w, l := c.window, c.window.monitor
+	p := l.state.GetUntracked().Current()
+	p.RecentAt = []int64{p.RecentAt[0] - 1, p.RecentAt[1]}
+	l.publish([]launcher.Project{p}, "", nil)
+	w.launcherAction("visit", "0")
+	c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+	if d := l.state.GetUntracked().Dialogue; d.Round != 0 || d.At != 0 || d.Issue == "" || len(d.Messages) != 0 {
+		t.Fatal("an unconfirmed visit must not fall back to another round", d)
+	}
+	// The title asks for the latest round, even though the stale visit's
+	// rendered step, round and time are identical to this fresh request.
+	w.launcherAction("step", "2.2")
+	c.Advance(launcherInterval)
+	c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+	d := l.state.GetUntracked().Dialogue
+	if d.Round != 2 || d.At != p.RecentAt[1] || len(d.Messages) != 1 || d.Messages[0].Text != "复审中" || h.calls.Load() != 1 {
+		t.Fatal("reselecting the title did not open the latest round on the warm reader", d, h.calls.Load())
+	}
+}
+
+func TestLauncherDialogueReselectBlockedStep(t *testing.T) {
+	for _, phase := range []string{"after-timeout", "while-loading"} {
+		t.Run(phase, func(t *testing.T) {
+			c, h := dialogueRounds(t)
+			w, l := c.window, c.window.monitor
+			drain := make(chan struct{})
+			defer close(drain)
+			h.drain = drain
+			w.launcherAction("step", "2.2")
+			c.WaitUntil(2*time.Second, func() bool { return h.calls.Load() == 1 })
+			reader := l.dialogue.reader
+			if phase == "after-timeout" {
+				c.Advance(previewTimeout)
+				if d := l.state.GetUntracked().Dialogue; d.Loading || d.Issue != dialogueTimeoutIssue {
+					t.Fatal("the first read did not time out", d)
+				}
+			} else {
+				c.Advance(time.Second)
+			}
+			w.launcherAction("step", "2.2")
+			c.Advance(previewTimeout - time.Second)
+			if d := l.state.GetUntracked().Dialogue; !d.Loading || d.Issue != "" {
+				t.Fatal("the previous timeout reached the new selection", d)
+			}
+			// A monitor refresh must not restart the user's timeout.
+			p := l.state.GetUntracked().Current()
+			p.Updated++
+			l.publish([]launcher.Project{p}, "", nil)
+			c.Advance(time.Second)
+			d := l.state.GetUntracked().Dialogue
+			if d.Loading || d.Issue != dialogueTimeoutIssue || reader != l.dialogue.reader || h.calls.Load() != 1 {
+				t.Fatal("reselecting the same step did not get an independent timeout on the same reader", d, h.calls.Load())
+			}
+		})
+	}
+}
+
+func TestLauncherDialogueRapidSwitch(t *testing.T) {
+	c, h := dialogueRounds(t)
+	w, l := c.window, c.window.monitor
+	// Simulate an uninterruptible section of the first read. Superseded
+	// selections should leave the queue without starting another projection.
+	drain := make(chan struct{})
+	h.drain = drain
+	w.launcherAction("visit", "0")
+	c.WaitUntil(2*time.Second, func() bool { return h.calls.Load() == 1 })
+	first := l.dialogue.reader
+	c.Advance(time.Second)
+	for _, i := range []string{"1", "0", "1"} {
+		w.launcherAction("visit", i)
+	}
+	c.Advance(previewTimeout - time.Second)
+	d := l.state.GetUntracked().Dialogue
+	close(drain)
+	if first != l.dialogue.reader || !d.Loading || d.Issue != "" || len(d.Messages) != 0 {
+		t.Fatal("a superseded selection replaced the reader or timed out the last visit", d)
+	}
+	select {
+	case <-h.canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first visit was not canceled")
+	}
+	c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+	d = l.state.GetUntracked().Dialogue
+	if h.calls.Load() != 2 || d.Round != 2 || len(d.Messages) != 1 || d.Messages[0].Text != "复审中" {
+		t.Fatal("rapid switch delivered the wrong visit or ran extra projections", d, h.calls.Load())
+	}
+}
+
+func TestLauncherDialogueTimeoutRetries(t *testing.T) {
+	c, _, _, at := dialogueHarness(t)
+	w, l := c.window, c.window.monitor
+	p := l.state.GetUntracked().Current()
+	p.Recent, p.RecentAt = p.Steps, []int64{at}
+	l.publish([]launcher.Project{p}, "", nil)
+	h := &previewGate{service: w.host, release: make(chan struct{}), canceled: make(chan struct{})}
+	w.host = h
+	w.launcherAction("visit", "0")
+	c.WaitUntil(2*time.Second, func() bool { return h.calls.Load() == 1 })
+	p.Updated++
+	l.publish([]launcher.Project{p}, "", nil)
+	c.Advance(previewTimeout)
+	if d := l.state.GetUntracked().Dialogue; d.Loading || d.At != at || !strings.Contains(d.Issue, "超时") {
+		t.Fatal("stalled read did not leave loading on the selected visit", d)
+	}
+	c.WaitUntil(2*time.Second, func() bool {
+		c.Advance(100 * time.Millisecond)
+		return len(l.state.GetUntracked().Dialogue.Messages) > 0
+	})
+	d := l.state.GetUntracked().Dialogue
+	if d.At != at || d.Issue != "" || d.Messages[0].Text != "审查中" || h.calls.Load() != 2 {
+		t.Fatal("unexpected retry", d, h.calls.Load())
+	}
+}
+
 func TestLauncherDialogueCancellation(t *testing.T) {
 	c, _, _, _ := dialogueHarness(t)
 	w, l := c.window, c.window.monitor

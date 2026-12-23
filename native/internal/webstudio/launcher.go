@@ -30,6 +30,7 @@ type monitorWindow struct {
 	done         chan struct{}
 	picking      bool
 	noticeID     uint64
+	preview      *monitorSession
 	dialogue     dialogueReader
 	stepOrigin   string
 }

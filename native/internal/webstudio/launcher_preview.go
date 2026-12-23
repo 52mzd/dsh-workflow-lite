@@ -17,29 +17,64 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-const previewTimeout = 12 * time.Second
+const (
+	previewTimeout       = 12 * time.Second
+	dialogueTimeoutIssue = "读取步骤对话超时，稍后自动重试。"
+)
 
-// Only a task's mounted preview may reuse parsed logs between visits. All
-// reads still go through ReadStep's live binding and visit checks.
-type previewSession struct {
+// Only parsed logs and the read slot follow the task. Each visit still
+// goes through ReadStep's live binding and visit checks.
+type monitorSession struct {
 	ringReader
 	task ring.StepRequest
 	slot chan struct{}
 }
 
-var previewKey = core.NewKey[*previewSession]("launcher-preview", nil)
+func monitorTask(p launcher.Project) ring.StepRequest {
+	if p.Root == "" || p.Ref == "" || p.Generation == "" || p.Status == "offline" {
+		return ring.StepRequest{}
+	}
+	return ring.StepRequest{Root: p.Root, Ref: p.Ref, Generation: p.Generation, Temporary: p.Temporary}
+}
 
-func (w *Window) previewSession(owner *core.Scope, task ring.StepRequest) *previewSession {
-	var session *previewSession
+func (w *Window) newMonitorSession(task ring.StepRequest) *monitorSession {
+	return &monitorSession{
+		ringReader: ringReader{service: ring.New(w.host, projects.New(w.data)), activity: evidence.NewActivityReader()},
+		task:       task,
+		slot:       make(chan struct{}, 1),
+	}
+}
+
+// The service serializes its caches. Let superseded selections leave
+// the queue immediately even while a cold file read is draining.
+func (r *monitorSession) read(ctx context.Context, fn func()) {
+	select {
+	case r.slot <- struct{}{}:
+		if ctx.Err() == nil {
+			fn()
+		}
+		<-r.slot
+	case <-ctx.Done():
+	}
+}
+
+var previewKey = core.NewKey[*monitorSession]("launcher-preview", nil)
+
+func (w *Window) previewSession(owner *core.Scope, task ring.StepRequest) *monitorSession {
+	var session *monitorSession
 	owner.Run(func() {
 		session = previewKey.Use(owner)
 		if session == nil || session.task != task {
-			session = &previewSession{
-				ringReader: ringReader{service: ring.New(w.host, projects.New(w.data)), activity: evidence.NewActivityReader()},
-				task:       task,
-				slot:       make(chan struct{}, 1),
-			}
+			session = w.newMonitorSession(task)
 			previewKey.Provide(owner, session)
+			l := w.monitor
+			l.preview = session
+			owner.Cleanup(func() {
+				// An explicit visit takes the reader before the menu unmounts.
+				if l.preview == session {
+					l.preview = nil
+				}
+			})
 		}
 	})
 	return session
@@ -47,9 +82,9 @@ func (w *Window) previewSession(owner *core.Scope, task ring.StepRequest) *previ
 
 // A hover never selects a project, opens a workspace or replaces the user's
 // current dialogue. Each read lives only as long as the native pane showing it.
-func readPreview[T any](w *Window, owner *core.Scope, p launcher.Project, initial T, timedOut *T, read func(context.Context, *ring.Service, ring.Scope, ring.StepRequest) T) func() T {
-	q := ring.StepRequest{Root: p.Root, Ref: p.Ref, Generation: p.Generation, Temporary: p.Temporary}
-	if q.Root == "" || q.Ref == "" || q.Generation == "" || p.Status == "offline" {
+func readPreview[T any](w *Window, owner *core.Scope, reader *monitorSession, initial T, timedOut *T, read func(context.Context, *ring.Service, ring.Scope, ring.StepRequest) T) func() T {
+	q := reader.task
+	if q.Root == "" {
 		return func() (empty T) { return }
 	}
 	// Child follows the running visit, whereas Post targets its explicit
@@ -57,7 +92,6 @@ func readPreview[T any](w *Window, owner *core.Scope, p launcher.Project, initia
 	cx := owner.Child()
 	ctx := cx.Context()
 	value := core.NewSignalFunc(cx, initial, func(a, b T) bool { return reflect.DeepEqual(a, b) })
-	reader := w.previewSession(owner, q)
 	var poll func()
 	poll = func() {
 		if ctx.Err() != nil {
@@ -78,15 +112,10 @@ func readPreview[T any](w *Window, owner *core.Scope, p launcher.Project, initia
 		}
 		go func() {
 			defer cancel()
-			// The service serializes its caches. Let superseded hovers leave
-			// the queue immediately even while a cold file read is draining.
 			var next T
-			select {
-			case reader.slot <- struct{}{}:
+			reader.read(request, func() {
 				next = read(request, reader.service, scope, q)
-				<-reader.slot
-			case <-request.Done():
-			}
+			})
 			if ctx.Err() != nil {
 				return
 			}
@@ -113,7 +142,7 @@ func readPreview[T any](w *Window, owner *core.Scope, p launcher.Project, initia
 			return false
 		}
 		return slices.ContainsFunc(s.Projects, func(row launcher.Project) bool {
-			return row.Root == q.Root && row.Ref == q.Ref && row.Generation == q.Generation && row.Temporary == q.Temporary && row.Status != "offline"
+			return monitorTask(row) == q
 		})
 	})
 	return func() (empty T) {
@@ -125,7 +154,8 @@ func readPreview[T any](w *Window, owner *core.Scope, p launcher.Project, initia
 }
 
 func (w *Window) monitorDocuments(cx *core.Scope, p launcher.Project) func() []launcher.TaskDocument {
-	return readPreview(w, cx, p, []launcher.TaskDocument(nil), nil, func(ctx context.Context, db *ring.Service, scope ring.Scope, q ring.StepRequest) []launcher.TaskDocument {
+	reader := w.newMonitorSession(monitorTask(p))
+	return readPreview(w, cx, reader, []launcher.TaskDocument(nil), nil, func(ctx context.Context, db *ring.Service, scope ring.Scope, q ring.StepRequest) []launcher.TaskDocument {
 		docs, err := db.ReadMonitorDocs(ctx, scope, q)
 		if err != nil {
 			return nil
@@ -155,8 +185,9 @@ func (w *Window) previewVisit(cx *core.Scope, p launcher.Project, i int) func() 
 	}
 	step, at := p.Recent[i].ID, p.RecentAt[i]
 	var token string
-	timedOut := launcher.Dialogue{Issue: "读取步骤对话超时，稍后自动重试。"}
-	return readPreview(w, cx, p, launcher.Dialogue{Loading: true}, &timedOut, func(ctx context.Context, db *ring.Service, scope ring.Scope, q ring.StepRequest) launcher.Dialogue {
+	reader := w.previewSession(cx, monitorTask(p))
+	timedOut := launcher.Dialogue{Issue: dialogueTimeoutIssue}
+	return readPreview(w, cx, reader, launcher.Dialogue{Loading: true}, &timedOut, func(ctx context.Context, db *ring.Service, scope ring.Scope, q ring.StepRequest) launcher.Dialogue {
 		q.StepID, q.At, q.Token = step, at, token
 		result, err := db.ReadStep(ctx, scope, q)
 		if err != nil {

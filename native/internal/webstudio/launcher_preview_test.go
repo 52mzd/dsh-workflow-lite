@@ -59,6 +59,7 @@ type previewGate struct {
 	calls    atomic.Int32
 	release  chan struct{}
 	canceled chan struct{}
+	drain    <-chan struct{}
 }
 
 func (h *previewGate) Call(ctx context.Context, req upstream.Request) (json.RawMessage, error) {
@@ -66,6 +67,9 @@ func (h *previewGate) Call(ctx context.Context, req upstream.Request) (json.RawM
 		select {
 		case <-ctx.Done():
 			close(h.canceled)
+			if h.drain != nil {
+				<-h.drain
+			}
 			return nil, ctx.Err()
 		case <-h.release:
 		}
@@ -92,6 +96,7 @@ func hoverPreview(t *testing.T) (clientScreen, *nsgotest.Surface, *previewGate) 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		w.cx = cx
 		w.prepareLauncher(cx)
+		w.bindLauncherDialogue()
 		w.monitor.window.Show()
 		return core.View{}
 	}, nsgotest.Environment(env), nsgotest.Storage(map[string]string{launcherKey: `{"skin":"arc-desktop"}`}))
@@ -155,6 +160,53 @@ func TestNativePreviewTimeoutRetries(t *testing.T) {
 	}
 }
 
+func TestNativePreviewOpenReusesDialogue(t *testing.T) {
+	c, widget, h := hoverPreview(t)
+	w := c.window
+	l := w.monitor
+	close(h.release)
+	widget.WaitUntil(2*time.Second, func() bool { return widget.Exists("text:审查中") })
+	if l.dialogue.reader != nil || l.selection != "" {
+		t.Fatal("hover opened the dialogue")
+	}
+	// Press the actual menu button: openVisit selects the project and enters
+	// the list before opening the visit, unmounting the original preview.
+	widget.Press("id:launcher-peek-open")
+	c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+	s := l.state.GetUntracked()
+	if s.Page != "dialogue" || s.Dialogue.At != s.Current().RecentAt[0] ||
+		len(s.Dialogue.Messages) != 1 || s.Dialogue.Messages[0].Text != "审查中" {
+		t.Fatal("wrong visit after opening the preview", s.Dialogue)
+	}
+	w.launcherAction("step", "2.3")
+	c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+	d := l.state.GetUntracked().Dialogue
+	if d.At != s.Current().RecentAt[1] || len(d.Messages) != 0 || d.Issue != "该次执行只有步骤信号，未找到可归属的用户或助手消息。" {
+		t.Fatal("a different step inherited the preview", d)
+	}
+	if h.calls.Load() != 1 {
+		t.Fatalf("opening or changing steps repeated the cold projection, calls = %d", h.calls.Load())
+	}
+	w.launcherAction("back", "")
+	if l.dialogue.reader != nil || l.preview != nil || len(l.state.GetUntracked().Dialogue.Messages) != 0 {
+		t.Fatal("leaving dialogue retained the preview reader or messages")
+	}
+}
+
+func TestNativePreviewOpenRechecksBinding(t *testing.T) {
+	c, widget, h := hoverPreview(t)
+	l := c.window.monitor
+	close(h.release)
+	widget.WaitUntil(2*time.Second, func() bool { return widget.Exists("text:审查中") })
+	root := l.state.GetUntracked().Current().Root
+	bindingFile(t, filepath.Join(root, ".specrune/.runtime/sessions/dsh_worker.json"), "{}")
+	widget.Press("id:launcher-peek-open")
+	c.WaitUntil(2*time.Second, func() bool { return l.state.GetUntracked().Page == "list" })
+	if l.preview != nil || l.dialogue.reader != nil || len(l.state.GetUntracked().Dialogue.Messages) != 0 {
+		t.Fatal("opening a revoked preview retained its reader or messages")
+	}
+}
+
 func TestNativePreviewSwitchReusesOnlySameTask(t *testing.T) {
 	c, widget, h := hoverPreview(t)
 	widget.Hover("id:launcher-peek-visit-1")
@@ -193,7 +245,7 @@ func TestNativePreviewSwitchReusesOnlySameTask(t *testing.T) {
 }
 
 func TestNativePreviewCancelsOnChange(t *testing.T) {
-	for _, change := range []string{"task", "scope", "close", "offline"} {
+	for _, change := range []string{"task", "ref", "registration", "scope", "close", "offline"} {
 		t.Run(change, func(t *testing.T) {
 			c, widget, h := hoverPreview(t)
 			l := c.window.monitor
@@ -202,6 +254,10 @@ func TestNativePreviewCancelsOnChange(t *testing.T) {
 			switch change {
 			case "task":
 				p.Generation = "replacement"
+			case "ref":
+				p.Ref = "another-task"
+			case "registration":
+				p.Temporary = !p.Temporary
 			case "scope":
 				s.RegisteredOnly = true
 			case "close":
@@ -218,7 +274,7 @@ func TestNativePreviewCancelsOnChange(t *testing.T) {
 				t.Fatal("read not canceled")
 			}
 			c.Advance(previewTimeout)
-			if h.calls.Load() != 1 || widget.Exists("id:launcher-peek-open") {
+			if h.calls.Load() != 1 || l.preview != nil || widget.Exists("id:launcher-peek-open") {
 				t.Fatal("invalid preview remained active")
 			}
 		})

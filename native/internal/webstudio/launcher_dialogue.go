@@ -14,17 +14,16 @@ import (
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
-	"github.com/52mzd/dsh-workflow-lite/native/internal/projects"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/ring"
 )
 
 const monitorMessageLimit = 32
 
-// Owned by the UI loop. One reader per open step keeps log parsing incremental
-// without retaining a transcript after the monitor is folded or hidden.
+// Owned by the UI loop. Cancellation, timers and the visit identity belong to
+// one selection, even when the next selection can reuse the task's reader.
 type dialogueReader struct {
 	query  ring.StepRequest
-	reader *ringReader
+	reader *monitorSession
 	cancel context.CancelFunc
 	stop   func() bool
 }
@@ -41,35 +40,55 @@ func (d *dialogueReader) clear() {
 
 func dialogueSelection(s launcher.State) ring.StepRequest {
 	p, d := s.Current(), s.Dialogue
-	if !s.Skin.Stellar() || s.Page != "dialogue" || d.StepID == "" ||
-		p.Root == "" || p.Ref == "" || p.Generation == "" || p.Status == "offline" ||
+	q := monitorTask(p)
+	if !s.Skin.Stellar() || s.Page != "dialogue" || d.StepID == "" || q.Root == "" ||
 		p.Temporary && s.RegisteredOnly || !slices.ContainsFunc(p.Steps, func(step launcher.Step) bool { return step.ID == d.StepID }) {
 		return ring.StepRequest{}
 	}
-	return ring.StepRequest{Root: p.Root, Ref: p.Ref, Generation: p.Generation, Temporary: p.Temporary, StepID: d.StepID, Round: d.Round, At: d.At}
+	q.StepID, q.Round, q.At = d.StepID, d.Round, d.At
+	return q
 }
 
 func (w *Window) bindLauncherDialogue() {
 	l, cx := w.monitor, w.cx
-	d, life := &l.dialogue, cx.Context()
-	cx.Cleanup(d.clear)
+	cx.Cleanup(l.dialogue.clear)
 	cx.Effect(func() {
 		s := l.state.Get()
 		q := dialogueSelection(s)
-		if q.Root == "" {
-			d.clear()
-			if s.Page == "dialogue" {
-				l.setPage("list")
-			}
+		if q.Root != "" && q == l.dialogue.query {
 			return
 		}
-		if q == d.query {
-			return
+		l.dialogue.clear()
+		if s.Page == "dialogue" {
+			l.setPage("list")
 		}
-		d.clear()
-		ctx, cancel := context.WithCancel(life)
-		d.query, d.cancel = q, cancel
-		d.reader = &ringReader{service: ring.New(w.host, projects.New(w.data)), activity: evidence.NewActivityReader()}
+	})
+}
+
+// Every explicit selection starts a fresh visit, even when the loading state
+// is unchanged and won't notify the effect. Monitor updates only validate it.
+func (w *Window) openLauncherDialogue(s launcher.State) {
+	q := dialogueSelection(s)
+	if q.Root == "" {
+		return
+	}
+	l, cx := w.monitor, w.cx
+	d := &l.dialogue
+	task, reader := monitorTask(s.Current()), d.reader
+	if reader == nil || reader.task != task {
+		reader = l.preview
+	}
+	l.preview = nil
+	if reader == nil || reader.task != task {
+		reader = w.newMonitorSession(task)
+	}
+	d.clear()
+	// The clicked row may unmount immediately. Own the read and its timer
+	// on the window until a new selection or a monitor update cancels them.
+	cx.Run(func() {
+		ctx, cancel := context.WithCancel(cx.Context())
+		d.query, d.cancel, d.reader = q, cancel, reader
+		l.state.Set(s)
 		w.refreshLauncherDialogue(ctx, q)
 	})
 }
@@ -85,8 +104,24 @@ func (w *Window) refreshLauncherDialogue(ctx context.Context, q ring.StepRequest
 	reader := d.reader
 	scope := reader.scope(ws, reg, filepath.Join(w.data, "runs"), w.engine)
 	scope.Recent = w.recentProjects()
+	request, cancel := context.WithCancel(ctx)
+	stop := cx.AfterFunc(previewTimeout, func() {
+		cancel()
+		s := l.state.GetUntracked()
+		if ctx.Err() != nil || dialogueSelection(s) != d.query {
+			return
+		}
+		s.Dialogue.Loading, s.Dialogue.Messages, s.Dialogue.Issue = false, nil, dialogueTimeoutIssue
+		l.state.Set(s)
+	})
+	d.stop = stop
 	go func() {
-		result, err := reader.service.ReadStep(ctx, scope, q)
+		defer cancel()
+		var result ring.StepDialogue
+		var err error
+		reader.read(request, func() {
+			result, err = reader.service.ReadStep(request, scope, q)
+		})
 		if ctx.Err() != nil {
 			return
 		}
@@ -94,9 +129,6 @@ func (w *Window) refreshLauncherDialogue(ctx context.Context, q ring.StepRequest
 		if err != nil {
 			next.Issue = "暂时无法读取步骤对话，正在重试。"
 		} else {
-			if result.Token != "" {
-				q.Round, q.Token = result.Round, result.Token
-			}
 			next.Messages = monitorMessages(result.Messages)
 			if len(next.Messages) < len(result.Messages) {
 				next.Issue = fmt.Sprintf("桌面监控仅显示最近 %d 条消息。", monitorMessageLimit)
@@ -107,15 +139,23 @@ func (w *Window) refreshLauncherDialogue(ctx context.Context, q ring.StepRequest
 			if ctx.Err() != nil || dialogueSelection(s) != d.query {
 				return
 			}
-			if errors.Is(err, ring.ErrInactive) || ws != w.ws || !reflect.DeepEqual(reg, w.ringRegistry()) ||
+			completed := stop()
+			if (completed && errors.Is(err, ring.ErrInactive)) || ws != w.ws || !reflect.DeepEqual(reg, w.ringRegistry()) ||
 				!slices.Equal(scope.Recent, w.recentProjects()) {
 				l.setPage("list")
 				return
 			}
-			d.query.Round, d.query.At = next.Round, next.At
+			// A timed-out read may finish late. Only its completion can
+			// schedule a retry, never publish messages or pin a token.
+			if completed {
+				if result.Token != "" {
+					q.Round, q.Token = result.Round, result.Token
+				}
+				d.query.Round, d.query.At = next.Round, next.At
+				s.Dialogue = next
+				l.state.Set(s)
+			}
 			d.stop = cx.AfterFunc(launcherInterval, func() { w.refreshLauncherDialogue(ctx, q) })
-			s.Dialogue = next
-			l.state.Set(s)
 		})
 	}()
 }
