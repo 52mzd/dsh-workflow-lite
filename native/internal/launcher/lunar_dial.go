@@ -27,13 +27,43 @@ func lunarDial(cx *core.Scope) core.Node {
 		TestID: "launcher-lunar-dial", Class: "absolute inset-0",
 		Style: core.Style{PointerEvents: core.PointerEventsNone},
 		Draw: func(d *core.Drawing, size core.Size) {
-			a := newDial(d, size)
-			r := a.r * .8
-			d.DrawImageIn(core.ImageSource{Pixels: disc.Get(), Frozen: true}, a.x-r, a.y-r, 2*r, 2*r)
-			// A mid-tone hairline keeps both new and full moons visible on wallpaper.
-			a.stroke(.8, 0, 360, 1, core.RGB(0x8496ac))
+			drawLunarEmblem(d, size, disc.Get())
 		},
 	}
+}
+
+const (
+	lunarRadius = 21
+	lunarRim    = 1.15
+)
+
+var (
+	lunarShade = core.MustParsePath("M-19-9A21 21 0 0 0 15.5 14C-3 22-18 9-19-9Z")
+	lunarSpark = core.MustParsePath("M0-8 C1.4-2.2 2.2-1.4 8 0 C2.2 1.4 1.4 2.2 0 8 C-1.4 2.2-2.2 1.4-8 0 C-2.2-1.4-1.4-2.2 0-8Z")
+)
+
+// Moon Orbit's 64-unit artboard fits inside the existing hit target. Only
+// the light moves with the phase. The relief and stars stay in place.
+func drawLunarEmblem(d *core.Drawing, size core.Size, disc *image.RGBA) {
+	const side = 52
+	d.Save().Translate((float32(size.Width)-side)/2, (float32(size.Height)-side)/2).Scale(side/64.0, side/64.0)
+	d.Save().Translate(29.5, 34)
+	const outer = lunarRadius + lunarRim/2
+	d.SetFillColor(core.RGB(0xcbdef0)).BeginPath().Ellipse(0, 0, outer, outer).Fill()
+	d.DrawImageIn(core.ImageSource{Pixels: disc, Frozen: true}, -lunarRadius, -lunarRadius, 2*lunarRadius, 2*lunarRadius)
+	d.SetFillColor(core.RGBA(0x78a1cd, .40)).FillPath(lunarShade, core.NonZero)
+	d.SetFillColor(core.RGBA(0x6489ab, .24)).BeginPath().
+		Ellipse(-9, -5, 3.8, 3.8).Ellipse(-4, -11, 1.7, 1.7).Ellipse(4, 10, 2.4, 2.4).Fill()
+	d.Restore()
+
+	d.Save().Translate(46, 17).Scale(8.5/8, 8.5/8)
+	d.SetStrokeColor(core.RGB(0x142944)).SetLineWidth(4.2).SetLineJoin(core.JoinRound).StrokePath(lunarSpark)
+	d.SetFillColor(core.RGB(0xfff9e7)).FillPath(lunarSpark, core.NonZero)
+	d.Restore()
+	d.SetFillColor(core.RGB(0xe3f6ff))
+	d.Save().Translate(55, 28).Scale(3.1/8, 3.1/8).FillPath(lunarSpark, core.NonZero).Restore()
+	d.BeginPath().Ellipse(33, 6, 1.5, 1.5).Fill()
+	d.Restore()
 }
 
 // Approximate elongation in radians, using the principal periodic terms
@@ -54,21 +84,26 @@ func lunarPhase(t time.Time) float64 {
 // The terminator is an ellipse. On each scanline its distance from the
 // centre is the half chord scaled by cos(phase). Mirror it for waning.
 func lunarDisc(phase float64) *image.RGBA {
-	const diameter = 192 // 48 pt at 4x
+	const diameter = 192
 	const radius = diameter / 2
+	// Only the lit side covers the inner half of the outline.
+	const darkRadius = radius * (lunarRadius - lunarRim/2) / lunarRadius
 	img := image.NewRGBA(image.Rect(0, 0, diameter, diameter))
-	shadow := color.RGBA{0x20, 0x2c, 0x40, 0xff}
-	light := color.RGBA{0xf4, 0xf7, 0xfc, 0xff}
+	shadow := color.RGBA{0x14, 0x29, 0x44, 0xff}
+	light := color.RGBA{0xff, 0xf9, 0xe7, 0xff}
 	s, c := math.Sincos(phase)
 	for y := range diameter {
 		dy := float64(y) + .5 - radius
 		half := math.Sqrt(radius*radius - dy*dy)
 		width := int(math.Round(half))
+		darkWidth := int(math.Round(math.Sqrt(max(0, darkRadius*darkRadius-dy*dy))))
 		split := int(math.Round(half * c))
 		for x := -width; x < width; x++ {
 			pixel := shadow
 			if x >= split {
 				pixel = light
+			} else if x < -darkWidth || x >= darkWidth {
+				continue
 			}
 			col := radius + x
 			if s < 0 {

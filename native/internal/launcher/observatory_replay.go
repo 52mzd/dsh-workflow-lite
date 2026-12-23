@@ -81,15 +81,21 @@ func flowPosition(p Project, d Dialogue) flowCursor {
 	return flowCursor{to: id}
 }
 
+// Both the project index and the reader flank the same disc. Clamp the gap
+// on ultrawide displays so the two columns still read as part of the ring.
+func folioBounds(size core.Size, f orbitFrame, margin core.Points) (left, right, top, width, height core.Points) {
+	width = min(334, f.x-f.d/2-margin-26)
+	left = max(margin, f.x-f.d/2-width-56)
+	height = min(size.Height-146, 744)
+	top = (size.Height-height)/2 + 8
+	right = size.Width - left - width
+	return
+}
+
 // Both columns stay mounted while opening a conversation. The graph sheet
 // can replace the left overview without replacing the right-hand reader.
 func (o observatory) replayPanels(size core.Size, f orbitFrame, margin core.Points) core.Node {
-	width := min(334, f.x-f.d/2-margin-26)
-	// Keep the two panels beside the dial even on an ultrawide display.
-	margin = max(margin, f.x-f.d/2-width-56)
-	height := min(size.Height-146, 744)
-	top := (size.Height-height)/2 + 8
-	right := size.Width - margin - width
+	margin, right, top, width, height := folioBounds(size, f, margin)
 	return core.Show{When: func() bool {
 		page := o.menu.shown.Get()
 		return page == "list" || page == "dialogue" || page == "graph"
@@ -203,7 +209,7 @@ func (o observatory) replayOverview(p Project, cursor flowCursor, f orbitFrame, 
 					return core.Point{}
 				}
 				return core.Point{X: x + w + 5, Y: top + visible}
-			}, core.Point{X: right - 10, Y: y + 18}))
+			}, func() core.Point { return core.Point{X: right - 10, Y: y + 18} }))
 		}
 		return view
 	}))

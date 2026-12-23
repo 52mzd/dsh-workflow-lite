@@ -84,7 +84,7 @@ func (o observatory) tapOrbit(e core.PressEvent) bool {
 	m.cancelTap()
 	if prev != nil && !now.After(prev.until) && math.Hypot(float64(prev.at.X-at.X), float64(prev.at.Y-at.Y)) <= 7 {
 		if m.mode.GetUntracked() == preview {
-			o.Act("list", "")
+			o.expandPreview()
 		} else {
 			o.Act(preview, "")
 			o.pinPreview()
@@ -93,6 +93,33 @@ func (o observatory) tapOrbit(e core.PressEvent) bool {
 	}
 	m.tap = &orbitTap{at: at, until: now.Add(orbitDoubleDelay)}
 	return false
+}
+
+// Zoom and double-click enter the project (or exact visit) being previewed.
+// Without a choice, show the index instead of opening an unrelated task.
+func (o observatory) expandPreview() {
+	projects := o.State().Projects
+	root := o.peekChoice.GetUntracked()
+	for _, p := range projects {
+		if p.Root != root || root == "" {
+			continue
+		}
+		if src := o.peekVisit.GetUntracked(); src.root == root {
+			for _, v := range activityVisits([]Project{p}) {
+				if sourceOf(p, v) == src {
+					o.openVisit(p, v)
+					return
+				}
+			}
+		}
+		o.enter(root)
+		return
+	}
+	if o.mode.GetUntracked() == replay && len(projects) > 0 {
+		o.Act("directory", "")
+		return
+	}
+	o.Act("list", "")
 }
 
 // Measure zoom in the same log-distance units as orbit.js. A single large
@@ -230,7 +257,11 @@ func (g *orbitGesture) bind(hit *core.View, wheel func(float64)) {
 			m.cancelTap()
 			if page := m.zoom.feed(m.cx.Now(), delta, m.mode.GetUntracked() == preview); page != "" {
 				m.zoom = orbitZoom{}
-				o.Act(page, "")
+				if page == "list" {
+					o.expandPreview()
+				} else {
+					o.Act(page, "")
+				}
 			}
 		}
 	}

@@ -3,7 +3,6 @@
 package launcher
 
 import (
-	"fmt"
 	"math"
 	"strconv"
 
@@ -135,22 +134,4 @@ func drawLead(d *core.Drawing, x, y, end, top, bend core.Points, tone core.Color
 		d.SetFillColor(tone.Faded(.28)).BeginPath().Ellipse(float32(end), float32(top), 7, 7).Fill()
 		d.SetFillColor(tone).BeginPath().Ellipse(float32(end), float32(top), 3, 3).Fill()
 	}
-}
-
-func (o observatory) directory(height core.Points) core.Node {
-	count := hudLabel("", 12, ui.Medium, o.muted)
-	count.ContentFunc = func() string { return fmt.Sprintf("%d 个活跃项目", len(o.State().Projects)) }
-	header := core.Box("h-[56px] flex-row items-center pl-[16px] pr-[8px] gap-[10px]", glyph(lucide.Layers, 16, o.tint), hudLabel("监控项目", 16, ui.Semibold, o.ink), core.Box("flex-1"), count, o.desktopIcon("list", "关闭", lucide.X, "list"))
-	projects := o.hud
-	projects.Act = func(cmd, arg string) {
-		if cmd == "select" {
-			o.enter(arg)
-			return
-		}
-		o.Act(cmd, arg)
-	}
-	trail := workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
-		return o.desktopTrail(p, max(2, int((height-302)/visitHeight)))
-	})
-	return o.desktopGlass(23, header, projects.list(), trail, o.footer())
 }

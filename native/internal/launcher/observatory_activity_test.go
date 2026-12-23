@@ -69,7 +69,7 @@ func TestOrbitSignalsRejectUncertainObservation(t *testing.T) {
 			case "stale":
 				q.RecentAt = []int64{1, 2, 3, 5}
 			}
-			o := observatory{switchTo: func(string) {}, hud: hud{View: View{
+			o := observatory{switchTo: func(string, bool) {}, hud: hud{View: View{
 				State: func() State { return State{Projects: []Project{q}} },
 				Act: func(command, value string) {
 					if command == "visit" {

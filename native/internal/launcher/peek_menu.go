@@ -27,6 +27,7 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 		projects := rows.Get()
 		layout := placePeek(size, f, len(projects), 0, 0)
 		list := core.Box("flex-1 min-h-0", o.peekHeader(len(projects)))
+		layout.shade(&list, layout.list, "projects")
 		o.hover.bind(&list)
 		body := core.Scroll{Style: ui.FillRest, TestID: "launcher-peek-projects"}
 		for i, p := range projects {
@@ -54,6 +55,10 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 
 func (o observatory) peekHeader(count int) core.View {
 	header := o.peekTitle("监控项目", strconv.Itoa(count))
+	expand := o.desktopIcon("anchor", "进入全桌面", lucide.Maximize2, "list")
+	if o.mode.Get() == replay {
+		expand = o.desktopIcon("anchor", "所有项目", lucide.Maximize2, "directory")
+	}
 	toggle := o.button("pin", "固定预览", func() {
 		if o.pinned.GetUntracked() {
 			o.pinned.Set(false)
@@ -76,7 +81,7 @@ func (o observatory) peekHeader(count int) core.View {
 	}
 	for _, b := range []core.View{
 		toggle,
-		o.desktopIcon("anchor", "进入全桌面", lucide.Maximize2, "list"),
+		expand,
 		o.desktopIcon("settings", "监控设置", lucide.Settings2, "settings"),
 		o.desktopIcon("compact", "收起", lucide.X, "compact"),
 	} {
@@ -156,6 +161,7 @@ func (o observatory) peekTrail(cx *core.Scope, size core.Size, f orbitFrame, cou
 	n := len(visits)
 	layout := placePeek(size, f, count, n, 0)
 	trail := core.Box("flex-1 min-h-0", o.peekTitle("执行轨迹", fmt.Sprintf("%d 条", n)))
+	layout.shade(&trail, layout.trail, "trail")
 	if n == 0 {
 		trail.Children = append(trail.Children, core.Box("flex-1 justify-center", o.lettering(hint(p), 12, ui.Medium, o.muted)))
 		return o.peekColumn(cx, trail, layout.trail)

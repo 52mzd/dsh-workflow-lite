@@ -4,6 +4,7 @@ package launcher
 
 import (
 	"bytes"
+	"image/color"
 	"math"
 	"testing"
 	"time"
@@ -36,6 +37,48 @@ func TestLunarPrimaryPhases(t *testing.T) {
 		}
 		if img.RGBAAt(0, 0).A != 0 {
 			t.Error("disc covers the transparent corners")
+		}
+	}
+}
+
+func TestLunarEmblemAtFullMoon(t *testing.T) {
+	// Sample the composed canvas in the prototype's 64-unit viewBox. A
+	// completely illuminated disc must still read as a moon on its own.
+	full := time.Date(2026, 12, 24, 1, 28, 0, 0, time.UTC)
+	for _, day := range []int{-1, 0, 1} {
+		now := full.AddDate(0, 0, day)
+		app := nsgotest.Start(t, lunarDial, nsgotest.WallTime(now), nsgotest.Size(60, 60))
+		dial := app.Find("id:launcher-lunar-dial")
+		const scale = 8
+		img, err := nsgotest.Render(dial.Drawing, dial.Bounds().Size, scale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pixel := func(u float64) int { return int((4 + u*52/64) * scale) }
+		near := func(a, b uint8) bool { return math.Abs(float64(a)-float64(b)) <= 8 }
+		check := func(name string, x, y float64, want color.RGBA) {
+			t.Helper()
+			got := img.RGBAAt(pixel(x), pixel(y))
+			if !near(got.R, want.R) || !near(got.G, want.G) || !near(got.B, want.B) || got.A != want.A {
+				t.Errorf("%s: %s at %g,%g: got %v, want %v", now, name, x, y, got, want)
+			}
+		}
+		pearl := color.RGBA{255, 249, 231, 255}
+		ice := color.RGBA{227, 246, 255, 255}
+		crater := color.RGBA{218, 222, 217, 255}
+		check("moon", 29.5, 34, pearl)
+		check("large crater", 20.5, 29, crater)
+		check("upper crater", 25.5, 23, crater)
+		check("lower crater", 33.5, 44, crater)
+		check("blue shadow", 29.5, 53, color.RGBA{201, 214, 221, 255})
+		check("spark", 46, 17, pearl)
+		check("spark outline", 49.25, 20.25, color.RGBA{20, 41, 68, 255})
+		check("small spark", 55, 28, ice)
+		check("star", 33, 6, ice)
+		check("moon rim", 50.8, 34, color.RGBA{203, 222, 240, 255})
+		check("outside disc", 6, 34, color.RGBA{})
+		if img.RGBAAt(0, 0).A != 0 {
+			t.Error("emblem covers transparent corner")
 		}
 	}
 }

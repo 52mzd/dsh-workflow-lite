@@ -63,8 +63,12 @@ func projectSectors(s State) []stellarSector {
 	return sectors
 }
 
+func hasStepSectors(p Project) bool {
+	return p.Root != "" && p.Status != "offline" && canPreview(p) && (!p.Temporary || p.Generation != "")
+}
+
 func newDesktopSky(p Project) *stellarSky {
-	if !canPreview(p) || p.Root == "" || p.Status == "offline" || p.Temporary && p.Generation == "" {
+	if !hasStepSectors(p) {
 		p = Project{}
 	}
 	return desktopField(stepSectors(p), p.Generation != "" && p.Ref != "")

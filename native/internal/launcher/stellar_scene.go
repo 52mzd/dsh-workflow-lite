@@ -131,9 +131,6 @@ func (m stellarMotion) gestures(h hud, sky *stellarSky, origin core.Point) core.
 			}
 			target := sky.pick(at)
 			if m.enter != nil {
-				if target == "" {
-					target = h.State().Current().Root
-				}
 				m.enter(target)
 			} else if target != "" {
 				h.Act("step", target)

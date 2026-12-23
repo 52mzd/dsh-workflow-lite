@@ -37,6 +37,9 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 
 	content := core.Dynamic(func(cx *core.Scope) core.Node {
 		page := o.menu.shown.Get()
+		if page == "directory" {
+			return o.directory(cx, size, f, margin)
+		}
 		if id == replay && (page == "list" || page == "dialogue") {
 			return nil
 		}
@@ -67,8 +70,6 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 
 func (o observatory) sheetPanel(page string, width, height core.Points) core.Node {
 	switch page {
-	case "directory":
-		return o.directory(height)
 	case "settings":
 		header := core.Box("h-[54px] flex-row items-center pl-[20px] pr-[7px]", hudLabel("监控设置", 16, ui.Semibold, o.ink), core.Box("flex-1"), o.desktopIcon("list", "关闭", lucide.X, "list"))
 		return o.desktopGlass(24, header, o.settings())

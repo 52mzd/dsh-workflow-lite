@@ -33,7 +33,7 @@ type observatory struct {
 	orbitFocus
 	motion   *orbitMotion
 	mode     *core.Signal[string]
-	switchTo func(string)
+	switchTo func(mode string, remember bool)
 	pinned   *core.Signal[bool]
 }
 
@@ -43,13 +43,20 @@ func (h hud) observatory(cx *core.Scope) core.Node {
 		saved = replay
 	}
 	o := observatory{hud: h, mode: core.NewSignal(cx, saved), pinned: core.NewSignal(cx, false)}
-	o.switchTo = func(mode string) {
+	o.switchTo = func(mode string, remember bool) {
 		o.mode.Set(mode)
-		_ = cx.Storage().SetItem(modeKey, mode)
+		if remember {
+			saved = mode
+			_ = cx.Storage().SetItem(modeKey, mode)
+		}
 	}
 	cx.Effect(func() {
-		if h.menu.shown.Get() != preview {
+		page := h.menu.shown.Get()
+		if page != preview {
 			o.pinned.Set(false)
+		}
+		if page == "compact" {
+			o.mode.Set(saved)
 		}
 	})
 	expanded := core.NewMemo(cx, func() bool { return h.menu.shown.Get() != "compact" })
@@ -154,10 +161,27 @@ func place(child core.Node, x, y, w, h core.Points) core.View {
 func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 	origin := o.origin(size)
 	view := core.NewMemo(cx, func() string {
-		if o.menu.shown.Get() == preview {
+		switch o.menu.shown.Get() {
+		case preview:
 			return preview
+		case "directory":
+			// Use the same framing as the two-column task reader.
+			return replay
 		}
 		return o.mode.Get()
+	})
+	// Framing and the subject of the dial are independent. An active chat
+	// without a task still belongs on the project ring. As soon as it binds,
+	// the same reader can follow its steps without remounting the camera.
+	subject := core.NewMemo(cx, func() string {
+		id := view.Get()
+		if id == replay {
+			s := o.State()
+			if o.menu.shown.Get() == "directory" || len(s.Projects) != 0 && !hasStepSectors(s.Current()) {
+				return atlas
+			}
+		}
+		return id
 	})
 	o.orbitFocus = newOrbitFocus(cx, o.State)
 	o.motion = &orbitMotion{
@@ -227,7 +251,7 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 	failed := core.NewSignal(cx, false)
 	var scene core.Node
 	if o.Orbit != nil {
-		scene = o.orbitLayer(cx, view.Get, frameNow, size, failed, hover)
+		scene = o.orbitLayer(cx, subject.Get, frameNow, size, failed, hover)
 	}
 	if scene == nil {
 		o.menu.previewReady.Set(true)
@@ -252,7 +276,7 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 			if id == preview {
 				enter = o.choosePeek
 			}
-			sky := o.nativeOrbit(frame.d, id == replay, id != replay, enter, pointer)
+			sky := o.nativeOrbit(frame.d, id == replay, func() bool { return subject.Get() != replay }, enter, pointer)
 			body.Children = append(body.Children, o.movingOrbit(sky, frame, frameNow))
 		}
 		transition := intro(cx, 270*time.Millisecond)
@@ -352,7 +376,7 @@ func intro(cx *core.Scope, duration time.Duration) func() float64 {
 func (o observatory) enter(root string) {
 	if root != "" {
 		o.Act("select", root)
-		o.switchTo(replay)
+		o.switchTo(replay, false)
 	}
 	o.Act("list", "")
 }
@@ -365,7 +389,12 @@ func (h hud) desktopGlass(radius core.Points, children ...core.Node) core.View {
 func (o observatory) modes() core.Node {
 	row := core.Box("flex-1 flex-row items-center p-[4px]")
 	for _, v := range []struct{ id, label string }{{atlas, "01 · 星图"}, {replay, "02 · 回溯"}, {ambient, "03 · 伴随"}} {
-		b := o.button("mode-"+v.id, v.label, func() { o.switchTo(v.id) }, hudLabel(v.label, 12, ui.Semibold, o.ink))
+		b := o.button("mode-"+v.id, v.label, func() {
+			o.switchTo(v.id, true)
+			if o.menu.shown.GetUntracked() == "directory" {
+				o.Act("list", "")
+			}
+		}, hudLabel(v.label, 12, ui.Semibold, o.ink))
 		b.Class = "flex-1 h-[34px] rounded-full"
 		b.Selected = func() bool { return o.mode.Get() == v.id }
 		b.Style.Selected = &core.Style{Background: o.selection}

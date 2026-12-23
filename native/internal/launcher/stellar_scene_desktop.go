@@ -12,7 +12,7 @@ import (
 
 // The camera belongs to the desktop, not to a project or the open dialogue.
 func (h hud) observatorySky(diameter core.Points, perspective, overview bool, enter func(string), hover func(bool)) core.Node {
-	return observatory{hud: h}.nativeOrbit(diameter, perspective, overview, enter, hover)
+	return observatory{hud: h}.nativeOrbit(diameter, perspective, func() bool { return overview }, enter, hover)
 }
 
 // The same step ID may exist in a different task by the time the
@@ -31,7 +31,7 @@ func (o observatory) nativeStepTarget(p Project) hud {
 	return target
 }
 
-func (o observatory) nativeOrbit(diameter core.Points, perspective, overview bool, enter func(string), hover func(bool)) core.Node {
+func (o observatory) nativeOrbit(diameter core.Points, perspective bool, overview func() bool, enter func(string), hover func(bool)) core.Node {
 	h := o.hud
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		m := newStellarMotion(cx)
@@ -62,18 +62,33 @@ func (o observatory) nativeOrbit(diameter core.Points, perspective, overview boo
 			}
 			return v
 		}
-		var field core.Node
-		if overview {
-			if enter != nil {
-				m.enter = func(root string) { o.deferOrbitPick(func() { enter(root) }) }
+		field := core.Dynamic(func(cx *core.Scope) core.Node {
+			m.enter = nil
+			if overview() {
+				if enter != nil {
+					m.enter = func(root string) {
+						if root == "" {
+							// Like a WebGL miss, the first tap of a centre
+							// double-click must not replace the preview.
+							if o.motion != nil && o.motion.mode.GetUntracked() == preview {
+								return
+							}
+							root = h.State().Current().Root
+						}
+						o.deferOrbitPick(func() {
+							if overview() && (root == "" || slices.ContainsFunc(h.State().Projects, func(p Project) bool { return p.Root == root })) {
+								enter(root)
+							}
+						})
+					}
+				}
+				sectors := core.NewMemoFunc(cx, func() []stellarSector { return projectSectors(h.State()) }, slices.Equal[[]stellarSector])
+				return core.Dynamic(func(*core.Scope) core.Node { return render(h, desktopField(sectors.Get(), false)) })
 			}
-			sectors := core.NewMemoFunc(cx, func() []stellarSector { return projectSectors(h.State()) }, slices.Equal[[]stellarSector])
-			field = core.Dynamic(func(*core.Scope) core.Node { return render(h, desktopField(sectors.Get(), false)) })
-		} else {
-			field = workflowView(func() Project { return h.State().Current() }, func(p Project) core.Node {
+			return workflowView(func() Project { return h.State().Current() }, func(p Project) core.Node {
 				return render(o.nativeStepTarget(p), newDesktopSky(p))
 			})
-		}
+		})
 		reset := h.button("stellar-reset", "复位星环视角", func() {
 			if o.motion != nil {
 				o.motion.zoom = orbitZoom{}

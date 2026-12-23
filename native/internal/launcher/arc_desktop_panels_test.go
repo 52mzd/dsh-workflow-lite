@@ -21,8 +21,11 @@ func TestDesktopTrailKeepsEarlierVisitTargets(t *testing.T) {
 	}, nsgotest.Size(1120, 640), nsgotest.ManualFrames())
 	const id = "id:launcher-trail-scroll"
 	v := app.Find(id)
-	if v.Offset.Y <= 0 || v.Offset.Y+v.Frame.Size.Height < v.Content.Height-1 || app.Find("id:launcher-projects-scroll").Frame.Size.Height < 102 {
+	if v.Offset.Y <= 0 || v.Offset.Y+v.Frame.Size.Height < v.Content.Height-1 {
 		t.Fatalf("latest visit or project clipped: %v, %v of %v", v.Offset, v.Frame, v.Content)
+	}
+	if app.Exists("id:launcher-projects-scroll") || app.Find("id:launcher-project-0").Frame.Size.Height != indexPitch {
+		t.Fatal("one project should have a full row without a scroll pane over the desktop")
 	}
 	app.Press("id:launcher-trail-visit-11")
 	if action != [2]string{"visit", "11"} {

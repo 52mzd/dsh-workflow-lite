@@ -11,8 +11,12 @@ import (
 
 // Follow the current primary label, never a highlighted repetition. Its slot
 // and the outline use the same angular origin even under perspective.
-func (o observatory) refraction(p Project, id string, f orbitFrame, left func() core.Point, right core.Point) core.Canvas {
-	return core.Canvas{Class: "absolute inset-0", TestID: "launcher-projected-step", Style: core.Style{PointerEvents: core.PointerEventsNone},
+func (o observatory) refraction(p Project, id string, f orbitFrame, left, right func() core.Point) core.Canvas {
+	testID := "launcher-projected-step"
+	if id == p.Root {
+		testID = "launcher-projected-project"
+	}
+	return core.Canvas{Class: "absolute inset-0", TestID: testID, Style: core.Style{PointerEvents: core.PointerEventsNone},
 		Draw: func(d *core.Drawing, _ core.Size) {
 			proj := o.projection.Get()
 			if proj == nil {
@@ -27,7 +31,7 @@ func (o observatory) refraction(p Project, id string, f orbitFrame, left func() 
 				return
 			}
 			x, _ := o.orbitPoint(id, f, f.x, f.y)
-			dock := right
+			dock := right()
 			if x < f.x {
 				dock = left()
 			}
@@ -39,6 +43,9 @@ func (o observatory) refraction(p Project, id string, f orbitFrame, left func() 
 				return
 			}
 			ink := o.projectInk(p)
+			if id == p.Root && !o.orbitLit(id) {
+				ink = o.muted.Faded(.65)
+			}
 			stroke := func(path []point, width float32, tone core.Color) {
 				d.SetStrokeColor(tone).SetLineWidth(width).BeginPath().MoveTo(path[0].x, path[0].y)
 				for _, q := range path[1:] {

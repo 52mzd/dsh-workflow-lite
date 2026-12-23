@@ -45,7 +45,7 @@ func sceneFor(s State, mode string, paused bool) orbitScene {
 	scene.root, scene.ref, scene.generation = p.Root, p.Ref, p.Generation
 	if mode != replay {
 		sectors = projectSectors(s)
-	} else if canPreview(p) && p.Root != "" && p.Status != "offline" && (!p.Temporary || p.Generation != "") {
+	} else if hasStepSectors(p) {
 		sectors = stepSectors(p)
 	}
 	scene.Rows = make([]orbitRow, 0, len(sectors))
