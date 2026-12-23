@@ -92,7 +92,12 @@ func (s State) Current() Project {
 // Window commands have no target.
 type Action func(command, target string)
 
+// TaskDocument is an ephemeral excerpt for the native reader, never for WebGL.
+type TaskDocument struct{ Label, Text string }
+
 type View struct {
+	Documents    func(*core.Scope, Project) func() []TaskDocument
+	PreviewVisit func(*core.Scope, Project, int) func() Dialogue
 	// Orbit is an optional, dedicated local renderer. No studio RPC is attached.
 	Orbit func(*core.Scope) core.WebView
 	State func() State

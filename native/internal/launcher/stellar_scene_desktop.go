@@ -12,37 +12,46 @@ import (
 
 // The camera belongs to the desktop, not to a project or the open dialogue.
 func (h hud) observatorySky(diameter core.Points, perspective, overview bool, enter func(string), hover func(bool)) core.Node {
+	return observatory{hud: h}.nativeOrbit(diameter, perspective, overview, enter, hover)
+}
+
+// The same step ID may exist in a different task by the time the
+// double-click interval ends. Keep the binding of the rendered sky.
+func (o observatory) nativeStepTarget(p Project) hud {
+	target := o.hud
+	target.Act = func(cmd, key string) {
+		o.deferOrbitPick(func() {
+			q := o.State().Current()
+			if p.Root == q.Root && p.Ref == q.Ref && p.Generation == q.Generation &&
+				p.Temporary == q.Temporary && inspectable(q, key) {
+				o.Act(cmd, key)
+			}
+		})
+	}
+	return target
+}
+
+func (o observatory) nativeOrbit(diameter core.Points, perspective, overview bool, enter func(string), hover func(bool)) core.Node {
+	h := o.hud
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		m := newStellarMotion(cx)
 		m.hover = hover
 		m.animate(cx)
 		zoom := core.NewSignal(cx, float32(1))
 		setZoom := func(z float32) { zoom.Set(min(1.06, max(.68, z))) }
-		var pinchStart float32
+		gesture := orbitGesture{o: o, hover: hover}
 		frame := skyFrame{}
 		if perspective {
 			frame = obliqueFrame()
 		}
-		render := func(sky *stellarSky) core.Node {
+		render := func(target hud, sky *stellarSky) core.Node {
 			sky.frame = frame
 			v := core.Box("flex-1", m.desktopMesh(sky))
 			for i, band := range frame.bands(diameter) {
-				hit := m.gestures(h, sky, band.Origin)
-				hit.OnWheel = func(e core.WheelEvent) {
-					setZoom(zoom.GetUntracked() * float32(math.Exp(float64(e.Delta.Y)/640)))
-				}
-				hit.OnPinch = func(e core.GestureEvent) {
-					if e.Phase == core.GestureBegan {
-						pinchStart = zoom.GetUntracked()
-					}
-					if e.Phase == core.GestureCancelled {
-						zoom.Set(pinchStart)
-						return
-					}
-					if e.Value > 0 {
-						setZoom(pinchStart * e.Value)
-					}
-				}
+				hit := m.gestures(target, sky, band.Origin)
+				gesture.bind(&hit, func(delta float64) {
+					setZoom(zoom.GetUntracked() * float32(math.Exp(-delta*orbitZoomRate)))
+				})
 				if i == stellarBandCount/2 {
 					hit.TestID = "launcher-stellar-field"
 				}
@@ -55,13 +64,21 @@ func (h hud) observatorySky(diameter core.Points, perspective, overview bool, en
 		}
 		var field core.Node
 		if overview {
-			m.enter = enter
+			if enter != nil {
+				m.enter = func(root string) { o.deferOrbitPick(func() { enter(root) }) }
+			}
 			sectors := core.NewMemoFunc(cx, func() []stellarSector { return projectSectors(h.State()) }, slices.Equal[[]stellarSector])
-			field = core.Dynamic(func(*core.Scope) core.Node { return render(desktopField(sectors.Get(), false)) })
+			field = core.Dynamic(func(*core.Scope) core.Node { return render(h, desktopField(sectors.Get(), false)) })
 		} else {
-			field = workflowView(func() Project { return h.State().Current() }, func(p Project) core.Node { return render(newDesktopSky(p)) })
+			field = workflowView(func() Project { return h.State().Current() }, func(p Project) core.Node {
+				return render(o.nativeStepTarget(p), newDesktopSky(p))
+			})
 		}
 		reset := h.button("stellar-reset", "复位星环视角", func() {
+			if o.motion != nil {
+				o.motion.zoom = orbitZoom{}
+				o.motion.cancelTap()
+			}
 			m.camera.Set(stellarCamera{tilt: .26})
 			m.elapsed.Set(0)
 			zoom.Set(1)

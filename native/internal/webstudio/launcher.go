@@ -102,7 +102,9 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 				l.state.Set(s)
 			}
 		})
-		v := launcher.View{Orbit: monitorPage(child, w.monitorDir), State: l.state.Get, Act: w.launcherAction, Drag: launcher.DragHandle, Drop: w.dropMonitorFolders}
+		v := launcher.View{
+			Documents: w.monitorDocuments, PreviewVisit: w.previewVisit,
+			Orbit: monitorPage(child, w.monitorDir), State: l.state.Get, Act: w.launcherAction, Drag: launcher.DragHandle, Drop: w.dropMonitorFolders}
 		return v.WindowContent(child)
 	})
 	if win != nil {

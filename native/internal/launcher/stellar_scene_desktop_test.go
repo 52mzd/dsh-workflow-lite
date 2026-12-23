@@ -59,6 +59,48 @@ func TestDesktopSkyStepPickingAndRotation(t *testing.T) {
 	}
 }
 
+func TestNativeOrbitDelayedStepChecksBinding(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Project)
+		want   string
+	}{
+		{"same task", func(p *Project) { p.Updated++ }, "step 2.2"},
+		{"other project", func(p *Project) { p.Root = "/other" }, ""},
+		{"other task", func(p *Project) { p.Ref = "other" }, ""},
+		{"rebound", func(p *Project) { p.Generation = "new" }, ""},
+		{"downgraded", func(p *Project) { p.Temporary = true }, ""},
+		{"offline", func(p *Project) { p.Status = "offline" }, ""},
+		{"step removed", func(p *Project) { p.Steps = p.Steps[:1] }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := reviewProject()
+			p.Generation = "bound"
+			var action string
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				return View{
+					State: func() State { return State{Page: "list", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}} },
+					Act:   func(cmd, id string) { action = cmd + " " + id },
+				}.Content(cx)
+			}, nsgotest.Size(1440, 900), nsgotest.ManualFrames())
+			const halo = "id:launcher-stellar-halo"
+			r := app.Find(halo).Bounds().Size.Width / 2
+			frame := obliqueFrame()
+			app.PressAt(halo, core.Point{X: r + r*.78*core.Points(frame.shear), Y: r + r*.78*core.Points(frame.height)})
+			app.Advance(orbitDoubleDelay / 2)
+			if action != "" {
+				t.Fatal("navigated before the double-click interval ended")
+			}
+			// The host can change the selected binding before the next paint.
+			tc.change(&p)
+			app.Advance(orbitDoubleDelay)
+			if action != tc.want {
+				t.Fatalf("got %q, want %q", action, tc.want)
+			}
+		})
+	}
+}
+
 func TestDesktopSkyIdleHasNoStepTargets(t *testing.T) {
 	p := reviewProject()
 	p.Generation = "g"

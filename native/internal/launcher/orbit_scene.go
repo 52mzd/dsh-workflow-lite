@@ -23,6 +23,7 @@ type orbitRow struct {
 }
 
 type orbitScene struct {
+	Inks                  []string     `json:"inks,omitempty"`
 	Trail                 []orbitStamp `json:"trail,omitempty"`
 	Type                  string       `json:"type"`
 	Mode                  string       `json:"mode"`
@@ -79,9 +80,38 @@ func (s orbitScene) equal(next orbitScene) bool {
 
 // The page can only answer a click by index in the displayed generation.
 // Reread the binding in case the event arrived between an observation and paint.
-func (s orbitScene) pick(o observatory, index int, mode string) {
+func (s orbitScene) pick(o observatory, index int, rank *int, mode string) {
 	current := o.State()
 	if !s.equal(sceneFor(current, mode, s.Paused)) || index < -1 || index >= len(s.keys) {
+		return
+	}
+	if rank != nil {
+		source, ok := s.stamp(index, *rank)
+		if !ok {
+			return
+		}
+		for _, v := range activityVisits(current.Projects) {
+			p := current.Projects[v.project]
+			if sourceOf(p, v) != source {
+				continue
+			}
+			switch mode {
+			case preview:
+				o.choosePeek(p.Root)
+				o.peekVisit.Set(source)
+			case replay:
+				o.inspectVisit(p, v)
+			default:
+				o.openVisit(p, v)
+			}
+			return
+		}
+		return
+	}
+	if mode == preview {
+		if index >= 0 && o.peekChoice != nil {
+			o.choosePeek(s.keys[index])
+		}
 		return
 	}
 	if mode == replay {
@@ -102,16 +132,16 @@ func (s orbitScene) pick(o observatory, index int, mode string) {
 type orbitReply struct {
 	Type                       string
 	Rev                        int
-	Index                      *int
+	Index, Rank                *int
 	Points, HitPoints, Outline []orbitCoord
 }
 
 type orbitCoord [2]float64
 
 type orbitProjection struct {
-	keys   []string
-	points []orbitCoord
-	bands  orbitRegions
+	keys                  []string
+	points, outline, hits []orbitCoord
+	bands                 orbitRegions
 }
 
 func (s orbitScene) projected(reply orbitReply) *orbitProjection {
@@ -132,7 +162,7 @@ func (s orbitScene) projected(reply orbitReply) *orbitProjection {
 	if len(hits) == 0 {
 		hits = reply.Points
 	}
-	return &orbitProjection{keys: s.keys, points: reply.Points, bands: projectedRegions(reply.Outline, hits)}
+	return &orbitProjection{keys: s.keys, points: reply.Points, outline: reply.Outline, hits: hits, bands: projectedRegions(reply.Outline, hits)}
 }
 
 func (o observatory) orbitPoint(key string, f orbitFrame, x, y core.Points) (core.Points, core.Points) {
@@ -198,10 +228,23 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 					o.projection.Set(p)
 				}
 			}
+		case "hover":
+			if msg.Rev == last.Rev && msg.Index != nil && *msg.Index >= -1 && *msg.Index < len(last.keys) {
+				key := ""
+				if *msg.Index >= 0 {
+					key = last.keys[*msg.Index]
+				}
+				o.rimFocus.Set(key)
+			}
 		case "pick":
 			if pending != 0 && pending == msg.Rev && msg.Rev == last.Rev && msg.Index != nil {
 				pending = 0
-				last.pick(o, *msg.Index, mode())
+				snapshot, chosen, id := last, *msg.Index, mode()
+				o.deferOrbitPick(func() {
+					if snapshot.Rev == last.Rev && mode() == id {
+						snapshot.pick(o, chosen, msg.Rank, id)
+					}
+				})
 			}
 		}
 	}
@@ -211,6 +254,12 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		}
 		scene := sceneFor(o.State(), mode(), paused.Get() || cx.Env().ReduceMotion())
 		if !scene.equal(last) {
+			scene.Inks = o.sceneInks(scene)
+			if scene.Mode != last.Mode || scene.Mode == replay && (scene.root != last.root || scene.generation != last.generation) {
+				o.menuFocus.Set(orbitTarget{})
+				o.choosePeek("")
+			}
+			o.rimFocus.Set("")
 			scene.Rev = last.Rev + 1
 			scene.Visit = last.Visit
 			if scene.root != last.root || scene.ref != last.ref || scene.visits != last.visits || scene.lastAt != last.lastAt {
@@ -219,6 +268,15 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 			pending = 0
 			last = scene
 			send(scene)
+			if target := o.menuFocus.GetUntracked(); target.key != "" {
+				send(scene.highlight(target))
+			}
+		}
+	})
+	cx.Effect(func() {
+		target := o.menuFocus.Get()
+		if last.Rev > 0 {
+			send(last.highlight(target))
 		}
 	})
 	// The chrome and native hit chords are siblings of the non-interactive
@@ -235,8 +293,12 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 	})
 	screen := core.View{Class: "absolute inset-0", PointerEvents: core.PointerEventsNone, Children: []core.Node{page}}
 	post := func(input orbitInput) {
+		input.Rev = last.Rev
 		if input.Type == "click" {
 			pending = last.Rev
+		}
+		if input.Type == "leave" {
+			o.rimFocus.Set("")
 		}
 		send(input)
 	}
@@ -258,7 +320,7 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		return regions
 	}
 	controls := o.revealControls(o.orbitControls(cx, mode, size, paused, onHover, post), nil)
-	sky := core.Box("flex-1", screen, orbitGestures(cx, frame.d, bounds, onHover, post))
+	sky := core.Box("flex-1", screen, o.orbitGestures(cx, frame.d, bounds, onHover, post))
 	sky.PointerEvents = core.PointerEventsBoxNone
 	return instrumentLayer(o.movingOrbit(sky, frame, now), controls)
 }

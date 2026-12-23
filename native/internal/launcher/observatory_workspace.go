@@ -16,8 +16,7 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 	margin := min(90, w*.038)
 	brandW, brandH := min(298, w*.182), min(112, w*.068+16)
 	if id == replay {
-		margin = min(106, w*.06)
-		brandW, brandH = w*.38, 44
+		brandW, brandH = min(w*.32, f.x-f.d/2-margin), 44
 	}
 	waiting := core.Show{When: func() bool { return o.State().Waiting != "" }, Then: func(*core.Scope) core.Node {
 		text := hudLabel("", 13, ui.Semibold, o.ink)
@@ -33,27 +32,25 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 	root := instrumentLayer(place(o.masthead(id, w), margin-9, 16, brandW, brandH), place(waiting, waitX, 22, 110, 40), place(o.dock(), w-margin-220, 20, 220, 44),
 		place(o.modes(), w/2-149, h-58, 298, 44))
 	if id == replay {
-		root.Children = append(root.Children, place(o.railHistory(), margin, h-160, w-margin*2, 97))
+		root.Children = append(root.Children, o.replayPanels(size, f, margin))
 	}
 
 	content := core.Dynamic(func(cx *core.Scope) core.Node {
 		page := o.menu.shown.Get()
+		if id == replay && (page == "list" || page == "dialogue") {
+			return nil
+		}
 		if page == "list" {
 			switch id {
 			case atlas:
-				return instrumentLayer(o.signals(size), o.projectTags(size, f, false))
+				return instrumentLayer(o.signals(size), o.projectTags(size, f))
 			case ambient:
 				return o.clock(cx, size, f, near, hover)
-			default:
-				return instrumentLayer(place(o.focus(size), margin, 74, min(800, w*.376), h-247), o.callout(f, size))
 			}
 		}
 		width := min(610, max(392, w*.385))
 		top := max(82, brandH+24)
 		height := min(810, h-top-81)
-		if id == replay {
-			height = min(810, h-244)
-		}
 		if page == "settings" {
 			height = min(399, height)
 		}
@@ -85,7 +82,7 @@ func (o observatory) sheetPanel(page string, width, height core.Points) core.Nod
 	case "graph":
 		return workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
 			header := core.Box("h-[56px] px-[9px] pl-[18px] flex-row items-center gap-[10px]", glyph(lucide.Workflow, 17, o.tint), hudLabel("实时工作流", 16, ui.Semibold, o.ink), core.Box("flex-1"))
-			if id := focusStep(p).ID; inspectable(p, id) {
+			if id := focusStep(p).ID; inspectable(p, id) && o.mode.Get() != replay {
 				chat := o.button("conversation", "查看当前步骤对话", func() { o.Act("step", id) }, glyph(lucide.MessagesSquare, 15, o.tint), hudLabel("步骤对话", 13, ui.Medium, o.tint))
 				chat.Class = "h-[36px] px-[8px] rounded-full"
 				header.Children = append(header.Children, chat)
@@ -119,7 +116,7 @@ func (o observatory) clock(cx *core.Scope, size core.Size, f orbitFrame, near *c
 	clock.Style.FontFeatures = map[string]int{"tnum": 1}
 	clock.ContentFunc = func() string { return now.Get().Format("15:04") }
 	block := core.Box("flex-1 justify-center gap-[7px]", core.Box("gap-[7px]", date, clock), core.Box("h-[15px]"), workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
-		return o.headline(p, size, true)
+		return o.headline(p, size)
 	}))
 	hint := core.Show{When: func() bool { return !near.Get() }, Then: func(*core.Scope) core.Node {
 		return core.View{Class: "flex-row items-center justify-center gap-[7px]", PointerEvents: core.PointerEventsNone, Children: []core.Node{
@@ -131,10 +128,11 @@ func (o observatory) clock(cx *core.Scope, size core.Size, f orbitFrame, near *c
 			s := o.State()
 			row := core.Box("flex-row items-center justify-center gap-[6px]")
 			for i, p := range s.Projects[:min(5, len(s.Projects))] {
-				b := o.button("near-"+fmt.Sprint(i), p.Name, func() { o.enter(p.Root) }, o.beacon(sectorColor(i, len(s.Projects))), o.lettering(o.names.Get()[p.Root], 13, ui.Semibold, o.ink))
+				b := o.button("near-"+fmt.Sprint(i), p.Name, func() { o.enter(p.Root) }, o.beacon(o.projectInk(p)), o.orbitText(p, p.Root, o.names.Get()[p.Root], 13, ui.Semibold, o.ink))
 				b.Class = "h-[34px] shrink px-[9px] rounded-full"
 				b.OnMouseEnter = func(core.MouseEvent) { hover(true) }
 				b.OnMouseLeave = func(core.MouseEvent) { hover(false) }
+				o.bindOrbitFocus(&b, p.Root, -1)
 				row.Children = append(row.Children, b)
 			}
 			t := o.lettering(fmt.Sprintf("%02d 个项目", len(s.Projects)), 12, ui.Medium, o.ink)

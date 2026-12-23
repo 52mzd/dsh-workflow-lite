@@ -87,8 +87,20 @@ func TestOrbitSceneRoutesOnlyRenderedVisits(t *testing.T) {
 	}
 	app.Press("id:launcher-stellar-field")
 	app.PostMessage(surface, reply)
+	app.Advance(430 * time.Millisecond)
 	if target != "step 2.2" {
 		t.Fatalf("pick: %q", target)
+	}
+	for _, tc := range []struct{ rank, want string }{
+		{"1", "visit 1"}, {"0", "visit 3"}, {"2", ""}, {"-1", ""},
+	} {
+		target = ""
+		app.Press("id:launcher-stellar-field")
+		app.PostMessage(surface, `{"type":"pick","rev":1,"index":1,"rank":`+tc.rank+`}`)
+		app.Advance(430 * time.Millisecond)
+		if target != tc.want {
+			t.Fatalf("picked rank %s: got %q, want %q", tc.rank, target, tc.want)
+		}
 	}
 	target = ""
 	app.Press("id:launcher-stellar-field")
@@ -170,7 +182,7 @@ func TestOrbitDragHoldsPreviewUntilRelease(t *testing.T) {
 	var inside bool
 	var events []string
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		return orbitGestures(cx, 600, func() orbitRegions {
+		return observatory{}.orbitGestures(cx, 600, func() orbitRegions {
 			var areas orbitRegions
 			areas[stellarBandCount/2] = core.Bounds{Size: core.Size{Width: 1, Height: 1}}
 			return areas

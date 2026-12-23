@@ -1,6 +1,7 @@
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { createOrbit } from './orbit.js'
 import { placements, paintRows, projectLabels, pulseVisit } from './desktopOrbitModel.js'
+import { createRim } from './desktopOrbitRim.js'
 import template from './template.html?raw'
 import './fonts.css'
 import './desktopOrbit.css'
@@ -40,6 +41,7 @@ function mount() {
   let positions = placements('peek', 0)
   let rev,
     mode,
+    rim,
     lastVisit,
     lastProjection = -Infinity
   const o = createOrbit(
@@ -80,6 +82,8 @@ function mount() {
     const x = minX + (w - o.W * scale) / 2,
       y = minY + (h - o.H * scale) / 2
     camera.setViewOffset(o.W, o.H, x, y, o.W * scale, o.H * scale)
+    // Follow the moving engraving even between native projection updates.
+    rim.project()
     for (const pt of outline) {
       pt[0] = Math.round(((pt[0] - x) / (o.W * scale)) * 10000) / 10000
       pt[1] = Math.round(((pt[1] - y) / (o.H * scale)) * 10000) / 10000
@@ -105,6 +109,8 @@ function mount() {
     rev = scene.rev
     positions = placements(mode, rows.length)
     desktop.sectorCount = positions.sectors
+    rim = createRim(o, scene, positions, post)
+    desktop.engrave = rim.engrave
     paintRows(o, mode, rows, positions, scene.trail)
     lastVisit = pulseVisit(o, positions, scene, lastVisit)
     lastProjection = -Infinity
@@ -115,13 +121,17 @@ function mount() {
     const { type, x, y, delta } = message
     if (type === 'scene') return update(message)
     if (!mode || (message.rev != null && message.rev !== rev)) return
+    if (type === 'focus' || type === 'hover') {
+      if (message.rev === rev) rim.receive(message)
+      return
+    }
+    if (type === 'leave' || type === 'down') rim.receive(message)
     if (type === 'camera' || type === 'reset') return o.action(type === 'camera' ? 'mode' : 'reset')
     const clientX = x * o.W,
       clientY = y * o.H
     if (type === 'click') {
       o.clearHint()
-      const index = positions.map[o.hitNode(clientX, clientY)]
-      post({ type: 'pick', rev, index: index ?? -1 })
+      post({ type: 'pick', rev, ...rim.pick(clientX, clientY) })
       return
     }
     if (type === 'wheel') {
@@ -161,9 +171,14 @@ function mount() {
     },
     { signal },
   )
-  document.addEventListener('visibilitychange', () => o.play(!!mode && !document.hidden), {
-    signal,
-  })
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.hidden) rim?.receive({ type: 'focus', index: -1, rank: -1 })
+      o.play(!!mode && !document.hidden)
+    },
+    { signal },
+  )
   window.addEventListener('pagehide', () => life.abort(), { signal })
   post({ type: 'ready' })
 }

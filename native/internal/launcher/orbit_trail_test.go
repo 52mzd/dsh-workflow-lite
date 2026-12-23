@@ -4,6 +4,26 @@ package launcher
 
 import "testing"
 
+func TestVisitStampsPerProject(t *testing.T) {
+	project := func(key string, time int64) Project {
+		p := reviewProject()
+		p.Generation, p.Root = key, key
+		p.Recent = append(append(p.Recent, p.Recent...), p.Recent...)
+		for i := range p.Recent {
+			p.RecentAt = append(p.RecentAt, time+int64(i))
+		}
+		return p
+	}
+	state := State{Projects: []Project{project("recent", 3000), project("earlier", 1000)}}
+	for _, mode := range []string{preview, atlas, ambient} {
+		scene := sceneFor(state, mode, false)
+		source, ok := scene.stamp(1, 11)
+		if !ok || source.root != "earlier" || source.at != 1000 || len(scene.Trail) != 24 {
+			t.Fatal(mode, source, scene.Trail)
+		}
+	}
+}
+
 func TestRimUsesVisitTimesAndOwnSector(t *testing.T) {
 	p := reviewProject()
 	p.Generation = "one"

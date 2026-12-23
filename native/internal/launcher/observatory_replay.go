@@ -3,9 +3,7 @@
 package launcher
 
 import (
-	"fmt"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -24,7 +22,7 @@ func visitTime(p Project, i int) string {
 	return ""
 }
 
-func (o observatory) headline(p Project, size core.Size, small bool) core.Node {
+func (o observatory) headline(p Project, size core.Size) core.Node {
 	title := p.Task
 	if title == "" {
 		title = o.names.Get()[p.Root]
@@ -39,145 +37,211 @@ func (o observatory) headline(p Project, size core.Size, small bool) core.Node {
 	if p.Root == "" {
 		step = "开始 Codex 或 DSH 对话后自动显示"
 	}
-	name := o.lettering(title, min(64, size.Width*.032, size.Height*.06), ui.Semibold, o.ink)
+	name := o.orbitText(p, p.Root, title, min(32, size.Width*.021), ui.Semibold, o.ink)
 	name.TestID = "launcher-name"
 	name.MaxLines = 2
 	name.AdjustsFontSizeToFit, name.MinimumFontScale = true, .75
-	if small {
-		name.Style.FontSize = min(32, size.Width*.021)
-		b := o.button("now", "查看当前项目", func() {
-			if p.Root == "" {
-				o.Act("directory", "")
-				return
-			}
-			o.enter(p.Root)
-		}, name, glyph(lucide.ArrowUpRight, 17, o.tint))
-		b.Class = "h-[62px] rounded-[12px]"
-		b.Style.JustifyContent = core.JustifyStart
-		divider := core.View{Class: "flex-1 h-[1px]", Style: core.Style{Background: o.muted.Faded(.4)}}
-		label := core.Box("flex-row gap-[12px] items-center", o.lettering("NOW", 12, ui.Medium, o.muted), divider, o.lettering(o.names.Get()[p.Root], 13, ui.Medium, o.muted))
-		return core.Box("gap-[6px]", label, b, o.lettering(activityLabel(p, "", step), 15, ui.Medium, o.live))
-	}
-	sub := o.lettering(statusLabel(p), 16, ui.Semibold, o.dot(p))
-	sub.TestID = "launcher-status"
-	meta := activityLabel(p, "", visitTime(p, len(p.Recent)-1))
-	if p.Root == "" {
-		sub.Content = "符文星环"
-		meta = "SPECRUNE RING"
-	}
-	status := core.Box("flex-row items-center gap-[12px]", o.beacon(o.dot(p)), sub, o.lettering(meta, 14, ui.Medium, o.ink))
-	stage := o.lettering(step, min(27, size.Width*.016), ui.Medium, o.live)
-	stage.Style.LetterSpacingEm = .035
-	return core.Box("gap-[18px]", status, name, stage)
+	b := o.button("now", "查看当前项目", func() {
+		if p.Root == "" {
+			o.Act("directory", "")
+			return
+		}
+		o.enter(p.Root)
+	}, name, glyph(lucide.ArrowUpRight, 17, o.tint))
+	b.Class = "h-[62px] rounded-[12px]"
+	b.Style.JustifyContent = core.JustifyStart
+	o.bindOrbitFocus(&b, p.Root, -1)
+	divider := core.View{Class: "flex-1 h-[1px]", Style: core.Style{Background: o.muted.Faded(.4)}}
+	label := core.Box("flex-row gap-[12px] items-center", o.lettering("NOW", 12, ui.Medium, o.muted), divider, o.orbitText(p, p.Root, o.names.Get()[p.Root], 13, ui.Medium, o.muted))
+	return core.Box("gap-[6px]", label, b, o.lettering(activityLabel(p, "", step), 15, ui.Medium, o.live))
 }
 
-func (o observatory) callout(f orbitFrame, size core.Size) core.Node {
-	return workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
-		if !canPreview(p) || p.Status == "offline" || p.Current == "" {
-			return nil
-		}
-		const width, height = 122, 35
-		// The current step label is tied to the orbit as it rotates.
-		// Update only its position and the short connector.
-		anchor := func() (core.Points, core.Points, core.Points, core.Points) {
-			x, y := o.orbitPoint(p.Current, f, f.x-f.d*.395, f.y-f.d*.14)
-			left := x + 32
-			if x < f.x {
-				left = x - 32 - width
+type flowCursor struct{ from, to string }
+
+// The host clears Current between actions. A deliberate visit selection
+// takes priority over the latest real arrival, including repeated reviews.
+func flowPosition(p Project, d Dialogue) flowCursor {
+	id, pos := focusStep(p).ID, len(p.Recent)-1
+	if d.StepID != "" {
+		id, pos = d.StepID, -1
+		if d.At > 0 && len(p.RecentAt) == len(p.Recent) {
+			for i, at := range p.RecentAt {
+				if at == d.At && p.Recent[i].ID == id {
+					if pos >= 0 {
+						return flowCursor{to: id}
+					}
+					pos = i
+				}
 			}
-			left = min(size.Width-width-18, max(size.Width*.437, left))
-			top := y + 26
-			if y < f.y {
-				top = y - height - 26
-			}
-			top = min(size.Height-172-height, max(78, top))
-			return x, y, left, top
 		}
-		title := stageLabel(p, true)
-		b := o.button("callout", title, func() { o.Act("step", p.Current) }, o.lettering(title, 14, ui.Semibold, o.live))
-		b.Class = "flex-1 rounded-full"
-		b.Disabled = func() bool { return !inspectable(p, p.Current) }
-		tag := place(b, 0, 0, width, height)
-		tag.StyleFunc = func() core.Style {
-			_, _, left, top := anchor()
-			return core.Style{Transform: core.Transform{TranslateX: left, TranslateY: top}}
-		}
-		line := core.Canvas{Class: "absolute inset-0", TestID: "launcher-projected-step", Style: core.Style{PointerEvents: core.PointerEventsNone}, Draw: func(d *core.Drawing, _ core.Size) {
-			x, y, left, top := anchor()
-			end := left
-			if x > left+width/2 {
-				end += width
-			}
-			drawLead(d, x, y, end, top+height/2, (x+end)/2, o.live, false)
+	}
+	if pos > 0 && p.Recent[pos].ID == id {
+		return flowCursor{p.Recent[pos-1].ID, id}
+	}
+	return flowCursor{to: id}
+}
+
+// Both columns stay mounted while opening a conversation. The graph sheet
+// can replace the left overview without replacing the right-hand reader.
+func (o observatory) replayPanels(size core.Size, f orbitFrame, margin core.Points) core.Node {
+	width := min(334, f.x-f.d/2-margin-26)
+	// Keep the two panels beside the dial even on an ultrawide display.
+	margin = max(margin, f.x-f.d/2-width-56)
+	height := min(size.Height-146, 744)
+	top := (size.Height-height)/2 + 8
+	right := size.Width - margin - width
+	return core.Show{When: func() bool {
+		page := o.menu.shown.Get()
+		return page == "list" || page == "dialogue" || page == "graph"
+	}, Then: func(cx *core.Scope) core.Node {
+		left := core.Show{When: func() bool { return o.menu.shown.Get() != "graph" }, Then: func(*core.Scope) core.Node {
+			return workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
+				return core.Dynamic(func(cx *core.Scope) core.Node {
+					cursor := core.NewMemo(cx, func() flowCursor {
+						var selected Dialogue
+						if o.menu.shown.Get() == "dialogue" {
+							selected = o.State().Dialogue
+						}
+						return flowPosition(p, selected)
+					})
+					return core.Dynamic(func(*core.Scope) core.Node {
+						return o.replayOverview(p, cursor.Get(), f, margin, top, width, height, right)
+					})
+				})
+			})
 		}}
-		return instrumentLayer(line, tag)
-	})
+		return instrumentLayer(left, place(o.replayReader(cx), right, top, width, height))
+	}}
 }
 
-func (o observatory) focus(size core.Size) core.Node {
-	return workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
-		block := core.Box("min-h-0 gap-[18px]", o.headline(p, size, false))
-		if canPreview(p) {
-			count := o.lettering(completion(p).label(), 15, ui.Semibold, o.ink)
-			count.TestID = "launcher-arc-count"
-			stats := core.Box("flex-row gap-[9px] items-center", count, o.lettering(fmt.Sprintf("步骤完成     /     %d 次执行记录", len(p.Recent)), 14, ui.Medium, o.muted))
-			controls := core.Box("flex-row gap-[16px]")
-			conversation := o.button("conversation", "步骤对话", func() { o.Act("step", focusStep(p).ID) }, o.lettering("步骤对话", 15, ui.Semibold, o.live), glyph(lucide.ArrowUpRight, 15, o.live))
-			conversation.Disabled = func() bool { return !inspectable(p, focusStep(p).ID) }
-			conversation.Style.Disabled = &core.Style{Opacity: core.Alpha(.47), Cursor: core.CursorDefault}
-			graph := o.button("graph", "查看流程图", o.command("graph"), o.lettering("查看流程图", 15, ui.Semibold, o.live), glyph(lucide.ArrowUpRight, 15, o.live))
-			for _, b := range []core.View{conversation, graph} {
-				b.Class = "h-[36px] px-[3px] rounded-[4px]"
-				b.Style.Borders, b.Style.BorderColor = core.Edges{Bottom: 1}, o.edge
-				controls.Children = append(controls.Children, b)
-			}
-			block.Children = append(block.Children, stats, controls)
+const (
+	flowHeading = 94
+	flowPitch   = 60
+	flowHeight  = 34
+	flowGutter  = 28
+)
+
+func (o observatory) replayOverview(p Project, cursor flowCursor, f orbitFrame, x, y, w, h, right core.Points) core.Node {
+	title := o.names.Get()[p.Root]
+	if p.Root == "" {
+		title = "等待活跃会话"
+	}
+	name := o.lettering(title, min(25, w*.084), ui.Semibold, o.ink)
+	name.TestID = "launcher-name"
+	status := o.lettering(activityLabel(p, statusLabel(p), ""), 12, ui.Medium, o.muted)
+	status.TestID = "launcher-status"
+	root := instrumentLayer()
+	if p.Root != "" && !p.Temporary {
+		root.Children = append(root.Children, place(o.footer(), x, y+h-50, w, 50))
+	} else if p.Temporary {
+		status.Content += "  ·  临时项目 · 只读"
+	}
+	if !canPreview(p) || p.Temporary && p.Generation == "" {
+		body := o.lettering(hint(p), 14, ui.Medium, o.muted)
+		body.MaxLines = 0
+		root.Children = append(root.Children, place(core.Box("gap-[16px]", name, status, body), x, f.y-48, w, 128))
+		return root
+	}
+	count := o.lettering(completion(p).label(), 12, ui.Medium, o.muted)
+	count.TestID = "launcher-arc-count"
+	graph := o.button("graph", "查看流程图", o.command("graph"), glyph(lucide.Maximize2, 13, o.tint), o.lettering("展开画布", 12, ui.Medium, o.tint))
+	graph.Class = "h-[32px] px-[4px]"
+	flow := core.Box("h-[38px] flex-row items-center gap-[8px]", o.lettering("流程图", 13, ui.Semibold, o.ink), count, core.Box("flex-1"), graph)
+	flow.Style.Borders, flow.Style.BorderColor = core.Edges{Bottom: 1}, o.edge
+	heading := core.Box("flex-1 justify-between", name, status, flow)
+	root.Children = append(root.Children, place(heading, x, y, w, flowHeading))
+	steps := previewSteps(p)
+	top, height := y+flowHeading, min(h-flowHeading-54, core.Points(len(steps)*flowPitch))
+	frame := core.Size{Width: w, Height: core.Points(len(steps) * flowPitch)}
+	index := make(map[string]int, len(steps))
+	for i, step := range steps {
+		index[step.ID] = i
+	}
+	layer := core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Width: core.Pt(w), Height: core.Pt(frame.Height)}}
+	layer.Children = append(layer.Children, o.flowLinks(p, index), o.flowStreaks(p, index, cursor, float32(w)))
+	for i, step := range steps {
+		tone := o.ink
+		if step.ID == cursor.to {
+			tone = o.projectInk(p)
 		}
-		if p.Root != "" && !p.Temporary {
-			block.Children = append(block.Children, core.Box("h-[50px]", o.desktopGlass(18, o.footer())))
+		text := step.ID + " " + stepTitle(step)
+		label := o.orbitText(p, step.ID, text, 13, ui.Semibold, tone)
+		label.TestID = "launcher-flow-title-" + step.ID
+		label.AdjustsFontSizeToFit, label.MinimumFontScale = true, .8
+		state, _ := darkGraph.state(displayStep(p, step))
+		b := o.button("flow-step-"+step.ID, "查看"+text+"对话", func() { o.Act("step", step.ID) },
+			core.Box("flex-1 min-w-0", label), o.lettering(state, 11, ui.Medium, o.muted))
+		b.Class, b.Hint = "flex-1 px-[7px] rounded-[6px]", text+" · "+state
+		b.Style.Background = o.sheet.Faded(.17)
+		b.Style.Borders, b.Style.BorderColor = core.All(1), o.muted.Faded(.22)
+		if step.ID == cursor.to {
+			b.Style.BorderColor = o.projectInk(p).Faded(.55)
 		}
-		if p.Temporary {
-			block.Children = append(block.Children, o.lettering("临时项目 · 只读", 12, ui.Medium, o.muted))
+		b.Disabled = func() bool { return !inspectable(p, step.ID) }
+		o.bindOrbitFocus(&b, step.ID, -1)
+		layer.Children = append(layer.Children, place(b, flowGutter, core.Points(i*flowPitch)+(flowPitch-flowHeight)/2, w-2*flowGutter, flowHeight))
+	}
+
+	// A short guide has no scroll view over the transparent gaps. A long
+	// guide initially centres the current step and tracks it while scrolling.
+	root.Children = append(root.Children, core.Dynamic(func(cx *core.Scope) core.Node {
+		active, found := index[cursor.to]
+		center := core.Points(active*flowPitch + flowPitch/2)
+		start := min(frame.Height-height, max(0, center-height/2))
+		offset := core.NewSignal(cx, start)
+		var diagram core.Node = layer
+		if frame.Height > height {
+			diagram = core.Scroll{TestID: "launcher-flow-scroll", ContentOffset: core.Point{Y: start},
+				OnScroll: func(e core.ScrollEvent) { offset.Set(e.Offset.Y) },
+				Style:    ui.FillRest, Children: []core.Node{layer}}
 		}
-		return core.Box("flex-1 min-h-0 justify-center", block)
-	})
+		view := instrumentLayer(place(diagram, x, top, w, height))
+		if found && cursor.to != "" && p.Status != "offline" {
+			view.Children = append(view.Children, o.refraction(p, cursor.to, f, func() core.Point {
+				visible := center - offset.Get()
+				if visible < 0 || visible > height {
+					return core.Point{}
+				}
+				return core.Point{X: x + w + 5, Y: top + visible}
+			}, core.Point{X: right - 10, Y: y + 18}))
+		}
+		return view
+	}))
+	return root
 }
 
-func (o observatory) railHistory() core.Node {
-	return workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
-		if !canPreview(p) || len(p.Recent) == 0 {
-			return nil
-		}
-		all := o.button("history", "全部执行记录", o.command("directory"), o.lettering("最近执行", 14, ui.Semibold, o.ink), o.lettering(fmt.Sprintf("  全部 %d 次", len(p.Recent)), 12, ui.Medium, o.muted), glyph(lucide.ChevronUp, 13, o.muted))
-		all.Class = "h-[30px] px-[8px] rounded-full"
-		row := core.Box("flex-1 flex-row justify-between")
-		if len(p.Recent) > 1 {
-			row.Children = append(row.Children, core.View{Class: "absolute top-[10px] left-[12px] right-[142px] h-[1px]", Style: core.Style{Background: o.ink.Faded(.68), Shadows: []core.BoxShadow{{Blur: 3, Color: o.sheet}}, PointerEvents: core.PointerEventsNone}})
-		}
-		first := max(0, len(p.Recent)-4)
-		for i := first; i < len(p.Recent); i++ {
-			step := p.Recent[i]
-			tone := o.ink
-			if i == len(p.Recent)-1 {
-				tone = o.live
+// Use only the host's projected edges. A backward edge needs a separate
+// outer lane, including the return to an earlier review.
+func flowPath(width float32, from, to int) []point {
+	right := width - flowGutter
+	start, end := float32(from*flowPitch+flowPitch/2), float32(to*flowPitch+flowPitch/2)
+	lane, across := float32(16), end-26
+	if to <= from {
+		lane, across = 24, end+22
+	}
+	return []point{{right, start}, {right + lane, start}, {right + lane, across}, {flowGutter - lane, across}, {flowGutter - lane, end}, {flowGutter, end}}
+}
+
+func (o observatory) flowLinks(p Project, index map[string]int) core.Canvas {
+	return core.Canvas{Class: "absolute inset-0", TestID: "launcher-flow-links", Style: core.Style{PointerEvents: core.PointerEventsNone},
+		Draw: func(d *core.Drawing, size core.Size) {
+			right := float32(size.Width) - flowGutter
+			for _, edge := range p.Edges {
+				from, a := index[edge.From]
+				to, b := index[edge.To]
+				if !a || !b {
+					continue
+				}
+				tone := o.muted.Faded(.4)
+				if edge.Taken {
+					tone = o.projectInk(p).Faded(.78)
+				}
+				arrow(d, flowPath(float32(size.Width), from, to), tone, edge.Taken)
 			}
-			dot := core.View{Class: "w-[13px] h-[13px] rounded-full", Style: core.Style{BorderColor: tone, BorderWidth: 1, Background: o.sheet}}
-			if i == len(p.Recent)-1 {
-				dot.Style.Background = tone
-				dot.Style.Shadows = []core.BoxShadow{{Blur: 9, Spread: 1, Color: tone.Faded(.72)}}
+			for i := range len(index) {
+				y := float32(i*flowPitch + flowPitch/2)
+				d.SetStrokeColor(o.muted).SetLineWidth(1.2).BeginPath().Ellipse(flowGutter, y, 2.5, 2.5).Stroke()
+				d.SetFillColor(o.muted).BeginPath().Rect(right-2, y-2, 4, 4).Fill()
 			}
-			title := step.ID + " " + stepTitle(step)
-			n := strconv.Itoa(i)
-			b := o.button("visit-"+n, "查看"+title+"对话", func() { o.Act("visit", n) }, core.Box("flex-1 gap-[5px]", dot, o.lettering(title, 16, ui.Semibold, tone), o.lettering(activityLabel(p, "", visitTime(p, i)), 12, ui.Medium, o.muted)))
-			b.Disabled = func() bool { return !inspectable(p, step.ID) }
-			b.Class = "w-[154px] min-w-0 h-[66px] px-[6px] rounded-[10px]"
-			b.Selected = func() bool {
-				s := o.State()
-				return s.Page == "dialogue" && s.Dialogue.StepID == step.ID && s.Dialogue.At > 0 && len(p.RecentAt) == len(p.Recent) && p.RecentAt[i] == s.Dialogue.At
-			}
-			b.Style.Selected = &core.Style{Background: o.selection}
-			row.Children = append(row.Children, b)
-		}
-		return core.Box("flex-1 pl-[6px]", core.Box("flex-row", all), row)
-	})
+		}}
 }

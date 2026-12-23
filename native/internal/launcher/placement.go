@@ -115,6 +115,22 @@ func edge(near, far core.Points) (core.Points, bool) {
 	return distance, far < near
 }
 
+// The desktop window itself never moves during a preview drag. Measure the
+// grab against the visible rim, but save the resting moon's gaps on this
+// display so a fold or display resize restores the same dock.
+func orbitAnchor(display string, size core.Size, f orbitFrame) anchor {
+	axis := func(center, span, clearance core.Points) (core.Points, bool) {
+		gap := min(center, span-center)
+		if gap <= f.d/2+clearance+32 {
+			return 0, center > span/2
+		}
+		return gap - moonFrame/2, center > span/2
+	}
+	x, right := axis(f.x, size.Width, 0)
+	y, bottom := axis(f.y, size.Height, orbitToolInset)
+	return anchor{Display: display, X: x, Y: y, Right: right, Bottom: bottom}
+}
+
 func anchorFor(f desktop.WindowFrame, displays []core.DisplayInfo) anchor {
 	// A window can straddle displays with different sizes and scale factors.
 	// NSGo reports both the window and work areas in screen points.
@@ -279,7 +295,10 @@ func (p *placement) observe(actual desktop.WindowFrame, displays []core.DisplayI
 		}
 		return
 	}
-	if p.drag != nil || !actual.Move || !target.Move || actual.Width <= 0 || actual.Height <= 0 {
+	// A full work-area frame can arrive before transparency is reported.
+	// The launcher is not resizable, so only a frame at the requested size
+	// can represent a user move of the current surface.
+	if p.drag != nil || !actual.Move || !target.Move || !closeEnough(actual.Width, target.Width) || !closeEnough(actual.Height, target.Height) {
 		return
 	}
 	if p.stopSnap != nil {

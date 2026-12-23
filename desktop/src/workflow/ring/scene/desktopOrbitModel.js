@@ -26,7 +26,12 @@ export function placements(mode, n) {
     })
     return nearest
   })
-  return { sectors, slots, map }
+  // The native visit rank and the text strip both count newest first.
+  const secondary = slots.map(() => [])
+  map.forEach((index, slot) => {
+    if (index >= 0 && slots[index] !== slot) secondary[index].push(slot)
+  })
+  return { sectors, slots, map, secondary }
 }
 
 // Multiple sectors can resolve to one project. Keep the leader anchors
@@ -72,7 +77,7 @@ export function paintRows(o, mode, rows, positions, trail = []) {
     const primary = positions.slots[index] === a.i
     const hub = a.i === 0 && !row
     const active = row && (row.current || row.live || row.complete)
-    const visit = !primary && stamps[index]?.shift()
+    const visit = !primary && stamps[index]?.[positions.secondary[index].indexOf(a.i)]
     const title = primary ? row?.title : visit?.title
     const label = primary ? row?.detail : visit?.at
     Object.assign(a, {

@@ -32,36 +32,64 @@ var ErrInactive = errors.New("该任务的活动会话已变化。")
 // ReadStep never issues a renderer grant. The native monitor can ask for a
 // visit while the main window is hidden and its catalog has never been opened.
 func (db *Service) ReadStep(ctx context.Context, scope Scope, q StepRequest) (StepDialogue, error) {
+	if q.StepID == "" {
+		return StepDialogue{}, ErrInactive
+	}
+	result, err := db.monitorRead(ctx, scope, q, snapshotView)
+	if err != nil {
+		return StepDialogue{}, err
+	}
+	return result.(StepDialogue), nil
+}
+
+// ReadMonitorDocs applies the same active-session checks as a conversation.
+// The native panel never receives arbitrary document paths or grants.
+func (db *Service) ReadMonitorDocs(ctx context.Context, scope Scope, q StepRequest) (map[string]string, error) {
+	result, err := db.monitorRead(ctx, scope, q, monitorFilesView)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for key, file := range result.(map[string]markdownFile) {
+		out[key] = file.Content
+		if file.Truncated {
+			out[key] += "\n（长文档已截断）"
+		}
+	}
+	return out, nil
+}
+
+func (db *Service) monitorRead(ctx context.Context, scope Scope, q StepRequest, view sourceView) (any, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	if q.Root == "" || q.Generation == "" || q.Ref == "" || q.StepID == "" || ctx.Err() != nil {
-		return StepDialogue{}, ErrInactive
+	if q.Root == "" || q.Generation == "" || q.Ref == "" || ctx.Err() != nil {
+		return nil, ErrInactive
 	}
 	scope.boundOnly = q.Temporary
 	for _, src := range db.active(ctx, scope, q.Root) {
 		if src.entry.Generation != q.Generation || src.entry.Ref != q.Ref {
 			continue
 		}
-		result, err := db.readSource(ctx, scope, src, false, func(current snapshot) any {
+		result, err := db.readSource(ctx, scope, src, view, func(current snapshot) any {
 			return current.stepDialogue(&db.chats, q)
 		})
 		if errors.Is(err, missing) {
-			return StepDialogue{}, ErrInactive
+			return nil, ErrInactive
 		}
 		if err != nil {
-			return StepDialogue{}, err
+			return nil, err
 		}
 		// readSource already revalidates live bindings for temporary
 		// projects. A registered history grant alone cannot keep this view open.
 		if !src.temporary {
 			now, ok := db.active(ctx, scope, q.Root)[src.ID]
 			if !ok || now.project != src.project || now.entry.Ref != q.Ref {
-				return StepDialogue{}, ErrInactive
+				return nil, ErrInactive
 			}
 		}
-		return result.(StepDialogue), nil
+		return result, nil
 	}
-	return StepDialogue{}, ErrInactive
+	return nil, ErrInactive
 }
 
 func (s snapshot) stepDialogue(logs *evidence.DialogueReader, q StepRequest) StepDialogue {

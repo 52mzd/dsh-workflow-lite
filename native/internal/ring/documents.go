@@ -294,14 +294,19 @@ func (d *documentReader) sessionRecord(dir *os.Root, name string, aliases map[st
 	return piece, true
 }
 
-func (d *documentReader) taskDocs(base, task *os.Root, id string, aliases map[string]bool) taskDocuments {
-	out := taskDocuments{Path: "/.specrune/tasks/" + id, Docs: map[string]markdownFile{},
-		Records: []documentPiece{}, Context: map[string][]contextRow{}, SpecRefs: []string{}}
+func (d *documentReader) primaryDocs(task *os.Root) map[string]markdownFile {
+	docs := map[string]markdownFile{}
 	for _, key := range []string{"prd", "design", "implement", "review", "record"} {
 		if file, ok := d.read(task, key+".md"); ok {
-			out.Docs[key] = file
+			docs[key] = file
 		}
 	}
+	return docs
+}
+
+func (d *documentReader) taskDocs(base, task *os.Root, id string, aliases map[string]bool) taskDocuments {
+	out := taskDocuments{Path: "/.specrune/tasks/" + id, Docs: d.primaryDocs(task),
+		Records: []documentPiece{}, Context: map[string][]contextRow{}, SpecRefs: []string{}}
 	out.Research = d.research(task, out.Docs)
 	for _, key := range []string{"implement", "check"} {
 		file, _ := d.read(task, key+".jsonl")

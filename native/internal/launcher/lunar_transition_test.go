@@ -163,37 +163,34 @@ func TestMoonColdToolsAndEdgeClearance(t *testing.T) {
 			if f.y-f.d/2-54 < 0 || f.y+f.d/2+58 > size.Height {
 				t.Errorf("toolbar clipped at %v in %v", origin, size)
 			}
-			if gap := core.Points(math.Abs(float64(f.y-y))) - f.d/2 - 58 - moonFrame/2; gap < 0 {
-				t.Errorf("anchor overlaps tools by %.1f pt at %v in %v", -gap, origin, size)
-			}
 		}
 	}
 }
 
-func TestMoonReturnButtonClearOfControls(t *testing.T) {
+func TestMoonPreviewHeaderClearOfOrbit(t *testing.T) {
+	app := coldPreview(t, true)
+	app.PostMessage(lunarSurface, `{"type":"ready"}`)
+	app.PostMessage(lunarSurface, firstProjection(1))
+	app.Advance(time.Second)
+	size := core.Size{Width: 1440, Height: 900}
+	frame := previewFrame(size, observatory{}.origin(size))
+	header := placePeek(size, frame, 0, 0, 0).list
+	for _, id := range []string{"anchor", "pin"} {
+		b := app.Find("id:launcher-" + id).Bounds()
+		if b.Origin.X < header.Origin.X || b.Origin.X+b.Size.Width > header.Origin.X+header.Size.Width || b.Origin.Y < header.Origin.Y || b.Origin.Y+b.Size.Height > header.Origin.Y+36 {
+			t.Fatalf("%s outside preview header: %v in %v", id, b, header)
+		}
+	}
 	for _, size := range []core.Size{{Width: 1120, Height: 640}, {Width: 1440, Height: 900}, {Width: 3440, Height: 1440}} {
 		for x := moonFrame / 2; x < size.Width-moonFrame/2; x += 23 {
 			for y := moonFrame / 2; y < size.Height-moonFrame/2; y += 19 {
-				origin := orbitFrame{x, y, 60}
-				f := orbitAt(preview, size, origin)
+				f := previewFrame(size, orbitFrame{x, y, 60})
 				if f.x-f.d/2 < 0 || f.x+f.d/2 > size.Width || f.y-f.d/2-54 < 0 || f.y+f.d/2+58 > size.Height {
-					t.Fatalf("clipped preview at %v in %v: %v", origin, size, f)
+					t.Fatalf("clipped preview in %v: %v", size, f)
 				}
-				if !f.detached(origin) {
-					continue
-				}
-				check := func(left, top, w, h core.Points) {
-					t.Helper()
-					if x+moonFrame/2 > left && x-moonFrame/2 < left+w && y+moonFrame/2 > top && y-moonFrame/2 < top+h {
-						t.Fatalf("return button at %v overlaps [%v,%v,%v,%v] in %v", origin, left, top, w, h, size)
-					}
-				}
-				check(f.x-64, f.y-f.d/2-54, 128, 44)
-				check(f.x-88, f.y+f.d/2+14, 176, 44)
-				check(f.x-89, f.y+f.d*.29, 178, 38)
-				for i := range 4 {
-					_, b := tagPosition(size, f, origin, i, 4, true, false)
-					check(b.Origin.X, b.Origin.Y, b.Size.Width, b.Size.Height)
+				b := placePeek(size, f, 5, 9, 3).list
+				if b.Origin.X < f.x+f.d/2 && b.Origin.X+b.Size.Width > f.x-f.d/2 {
+					t.Fatalf("project list overlaps dial in %v: %v, %v", size, b, f)
 				}
 			}
 		}

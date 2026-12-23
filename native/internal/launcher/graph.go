@@ -70,19 +70,24 @@ func route(a, b vertex, w, h float32, back bool) []point {
 	return []point{start, {right, start.y}, {right, across}, {left, across}, {left, end.y}, end}
 }
 
-func arrow(d *core.Drawing, path []point, c core.Color, taken bool) {
-	d.SetStrokeColor(c).SetLineWidth(1.55)
-	if !taken {
-		d.SetLineDash(4, 4)
-	}
+func arrowLine(d *core.Drawing, path []point) {
 	d.BeginPath().MoveTo(path[0].x, path[0].y)
 	for i := 1; i < len(path)-1; i++ {
 		a, b := path[i], path[i+1]
 		d.ArcTo(a.x, a.y, b.x, b.y, 7)
 	}
 	end := path[len(path)-1]
+	d.LineTo(end.x-6, end.y).Stroke().SetLineDash()
+}
+
+func arrow(d *core.Drawing, path []point, c core.Color, taken bool) {
+	d.SetStrokeColor(c).SetLineWidth(1.55)
+	if !taken {
+		d.SetLineDash(4, 4)
+	}
+	arrowLine(d, path)
+	end := path[len(path)-1]
 	x := end.x - 6
-	d.LineTo(x, end.y).Stroke().SetLineDash()
 	d.SetFillColor(c).BeginPath().MoveTo(x, end.y).LineTo(x-5, end.y-3.4).LineTo(x-5, end.y+3.4).Fill()
 }
 

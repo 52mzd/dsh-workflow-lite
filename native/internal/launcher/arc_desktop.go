@@ -3,7 +3,6 @@
 package launcher
 
 import (
-	"math"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -31,6 +30,8 @@ func MonitorSize(page string, skin Skin) (core.Points, core.Points) {
 type observatory struct {
 	projection *core.Signal[*orbitProjection]
 	hud
+	orbitFocus
+	motion   *orbitMotion
 	mode     *core.Signal[string]
 	switchTo func(string)
 	pinned   *core.Signal[bool]
@@ -106,38 +107,21 @@ func (o observatory) origin(size core.Size) orbitFrame {
 	if o.placement != nil {
 		a = o.placement.anchor
 	}
+	return a.moonOrigin(size)
+}
+
+func (a anchor) moonOrigin(size core.Size) orbitFrame {
 	f := a.frameIn(core.Bounds{Size: size}, core.Size{Width: moonFrame, Height: moonFrame})
 	return orbitFrame{f.X + moonFrame/2, f.Y + moonFrame/2, 60}
 }
 
-// The remaining margin keeps a resting pointer inside the projected rim.
-// When the moon would fall outside, give its return button a separate slot.
-func (f orbitFrame) detached(origin orbitFrame) bool {
-	return math.Hypot(float64(f.x-origin.x), float64(f.y-origin.y)) > float64(f.d*.43-moonFrame/2)
-}
+// Reserve room for camera controls when the moon is docked at the top.
+const orbitToolInset core.Points = 60
 
 func previewFrame(size core.Size, origin orbitFrame) orbitFrame {
-	d := min(410, max(296, size.Height*.47))
-	dx, dy := d/2+148, d/2+68
-	f := orbitFrame{min(size.Width-dx, max(dx, origin.x)), min(size.Height-dy, max(dy, origin.y)), d}
-	if !f.detached(origin) {
-		return f
-	}
-	// Slide inward along the dominant edge. The camera and action docks
-	// extend up to 58 points beyond the rim on the vertical axis.
-	clear := func(center, start, gap core.Points) core.Points {
-		if center > start {
-			return max(center, start+gap)
-		}
-		return min(center, start-gap)
-	}
-	gap := d/2 + moonFrame/2 + 10
-	if math.Abs(float64(f.x-origin.x)) > math.Abs(float64(f.y-origin.y)) {
-		f.x = clear(f.x, origin.x, gap)
-	} else {
-		f.y = clear(f.y, origin.y, gap+58)
-	}
-	return f
+	d := min(328, size.Height*.6, size.Width*.37)
+	dx, dy := d/2+2, d/2+orbitToolInset
+	return orbitFrame{min(size.Width-dx, max(dx, origin.x)), min(size.Height-dy, max(dy, origin.y)), d}
 }
 
 func orbitAt(mode string, size core.Size, origin orbitFrame) orbitFrame {
@@ -150,7 +134,8 @@ func orbitAt(mode string, size core.Size, origin orbitFrame) orbitFrame {
 	case ambient:
 		return orbitFrame{w * .7, h * .443, min(w*.49, h-168, 904)}
 	default:
-		return orbitFrame{w * .704, h * .421, min(w*.488, h*.707, 1010)}
+		side := max(278, min(420, w*.26))
+		return orbitFrame{w / 2, (h - 70) / 2, min(w-2*side, h-202, 1010)}
 	}
 }
 
@@ -174,7 +159,31 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 		}
 		return o.mode.Get()
 	})
-	pose := core.NewSignal(cx, orbitAt(view.GetUntracked(), size, origin))
+	o.orbitFocus = newOrbitFocus(cx, o.State)
+	o.motion = &orbitMotion{
+		cx: cx, size: size, mode: view, origin: core.NewSignal(cx, origin),
+		pose:   core.NewSignal(cx, orbitAt(view.GetUntracked(), size, origin)),
+		moving: core.NewSignal(cx, false),
+	}
+	m := o.motion
+	cx.Effect(func() {
+		view.Get()
+		m.zoom = orbitZoom{}
+		o.choosePeek("")
+		o.rimFocus.Set("")
+	})
+	cx.Effect(func() {
+		view.Get()
+		o.menu.shown.Get()
+		m.cancelTap()
+	})
+	cx.Effect(func() {
+		if m.moving.Get() {
+			// Escape during a drag restores the previous position. The
+			// ordinary window-level Escape binding resumes after release.
+			cx.OnKey("escape", func() { m.moving.Set(false) })
+		}
+	})
 	near := core.NewSignal(cx, false)
 	var leave func() bool
 	hover := func(in bool) {
@@ -195,23 +204,26 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 	})
 	cx.Effect(func() {
 		id := view.Get()
-		next := orbitAt(id, size, origin)
+		if id == preview && m.moving.Get() {
+			return
+		}
+		next := orbitAt(id, size, m.origin.Get())
 		if id != ambient {
 			near.Set(false)
 		}
 		if id == ambient && !near.Get() {
 			next.d *= .61
 		}
-		start := pose.GetUntracked()
+		start := m.pose.GetUntracked()
 		if cx.Env().ReduceMotion() || next == start {
-			pose.Set(next)
+			m.pose.Set(next)
 			return
 		}
-		cx.Animate(390*time.Millisecond, core.EaseInOut, func(t float64) { pose.Set(start.between(next, t)) })
+		cx.Animate(390*time.Millisecond, core.EaseInOut, func(t float64) { m.pose.Set(start.between(next, t)) })
 	})
 	o.page = "list"
 	o.projection = core.NewSignal[*orbitProjection](cx, nil)
-	frameNow := func() orbitFrame { return origin.between(pose.Get(), core.EaseInOut.At(o.menu.progress.Get())) }
+	frameNow := o.currentOrbit
 	failed := core.NewSignal(cx, false)
 	var scene core.Node
 	if o.Orbit != nil {
@@ -236,20 +248,32 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 			if id == preview {
 				pointer = o.peekHover
 			}
-			sky := o.observatorySky(frame.d, id == replay, id != replay, o.enter, pointer)
+			enter := o.enter
+			if id == preview {
+				enter = o.choosePeek
+			}
+			sky := o.nativeOrbit(frame.d, id == replay, id != replay, enter, pointer)
 			body.Children = append(body.Children, o.movingOrbit(sky, frame, frameNow))
 		}
 		transition := intro(cx, 270*time.Millisecond)
 		var layer core.Node
 		if id == preview {
-			layer = o.peek(size, frame, origin)
+			// Reflow the columns once at release, never while crossing the
+			// midline. The retained dial and its hit regions keep the drag.
+			layer = core.Dynamic(func(cx *core.Scope) core.Node {
+				if m.moving.Get() {
+					return nil
+				}
+				at := m.origin.Get()
+				return o.peek(cx, size, previewFrame(size, at))
+			})
 		} else {
 			layer = o.workspace(size, id, frame, near, hover)
 		}
 		body.Children = append(body.Children, o.revealControls(layer, transition))
 		return body
 	}))
-	root.Children = append(root.Children, o.lunarHandoff(origin, frameNow))
+	root.Children = append(root.Children, o.lunarHandoff(frameNow))
 	return root
 }
 
@@ -272,10 +296,11 @@ func (o observatory) revealControls(layer core.Node, intro func() float64) core.
 
 // Keep the dial in place across the native window resize. It shares the
 // orbit's moving centre and fades through its core in both directions.
-func (o observatory) lunarHandoff(origin orbitFrame, now func() orbitFrame) core.Node {
+func (o observatory) lunarHandoff(now func() orbitFrame) core.Node {
 	return core.Show{When: func() bool {
 		return o.menu.progress.Get() < .38
 	}, Then: func(cx *core.Scope) core.Node {
+		origin := o.motion.origin.Get()
 		content := lunarDial(cx)
 		lift := func() float64 { return 0 }
 		if core.Untracked(cx, o.State).Page == preview {

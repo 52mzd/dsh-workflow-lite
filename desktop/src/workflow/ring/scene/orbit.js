@@ -1765,7 +1765,8 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         q.fillStyle =
           a.bad > 0.05 ? rgba('#ff4d5e', 0.6 + 0.4 * a.bad) : rgba(a.col, on ? 0.95 : 0.4)
         q.fillRect(-w / 2, y0, w * (on ? prog : 0), 4)
-        q.fillStyle = rgba(a.col, 0.9)
+        const tone = desktop?.engrave(q, w, k)
+        q.fillStyle = rgba(tone?.ink ?? a.col, 0.9)
         q.fillRect(-w / 2, -24, 3, 46)
         q.textBaseline = 'middle'
         q.textAlign = 'left'
@@ -1774,11 +1775,11 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         q.fillText(a.k, -w / 2 + 14, -10)
         const kw = q.measureText(a.k).width
         q.font = `600 21px ${CJK}`
-        q.fillStyle = on ? 'rgba(225,236,250,.8)' : 'rgba(225,236,250,.4)'
-        q.fillText(a.zh, -w / 2 + 24 + kw, -9, w - 32 - kw)
+        q.fillStyle = tone?.color ?? (on ? 'rgba(225,236,250,.8)' : 'rgba(225,236,250,.4)')
+        q.fillText(tone?.title ?? a.zh, -w / 2 + 24 + kw, -9, w - 32 - kw)
         q.font = `500 17px ${MONO}`
         q.fillStyle = 'rgba(200,220,240,.62)'
-        const st = a.label
+        const st = tone?.detail ?? a.label
         q.fillText(st, -w / 2 + 14, 13, w - 22)
         q.textAlign = 'right'
         for (let p = 0; p < Math.min(6, a.inbox.length); p++) {
@@ -2246,7 +2247,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     tip.style.top = clamp(y, 8, H - th - 8) + 'px'
   }
   // Orbit / free camera. Hit-test against the actual projected sector as well as the clusters.
-  function sectorAt(x, y) {
+  function sectorAt(x, y, inner = 2.3, outer = 2.63) {
     if (!glOK) return -1
     const ray = new THREE.Raycaster()
     ray.setFromCamera({ x: (x * 2) / W - 1, y: 1 - (y * 2) / H }, camera)
@@ -2255,7 +2256,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       new THREE.Plane(new THREE.Vector3(0, 0, 1), 0.04),
       new THREE.Vector3(),
     )
-    if (!pt || Math.hypot(pt.x, pt.y) < 2.3 || Math.hypot(pt.x, pt.y) > 2.63) return -1
+    if (!pt || Math.hypot(pt.x, pt.y) < inner || Math.hypot(pt.x, pt.y) > outer) return -1
     return sectorIndex(Math.atan2(pt.y, pt.x))
   }
   function hitNode(x, y) {
@@ -2581,6 +2582,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     chooseCamera,
     action,
     hitNode,
+    sectorAt,
     scanAt,
     clearPulses() {
       signals.length = 0

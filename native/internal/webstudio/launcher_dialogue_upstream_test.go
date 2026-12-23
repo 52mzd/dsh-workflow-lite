@@ -22,7 +22,7 @@ func TestLauncherDialogueThroughWorkflowHost(t *testing.T) {
 }
 
 func checkLauncherDialogueThroughWorkflowHost(t *testing.T, skin launcher.Skin) {
-	c, _, _, _ := dialogueHarness(t)
+	c, _, _, at := dialogueHarness(t)
 	w, l := c.window, c.window.monitor
 	s := l.state.GetUntracked()
 	s.Skin, s.CanDesktop = skin, true
@@ -37,6 +37,21 @@ func checkLauncherDialogueThroughWorkflowHost(t *testing.T, skin launcher.Skin) 
 	}
 	defer host.Close()
 	w.host = host
+	preview := func(p launcher.Project, i int, client, want string) {
+		t.Helper()
+		if skin != launcher.SkinDesktop {
+			return
+		}
+		read := w.previewVisit(w.cx, p, i)
+		c.WaitUntil(5*time.Second, func() bool { return !read().Loading })
+		d := read()
+		if d.Host != client || d.At != p.RecentAt[i] || len(d.Messages) != 1 || d.Messages[0].Text != want || l.dialogue.reader != nil {
+			t.Fatalf("%s preview %d: wrong or selected dialogue %+v", client, i, d)
+		}
+	}
+	dsh := s.Current()
+	dsh.Recent, dsh.RecentAt = dsh.Steps, []int64{at}
+	preview(dsh, 0, "dsh", "审查中")
 	check := func(host, command, arg string, round int, message string) {
 		t.Helper()
 		w.launcherAction(command, arg)
@@ -75,6 +90,8 @@ func checkLauncherDialogueThroughWorkflowHost(t *testing.T, skin launcher.Skin) 
 	active := r.read(t.Context())
 	active.Temporary, active.Host = true, "codex"
 	l.publish([]launcher.Project{active}, "", nil)
+	preview(active, 0, "codex", "reply 1")
+	preview(active, 2, "codex", "reply 3")
 	check("codex", "step", "2.2", 2, "reply 3")
 	check("codex", "round", "1", 1, "reply 1")
 	check("codex", "visit", "1", 1, "reply 2")

@@ -103,7 +103,11 @@ func (db *Service) task(ctx context.Context, scope Scope, req request) (any, err
 	if !ok || req.Root != "" && req.Root != s.Root || !db.allowed(ctx, scope, s) {
 		return nil, missing
 	}
-	return db.readSource(ctx, scope, s, req.Route == "task-docs", func(current snapshot) any {
+	view := snapshotView
+	if req.Route == "task-docs" {
+		view = documentsView
+	}
+	return db.readSource(ctx, scope, s, view, func(current snapshot) any {
 		switch req.Route {
 		case "workflow":
 			return current.canvas
@@ -115,9 +119,17 @@ func (db *Service) task(ctx context.Context, scope Scope, req request) (any, err
 	})
 }
 
+type sourceView uint8
+
+const (
+	snapshotView sourceView = iota
+	documentsView
+	monitorFilesView
+)
+
 // Callers supply a freshly authorized source. Check it again after reading
 // documents, projecting the workflow and resolving any requested messages.
-func (db *Service) readSource(ctx context.Context, scope Scope, s source, docs bool, render func(snapshot) any) (any, error) {
+func (db *Service) readSource(ctx context.Context, scope Scope, s source, view sourceView, render func(snapshot) any) (any, error) {
 	p := s.project
 	base := p.open()
 	if base == nil {
@@ -136,13 +148,18 @@ func (db *Service) readSource(ctx context.Context, scope Scope, s source, docs b
 	}
 	defer dir.Close()
 	var response any
-	if docs {
+	if view != snapshotView {
 		reader := documentReader{ctx: ctx, project: p.Path, entriesLeft: 8192, bytesLeft: 16 << 20}
-		var aliases map[string]bool
-		if !s.temporary && !e.Recreated {
-			aliases = recordAliases(entries, e.ID)
+		if view == monitorFilesView {
+			// Don't scan research, context or project session archives on each monitor poll.
+			response = reader.primaryDocs(dir)
+		} else {
+			var aliases map[string]bool
+			if !s.temporary && !e.Recreated {
+				aliases = recordAliases(entries, e.ID)
+			}
+			response = reader.taskDocs(base, dir, s.ID, aliases)
 		}
-		response = reader.taskDocs(base, dir, s.ID, aliases)
 		if reader.entriesLeft < 0 || reader.bytesLeft < 0 {
 			return nil, tooLarge
 		}

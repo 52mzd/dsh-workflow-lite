@@ -89,25 +89,17 @@ func TestOrbitSignalsRejectUncertainObservation(t *testing.T) {
 
 func TestOrbitLabelsStayInWorkArea(t *testing.T) {
 	for _, size := range []core.Size{{Width: 1120, Height: 640}, {Width: 1440, Height: 900}, {Width: 3440, Height: 1440}} {
-		for _, origin := range []orbitFrame{{32, 32, 60}, {size.Width - 32, 68, 60}, {32, size.Height - 74, 60}} {
-			for _, native := range []bool{true, false} {
-				for _, mode := range []string{preview, atlas} {
-					f := orbitAt(mode, size, origin)
-					count := 6
-					if mode == preview {
-						count = 4
-					}
-					for i := range count {
-						_, b := tagPosition(size, f, origin, i, count, mode == preview, native)
-						x, y := b.Origin.X, b.Origin.Y
-						end, bottom := x+b.Size.Width, y+b.Size.Height
-						if x < 0 || y < 0 || end > size.Width || bottom > size.Height {
-							t.Fatalf("off-screen label %+v on %v", b, size)
-						}
-						if mode == preview && origin.x > x-22 && origin.x < end+22 && origin.y > y-22 && origin.y < bottom+22 {
-							t.Fatalf("label %+v covers dial %+v", b, origin)
-						}
-					}
+		for _, origin := range []orbitFrame{{32, 32, 60}, {size.Width - 32, 68, 60}, {32, size.Height - 74, 60}, {size.Width / 2, size.Height / 2, 60}} {
+			peek := placePeek(size, previewFrame(size, origin), 6, 12, 11)
+			boxes := []core.Bounds{peek.list, peek.trail, peek.detail}
+			f := orbitAt(atlas, size, origin)
+			for i := range 6 {
+				_, b := tagPosition(size, f, i, 6)
+				boxes = append(boxes, b)
+			}
+			for _, b := range boxes {
+				if b.Origin.X < 0 || b.Origin.Y < 0 || b.Origin.X+b.Size.Width > size.Width || b.Origin.Y+b.Size.Height > size.Height || b.Size.Width <= 0 || b.Size.Height <= 0 {
+					t.Fatalf("off-screen label %+v on %v", b, size)
 				}
 			}
 		}

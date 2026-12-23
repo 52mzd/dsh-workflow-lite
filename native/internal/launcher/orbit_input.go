@@ -11,6 +11,7 @@ import (
 
 type orbitInput struct {
 	Type  string      `json:"type"`
+	Rev   int         `json:"rev,omitempty"`
 	X     core.Points `json:"x"`
 	Y     core.Points `json:"y"`
 	Delta float64     `json:"delta,omitempty"`
@@ -96,13 +97,13 @@ func projectedRegions(outline, points []orbitCoord) orbitRegions {
 	return regions
 }
 
-func orbitGestures(cx *core.Scope, d core.Points, bounds func() orbitRegions, hover func(bool), post func(orbitInput)) core.Node {
+func (o observatory) orbitGestures(cx *core.Scope, d core.Points, bounds func() orbitRegions, hover func(bool), post func(orbitInput)) core.Node {
 	layer := instrumentLayer()
 	// The same strip nodes stay mounted during a drag, even when the camera
 	// changes their geometry. Translate from the original contact point.
 	var start core.Point
-	var dragging, inside bool
-	var pinch float32
+	diameter := d
+	gesture := orbitGesture{o: o, hover: hover, leave: func() { post(orbitInput{Type: "leave"}) }}
 	bands := core.NewMemo(cx, bounds)
 	for i := range len(orbitRegions{}) {
 		send := func(kind string, pos core.Point) {
@@ -110,58 +111,38 @@ func orbitGestures(cx *core.Scope, d core.Points, bounds func() orbitRegions, ho
 			post(orbitInput{Type: kind, X: b.Origin.X + pos.X/d, Y: b.Origin.Y + pos.Y/d})
 		}
 		hit := core.View{
-			Label: "拖动旋转，滚轮缩放，点击星团查看详情", PointerEvents: core.PointerEventsBoxOnly,
+			Label: "拖动外圈旋转，拖动预览中心移动，滚轮缩放，双击切换预览与全桌面", PointerEvents: core.PointerEventsBoxOnly,
 			StyleFunc: func() core.Style {
 				b := bands.Get()[i]
 				return core.Style{Position: core.Absolute, Left: core.Pt(b.Origin.X * d), Top: core.Pt(b.Origin.Y * d), Width: core.Pt(b.Size.Width * d), Height: core.Pt(b.Size.Height * d), Cursor: core.CursorGrab}
 			},
-			OnMouseEnter: func(core.MouseEvent) { inside = true; hover(true) },
-			OnMouseLeave: func(core.MouseEvent) {
-				inside = false
-				if !dragging {
-					hover(false)
-					post(orbitInput{Type: "leave"})
-				}
-			},
 			OnMouseMove: func(e core.MouseEvent) {
-				if !dragging {
-					send("move", e.Position)
+				if !gesture.dragging && e.PressedButton == core.MouseButtonNone {
+					send("hover", e.Position)
 				}
 			},
 			OnPressDown: func(e core.PressEvent) {
 				origin := bands.GetUntracked()[i].Origin
 				start = core.Point{X: origin.X + e.Position.X/d, Y: origin.Y + e.Position.Y/d}
+				diameter = d
+				if o.motion != nil {
+					diameter = o.currentOrbit().d
+				}
 			},
 			OnPress:       func(e core.PressEvent) { send("click", e.Position) },
 			PanActivation: core.PanActivation{ActiveOffsetX: 3, ActiveOffsetY: 3},
 			OnPan: func(e core.PanEvent) {
 				if e.Phase == core.GestureBegan {
-					dragging = true
-					hover(true)
 					post(orbitInput{Type: "down", X: start.X, Y: start.Y})
 				}
-				event := orbitInput{Type: "move", X: start.X + e.Translation.X/d, Y: start.Y + e.Translation.Y/d}
+				event := orbitInput{Type: "move", X: start.X + e.Translation.X/diameter, Y: start.Y + e.Translation.Y/diameter}
 				if e.Phase == core.GestureEnded || e.Phase == core.GestureCancelled {
-					dragging = false
 					event.Type = "up"
 				}
 				post(event)
-				if !dragging && !inside {
-					hover(false)
-					post(orbitInput{Type: "leave"})
-				}
-			},
-			OnWheel: func(e core.WheelEvent) { post(orbitInput{Type: "wheel", Delta: -float64(e.Delta.Y)}) },
-			OnPinch: func(e core.GestureEvent) {
-				if e.Phase == core.GestureBegan {
-					pinch = 1
-				}
-				if e.Value > 0 && pinch > 0 {
-					post(orbitInput{Type: "wheel", Delta: 640 * math.Log(float64(pinch/e.Value))})
-					pinch = e.Value
-				}
 			},
 		}
+		gesture.bind(&hit, func(delta float64) { post(orbitInput{Type: "wheel", Delta: delta}) })
 		if i == stellarBandCount/2 {
 			hit.TestID = "launcher-stellar-field"
 		} else {
@@ -176,7 +157,13 @@ func orbitGestures(cx *core.Scope, d core.Points, bounds func() orbitRegions, ho
 func (o observatory) orbitControls(cx *core.Scope, mode func() string, size core.Size, paused *core.Signal[bool], hover func(bool), post func(orbitInput)) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		id := mode()
-		command := func(what string) func() { return func() { post(orbitInput{Type: what}) } }
+		command := func(what string) func() {
+			return func() {
+				o.motion.zoom = orbitZoom{}
+				o.motion.cancelTap()
+				post(orbitInput{Type: what})
+			}
+		}
 		reset := o.button("stellar-reset", "复位星环视角", command("reset"), glyph(lucide.RotateCcw, 16, o.ink))
 		camera := o.button("stellar-camera", "切换视角", command("camera"), glyph(lucide.Orbit, 17, o.tint))
 		pause := core.Dynamic(func(*core.Scope) core.Node {
@@ -198,13 +185,13 @@ func (o observatory) orbitControls(cx *core.Scope, mode func() string, size core
 		dock.OnMouseEnter = func(core.MouseEvent) { hover(true) }
 		dock.OnMouseLeave = func(core.MouseEvent) { hover(false) }
 		if id == preview {
-			f := orbitAt(id, size, o.origin(size))
+			if o.motion.moving.Get() {
+				return nil
+			}
+			f := previewFrame(size, o.motion.origin.Get())
 			return place(dock, f.x-64, f.y-f.d/2-54, 128, 44)
 		}
 		margin := min(90, size.Width*.038)
-		if id == replay {
-			margin = min(106, size.Width*.06)
-		}
 		return place(dock, size.Width-margin-356, 20, 128, 44)
 	})
 }
