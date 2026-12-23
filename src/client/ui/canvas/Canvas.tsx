@@ -35,7 +35,6 @@ import type { MemoryEntry } from '../../../shared/memoryLib.ts'
 import { idKey } from '../../../shared/model.ts'
 import { memoryOf } from '../../../shared/presets.ts'
 import { outputResource, resourceGraph } from '../../../shared/resources.ts'
-import type { NodeStatus } from '../../../shared/runState.ts'
 import type {
   Point,
   ResourceView,
@@ -44,6 +43,7 @@ import type {
   WorkflowDocument,
   WorkflowEntry,
 } from '../../../shared/types.ts'
+import type { GraphNodeProgress } from '../../../shared/wire/graph.ts'
 import type { HostAgentsResponse } from '../../../shared/wire/host.ts'
 import { useStable } from '../../app/useStable.ts'
 import { rememberViewport } from '../../app/viewport.ts'
@@ -175,9 +175,7 @@ export interface RunDecor {
   onStatus?(id: string, anchor: Element): void
 }
 
-export interface RunNodeDecor {
-  status: NodeStatus
-  round: number
+export interface RunNodeDecor extends GraphNodeProgress {
   edited: boolean
   mark?: RunMark | undefined
 }

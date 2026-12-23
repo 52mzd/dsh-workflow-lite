@@ -21,8 +21,9 @@ type Project struct {
 	Current               string // Step ID
 	Steps                 []Step
 	Edges                 []Edge
-	Recent                []Step  // chronological observations, may contain repeats
-	RecentAt              []int64 // aligned millisecond timestamps of actual visits
+	Diagram               *Diagram // optional read-only Workflow Lite geometry
+	Recent                []Step   // chronological observations, may contain repeats
+	RecentAt              []int64  // aligned millisecond timestamps of actual visits
 }
 
 type Step struct {
@@ -99,11 +100,12 @@ type View struct {
 	Documents    func(*core.Scope, Project) func() []TaskDocument
 	PreviewVisit func(*core.Scope, Project, int) func() Dialogue
 	// Orbit is an optional, dedicated local renderer. No studio RPC is attached.
-	Orbit func(*core.Scope) core.WebView
-	State func() State
-	Act   Action
-	Drag  func(core.Node) core.Node
-	Drop  func([]string)
+	Orbit  func(*core.Scope) core.WebView
+	Canvas func(*core.Scope) core.WebView
+	State  func() State
+	Act    Action
+	Drag   func(core.Node) core.Node
+	Drop   func([]string)
 
 	placement *placement
 	hover     *hoverMenu

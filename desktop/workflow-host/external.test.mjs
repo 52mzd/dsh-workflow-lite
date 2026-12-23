@@ -708,6 +708,111 @@ test('private launcher observes two roots, preserves real review order and canno
     assert.deepEqual(events, [])
   }))
 
+test('launcher diagram follows only verified step links and keeps review paths separate', () =>
+  fixture(async ({ root, request, rpc, events, dir }) => {
+    const row = task(root)
+    row.id = 'private-session'
+    for (const file of ['prd', 'design', 'implement', 'review'])
+      writeFileSync(join(root, ref, file + '.md'), 'private-document')
+    const read = (args = {}) =>
+      request({
+        method: 'launcher',
+        sessions: [row],
+        args: { ref, generation: row.external.generation, ...args },
+      })
+    assert.deepEqual(await read({ diagram: true }), { steps: [], edges: [], recent: [] })
+    const at = Date.now()
+    row.external.calls = [call('2.1', at)]
+    const pending = await read({ diagram: true })
+    assert.deepEqual(pending.edges, [{ from: '2.1', to: '2.2', taken: false }])
+    assert.ok(pending.diagram.wires[0].length > 0)
+    assert.equal(pending.diagram.wires[0].samples, undefined)
+
+    row.external.calls.push(call('2.2', at + 10), call('2.3', at + 20), call('2.2', at + 30))
+    const original = await read()
+    assert.ok(!('diagram' in original))
+    for (const diagram of [false, 1, 'true']) assert.deepEqual(await read({ diagram }), original)
+    const { diagram, ...rest } = await read({ diagram: true })
+    assert.deepEqual(rest, original)
+    assert.deepEqual(await read({ ring: true, diagram: true }), await read({ ring: true }))
+    assert.equal(diagram.width, 438)
+    assert.equal(diagram.height, 440)
+    assert.deepEqual(
+      diagram.boxes,
+      original.steps.map(({ id }, i) => ({ id, x: 50, y: 12 + 165 * i, w: 310, h: 86 })),
+    )
+    const { wires } = diagram
+    assert.deepEqual(
+      wires.map(({ from, to }) => [from, to]),
+      original.edges.map(({ from, to }) => [from, to]),
+    )
+    assert.deepEqual(
+      wires.map((wire) => wire.when),
+      [undefined, 'fail', 'pass'],
+    )
+    assert.notEqual(wires[1].labelX, wires[2].labelX)
+    assert.notEqual(wires[1].labelY, wires[2].labelY)
+    const y = (id) => diagram.boxes.find((box) => box.id === id).y + 43
+    for (const { path, from, to, length, samples } of wires) {
+      assert.ok(path.startsWith('M 360 ' + y(from) + ' ') && path.includes(' Q '))
+      assert.ok(path.endsWith(' L 42 ' + y(to)))
+      assert.ok(length > 600)
+      assert.equal(samples.length, 72)
+      assert.deepEqual(samples[0].slice(0, 2), [360, y(from)])
+      assert.deepEqual(samples.at(-1).slice(0, 2), [42, y(to)])
+      assert.ok(samples.every((point) => point.length === 3 && point.every(Number.isFinite)))
+      assert.ok(samples.some(([, , angle]) => Math.abs(angle) > 3))
+    }
+    const json = JSON.stringify(diagram)
+    assert.ok(!json.includes(root))
+    assert.doesNotMatch(
+      json,
+      /private-|task-|\.specrune|\.md|specrune context|Work|审查|修复|prompt|description|generation/u,
+    )
+    assert.deepEqual((await rpc('run/list')).instances, [])
+    assert.deepEqual(readdirSync(dir('data/projections')), [])
+    assert.deepEqual(events, [])
+  }))
+
+test('large launcher tasks keep review links and rounds without sampling routes', () =>
+  fixture(async ({ root, request }) => {
+    const row = task(root)
+    const rest = Array.from({ length: 62 }, (_, i) => '9.' + (i + 1))
+    const ids = ['2.1', '2.2', '2.3', ...rest]
+    writeFileSync(
+      join(root, '.specrune', 'workflow.md'),
+      ids.map((id) => '#### ' + id + ' Work').join('\n'),
+    )
+    const at = Date.now()
+    row.external.calls = ['2.1', '2.2', '2.3', '2.2', ...rest].map((id, i) => call(id, at + i))
+    const read = (diagram) =>
+      request({ method: 'launcher', sessions: [row], args: { ...row.external, diagram } })
+    const { diagram, ...graph } = await read(true)
+    assert.deepEqual(
+      graph.steps.map(({ id }) => id),
+      ids,
+    )
+    assert.deepEqual(graph, await read(false))
+    assert.ok(diagram, 'missing display metadata for a 65-step graph')
+    assert.deepEqual(Object.keys(diagram).sort(), ['rounds', 'wires'])
+    assert.deepEqual(Object.keys(diagram.rounds), ids)
+    assert.deepEqual(
+      diagram.wires.map(({ from, to }) => ({ from, to })),
+      graph.edges.map(({ from, to }) => ({ from, to })),
+    )
+    assert.deepEqual(
+      diagram.wires.filter((wire) => wire.when),
+      [
+        { from: '2.2', to: '2.3', when: 'fail' },
+        { from: '2.3', to: '2.2', when: 'pass' },
+        { from: '2.3', to: '9.1', when: 'fail' },
+      ],
+    )
+    assert.doesNotMatch(JSON.stringify(diagram), /samples|path|length|Work|prompt|command/u)
+    row.external.calls.pop()
+    assert.equal((await read(true)).diagram.boxes.length, 64)
+  }))
+
 const implement = (at) => ({ tool: 'specrune_implement', at })
 const check = (at) => ({ tool: 'specrune_check', at })
 

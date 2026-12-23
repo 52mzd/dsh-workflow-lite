@@ -31,32 +31,32 @@ func (o observatory) beacon(tone core.Color) core.View {
 	}}
 }
 
-// The whole masthead is the project picker. The replay view keeps the
-// breadcrumb compact so there is room for the larger task heading below.
+// The replay breadcrumb belongs to the left folio, including when the
+// current conversation has not bound a task yet.
 func (o observatory) masthead(mode string, w core.Points) core.Node {
+	if mode == replay {
+		title := o.lettering("SPECRUNE RING", 12, ui.Semibold, o.ink)
+		title.Style.LetterSpacingEm = .13
+		note := o.lettering("", 12, ui.Medium, o.muted)
+		note.ContentFunc = func() string {
+			s := o.State()
+			if s.Notice != "" {
+				return s.Notice
+			}
+			if p := s.Current(); canPreview(p) && s.Page != "directory" {
+				return activityLabel(p, statusLabel(p), "")
+			}
+			return ""
+		}
+		return core.Box("h-[40px] flex-row items-center pl-[10px] gap-[10px]", glyph(lucide.Orbit, 17, o.ink), title, note)
+	}
 	meta := o.lettering("", 13, ui.Medium, o.muted)
 	meta.ContentFunc = func() string {
 		s := o.State()
 		if s.Notice != "" {
 			return s.Notice
 		}
-		if mode == replay && s.Current().Root != "" {
-			return o.names.Get()[s.Current().Root]
-		}
 		return fmt.Sprintf("正在观测  %02d  个项目", len(s.Projects))
-	}
-	if mode == replay {
-		return core.Dynamic(func(*core.Scope) core.Node {
-			if o.menu.shown.Get() == "directory" {
-				title := o.lettering("SPECRUNE RING", 12, ui.Semibold, o.ink)
-				title.Style.LetterSpacingEm = .13
-				return core.Box("h-[40px] flex-row items-center pl-[10px] gap-[10px]", glyph(lucide.Orbit, 17, o.ink), title)
-			}
-			b := o.button("directory", "所有项目", o.command("directory"), glyph(lucide.ArrowLeft, 16, o.ink), o.lettering("所有项目", 14, ui.Semibold, o.ink), o.lettering(" / ", 13, ui.Medium, o.muted), meta)
-			b.Class = "h-[40px] px-[10px] rounded-[12px]"
-			b.Style.JustifyContent = core.JustifyStart
-			return core.Box("flex-row min-w-0", b)
-		})
 	}
 	fs := min(33, w*.0205)
 	brand := o.lettering("SPECRUNE", fs, 300, o.ink)

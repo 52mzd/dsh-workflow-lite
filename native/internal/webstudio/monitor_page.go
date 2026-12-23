@@ -39,3 +39,16 @@ func monitorPage(cx *core.Scope, path string) func(*core.Scope) core.WebView {
 		}
 	}
 }
+
+// The canvas reuses the monitor's sandbox. The fragment only selects the
+// bundled read-only renderer; it carries no project or session information.
+func monitorCanvas(orbit func(*core.Scope) core.WebView) func(*core.Scope) core.WebView {
+	if orbit == nil {
+		return nil
+	}
+	return func(cx *core.Scope) core.WebView {
+		v := orbit(cx)
+		v.Source = core.WebSrc(web.StartPage + "#canvas")
+		return v
+	}
+}

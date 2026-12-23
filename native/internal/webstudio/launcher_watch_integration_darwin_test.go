@@ -134,6 +134,17 @@ func TestLauncherWatchHeadlessCodexAndDSH(t *testing.T) {
 	appendLog(codexFile, codexStep(codex, "2.2", 2)+codexStep(codex, "2.3", 3)+codexStep(codex, "2.2", 4))
 	appendLog(dshFile, dshStep("2.3"))
 	updated := workflow("2.2", "2.3")
+	for _, p := range updated {
+		if p.Diagram == nil || len(p.Diagram.Boxes) != len(p.Steps) || len(p.Diagram.Wires) != len(p.Edges) {
+			t.Fatalf("%s lost its Workflow Lite diagram", p.Host)
+		}
+		for i, e := range p.Edges {
+			wire := p.Diagram.Wires[i]
+			if wire.From != e.From || wire.To != e.To || wire.Path == "" || e.Taken && !wire.OrderOnly && len(wire.Samples) < 2 {
+				t.Fatalf("%s missing geometry for %s -> %s", p.Host, e.From, e.To)
+			}
+		}
+	}
 	var recent []string
 	for _, step := range updated[0].Recent {
 		recent = append(recent, step.ID)

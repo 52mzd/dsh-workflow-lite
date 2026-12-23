@@ -43,7 +43,9 @@ func TestPeekTransientFocusIsIndependentOfSelection(t *testing.T) {
 					t.Fatal("wrong project")
 				}
 				read = i
-				return func() Dialogue { return Dialogue{Messages: []DialogueMessage{{Text: "private dialogue"}}} }
+				return func() Dialogue {
+					return Dialogue{StepID: project.Recent[i].ID, At: project.RecentAt[i], Messages: []DialogueMessage{{Text: "private dialogue"}}}
+				}
 			}}.Content(cx)
 	}, nsgotest.Size(1440, 900), nsgotest.ManualFrames())
 	const surface = "id:launcher-orbit-surface"
@@ -63,7 +65,7 @@ func TestPeekTransientFocusIsIndependentOfSelection(t *testing.T) {
 	app.Hover("id:launcher-peek-visit-1")
 	app.Advance(120 * time.Millisecond)
 	check(1, 2)
-	if read != 1 || !app.Exists("id:launcher-peek-open") {
+	if read != 1 || !app.Exists("id:launcher-peek-open") || !app.Exists("text:private dialogue") {
 		t.Fatalf("wrong visit %d", read)
 	}
 	app.HoverOut()

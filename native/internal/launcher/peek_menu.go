@@ -15,15 +15,15 @@ import (
 )
 
 func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Node {
-	// A session log can grow without a step change. Keep hover timers, scroll
-	// positions and the open message subscription intact on those ticks.
+	// A session log can grow without a step change. Keep hover timers and
+	// scroll positions intact on those ticks.
 	rows := core.NewMemoFunc(cx, func() []Project { return o.State().Projects }, func(a, b []Project) bool {
 		return slices.EqualFunc(a, b, func(a, b Project) bool {
 			a.Updated, b.Updated = 0, 0
 			return reflect.DeepEqual(a, b)
 		})
 	})
-	return core.Dynamic(func(cx *core.Scope) core.Node {
+	menu := core.Dynamic(func(cx *core.Scope) core.Node {
 		projects := rows.Get()
 		layout := placePeek(size, f, len(projects), 0, 0)
 		list := core.Box("flex-1 min-h-0", o.peekHeader(len(projects)))
@@ -51,6 +51,7 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 		})
 		return instrumentLayer(insidePeek(list, layout.list), children)
 	})
+	return instrumentLayer(menu, o.peekDetail(cx, size, f))
 }
 
 func (o observatory) peekHeader(count int) core.View {
@@ -188,31 +189,107 @@ func (o observatory) peekTrail(cx *core.Scope, size core.Size, f orbitFrame, cou
 		scroll.Children = append(scroll.Children, b)
 	}
 	trail.Children = append(trail.Children, scroll)
-	detail := core.Dynamic(func(cx *core.Scope) core.Node {
-		selected := o.peekVisit.Get()
-		k := slices.IndexFunc(visits, func(v orbitVisit) bool { return sourceOf(p, v) == selected })
-		if k < 0 {
-			return nil
-		}
-		visit := visits[k]
-		box := placePeek(size, f, count, n, k).detail
-		return o.peekColumn(cx, o.peekDialogue(cx, p, visit), box)
-	})
-	return instrumentLayer(o.peekColumn(cx, trail, layout.trail), detail)
+	return o.peekColumn(cx, trail, layout.trail)
 }
 
-func (o observatory) peekDialogue(cx *core.Scope, p Project, v orbitVisit) core.View {
+type peekSelection struct {
+	source visitSource
+	tied   bool
+}
+
+type peekMatch struct {
+	peekSelection
+	project Project
+	visit   orbitVisit
+	box     core.Bounds
+}
+
+// Resolve against the current trail, even when new evidence shifts the row.
+func (o observatory) matchPeek(size core.Size, f orbitFrame) peekMatch {
+	src := o.peekVisit.Get()
+	if src.root == "" || src.root != o.peekChoice.Get() {
+		return peekMatch{}
+	}
+	s := o.State()
+	if s.Page != preview || s.displaySkin() != SkinDesktop || s.RegisteredOnly && src.temporary {
+		return peekMatch{}
+	}
+	i := slices.IndexFunc(s.Projects, func(p Project) bool { return p.Root == src.root })
+	if i < 0 {
+		return peekMatch{}
+	}
+	p := s.Projects[i]
+	visits := activityVisits([]Project{p})
+	slices.SortStableFunc(visits, func(a, b orbitVisit) int { return a.position - b.position })
+	var found peekMatch
+	for k, v := range visits {
+		if sourceOf(p, v) != src {
+			continue
+		}
+		if found.source == src {
+			found.tied = true
+			break
+		}
+		found = peekMatch{peekSelection{source: src}, p, v, placePeek(size, f, len(s.Projects), len(visits), k).detail}
+	}
+	return found
+}
+
+// The menu and its layout can change faster than a cold session read. Let
+// the exact visit own that read, independently of the project and trail rows.
+func (o observatory) peekDetail(cx *core.Scope, size core.Size, f orbitFrame) core.Node {
+	current := core.NewMemoFunc(cx, func() peekMatch { return o.matchPeek(size, f) }, func(a, b peekMatch) bool {
+		return a.peekSelection == b.peekSelection && a.box == b.box && a.visit == b.visit &&
+			(a.source.root == "" || a.project.Recent[a.visit.position] == b.project.Recent[b.visit.position])
+	})
+	selected := core.NewMemo(cx, func() peekSelection { return current.Get().peekSelection })
+	task := core.NewMemo(cx, func() peekSelection {
+		key := selected.Get()
+		key.source.step, key.source.at = "", 0
+		return key
+	})
+	return core.Dynamic(func(owner *core.Scope) core.Node {
+		if task.Get().source.root == "" {
+			return nil
+		}
+		// Only the incremental log reader belongs to the task. The running
+		// Dynamic owns cancellation, timers and messages for a single visit.
+		return core.Dynamic(func(*core.Scope) core.Node {
+			key := selected.Get()
+			var read func() Dialogue
+			if key.tied {
+				read = func() Dialogue {
+					return Dialogue{Issue: "同一时刻有多条执行记录，请从步骤中选择轮次。"}
+				}
+			} else if o.PreviewVisit != nil {
+				d := current.GetUntracked()
+				read = o.PreviewVisit(owner, d.project, d.visit.position)
+			}
+			return core.Dynamic(func(cx *core.Scope) core.Node {
+				d := current.Get()
+				if d.peekSelection != key {
+					return nil
+				}
+				return o.peekColumn(cx, o.peekDialogue(d.project, d.visit, read), d.box)
+			})
+		})
+	})
+}
+
+func (o observatory) peekDialogue(p Project, v orbitVisit, read func() Dialogue) core.View {
 	step := p.Recent[v.position]
 	header := o.peekTitle(step.ID+" "+stepTitle(step), visitTime(p, v.position))
 	b := o.button("peek-open", "查看对话", func() { o.openVisit(p, v) }, o.lettering("查看对话", 12, ui.Medium, o.tint), glyph(lucide.ArrowUpRight, 13, o.tint))
 	b.Class = "h-[30px] flex-row items-center"
 	b.Style.JustifyContent = core.JustifyStart
-	read := func() Dialogue { return Dialogue{} }
-	if o.PreviewVisit != nil {
-		read = o.PreviewVisit(cx, p, v.position)
+	if read == nil {
+		read = func() Dialogue { return Dialogue{} }
 	}
 	messages := core.Dynamic(func(*core.Scope) core.Node {
 		d := read()
+		if len(d.Messages) > 0 && (d.StepID != step.ID || d.At != v.at) {
+			d = Dialogue{Issue: "该轮执行记录已变化，请重新选择。"}
+		}
 		thread := core.Box("gap-[6px] pt-[6px]")
 		for _, msg := range d.Messages[max(0, len(d.Messages)-2):] {
 			role := activityLabel(Project{Host: d.Host}, "", "")

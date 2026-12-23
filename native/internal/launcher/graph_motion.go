@@ -4,6 +4,7 @@ package launcher
 
 import (
 	"math"
+	"reflect"
 	"slices"
 	"time"
 
@@ -20,7 +21,7 @@ func workflowView(read func() Project, render func(Project) core.Node) core.Node
 				a.Host == b.Host && a.Managed == b.Managed && a.JobID == b.JobID &&
 				a.Status == b.Status && a.Paused == b.Paused && a.Temporary == b.Temporary && a.Current == b.Current && a.Task == b.Task && a.Issue == b.Issue &&
 				slices.Equal(a.Steps, b.Steps) && slices.Equal(a.Recent, b.Recent) &&
-				slices.Equal(a.RecentAt, b.RecentAt) && slices.Equal(a.Edges, b.Edges)
+				slices.Equal(a.RecentAt, b.RecentAt) && slices.Equal(a.Edges, b.Edges) && reflect.DeepEqual(a.Diagram, b.Diagram)
 		})
 		return core.Dynamic(func(*core.Scope) core.Node { return render(project.Get()) })
 	})

@@ -34,6 +34,7 @@ import type { HostAgentsResponse } from '../../../shared/wire/host.ts'
 import type { T } from '../../i18n.ts'
 import type { Viewbox } from '../../model/cull.ts'
 import { executorTip } from '../../model/executorTip.ts'
+import { isLiveEdge } from '../../model/liveEdge.ts'
 import { type McpStatusView, mcpItemView } from '../../model/mcpStatus.ts'
 import { cullShowLayout, type ShowCullPins } from '../../model/showCull.ts'
 import { markParts } from '../../model/showLanes.ts'
@@ -226,9 +227,9 @@ const Scene = memo(function Scene(
     line.id === props.peekLine ||
     (hover.step !== null && (line.source === hover.step || line.target === hover.step))
   /** 线活起来（描粗、光晕、光带）：亮着的，或实例里通往正在执行的步骤（走过的）。 */
-  const lineActive = (line: ShowLine): boolean =>
+  const lineActive = (line: ShowLine, allowImplicit = true): boolean =>
     lineLit(line) ||
-    (run?.taken.has(line.id) === true && run.nodes[line.target]?.status === 'running')
+    (run?.taken.has(line.id) === true && isLiveEdge(line.id, run.nodes[line.target], allowImplicit))
   /** 接出去的、跟着自己颜色的线描粗了的步骤：序号角片的底边跟着线的下沿往下挪。 */
   const outLit = new Set(
     layout.lines
@@ -447,7 +448,7 @@ const Scene = memo(function Scene(
         ))}
       </svg>
 
-      {/* 光带：线活起来才借槽位（断开画的线补上中段以后才跑）；只管先后的线不跑（什么都不交）。 */}
+      {/* 换排回环只在悬停、打开短卡或已确认本次来线时跑光带。只管先后的线不跑。 */}
       <div ref={setStreakLayer} className={css.streakLayer} />
       <LabelLayer.Provider value={streakLayer}>
         {visible.lines.map((line) => (
@@ -455,7 +456,7 @@ const Scene = memo(function Scene(
             key={`streak-${line.id}`}
             path={line.path}
             color={paintOf(line).color}
-            active={!line.orderOnly && lineActive(line) && (line.cut === null || lineLit(line))}
+            active={!line.orderOnly && lineActive(line, line.cut === null)}
           />
         ))}
       </LabelLayer.Provider>

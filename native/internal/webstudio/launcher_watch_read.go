@@ -117,7 +117,7 @@ func (r *launcherReader) read(ctx context.Context) launcher.Project {
 	if r.entry == entry && r.guideStamp.Equal(guide.ModTime()) && time.Now().Before(r.refresh) && reflect.DeepEqual(r.rows, sessions) {
 		return r.last
 	}
-	args, _ := json.Marshal(map[string]string{"ref": entry.Ref, "generation": entry.Generation})
+	args, _ := json.Marshal(map[string]any{"ref": entry.Ref, "generation": entry.Generation, "diagram": true})
 	request, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	raw, err := r.host.Call(request, upstream.Request{
@@ -129,6 +129,7 @@ func (r *launcherReader) read(ctx context.Context) launcher.Project {
 		Steps, Recent []launcher.Step
 		RecentAt      []int64
 		Edges         []launcher.Edge
+		Diagram       *launcher.Diagram
 	}
 	if err != nil || json.Unmarshal(raw, &graph) != nil || graph.Steps == nil {
 		return r.offline("工作流服务不可用")
@@ -140,6 +141,7 @@ func (r *launcherReader) read(ctx context.Context) launcher.Project {
 		Root: r.root, Name: filepath.Base(r.root), Task: entry.Title, Ref: entry.Ref, Generation: entry.Generation,
 		Updated: max(entry.Updated, graph.Updated), Status: "active",
 		Current: graph.Current, Steps: graph.Steps, Edges: graph.Edges, Recent: graph.Recent, RecentAt: graph.RecentAt,
+		Diagram: graph.Diagram,
 	}
 	r.entry, r.guideStamp, r.rows = entry, guide.ModTime(), sessions
 	r.refresh = time.Now().Add(30 * time.Second)

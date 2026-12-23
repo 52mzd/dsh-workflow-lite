@@ -40,6 +40,9 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 		if page == "directory" {
 			return o.directory(cx, size, f, margin)
 		}
+		if id == replay && page == "graph" && o.Canvas != nil {
+			return o.expandedCanvas(cx, size)
+		}
 		if id == replay && (page == "list" || page == "dialogue") {
 			return nil
 		}

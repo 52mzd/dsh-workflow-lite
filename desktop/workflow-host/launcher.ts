@@ -1,6 +1,7 @@
 // Private, read-only desktop request. Never replace the workbench registry or
 // populate the instance index that owns controls, triggers and editor state.
 import { join } from 'node:path'
+import { isStep } from '../../src/shared/model.ts'
 import { takenEdges } from '../../src/shared/runState.ts'
 import { readProjection } from '../../src/sources/specrune/cache.ts'
 import { artifactEvidence } from '../../src/sources/specrune/graph.ts'
@@ -12,6 +13,7 @@ import {
   observedProgress,
   taskHistory,
 } from './follow.ts'
+import { launcherDiagram } from './launcherDiagram.ts'
 import { recentEvents } from './launcherVisits.ts'
 import { reviewEdges } from './reviewLoop.ts'
 import { previewProgress, ringCanvas } from './ring/canvas.ts'
@@ -32,8 +34,9 @@ export async function launcherGraph(
   dataDir: string,
   ref: string,
   generation: string,
-  ring?: { live: boolean },
+  options: { ring?: { live: boolean }; diagram?: boolean },
 ) {
+  const { ring } = options
   const observer = new Workspaces()
   observer.update({
     roots: input.root && input.roots?.includes(input.root) ? [input.root] : [],
@@ -95,11 +98,24 @@ export async function launcherGraph(
     }),
   }))
   const byId = new Map(steps.map((step) => [step.id, step]))
-  const edges = document.edges.flatMap(({ id, source, target, data }) =>
-    byId.has(source) && byId.has(target)
-      ? [{ from: source, to: target, taken: taken.has(id), ...(ring && { when: data?.when }) }]
-      : [],
-  )
+  const links = document.edges.filter(({ source, target }) => byId.has(source) && byId.has(target))
+  const edges = links.map(({ id, source, target, data }) => ({
+    from: source,
+    to: target,
+    taken: taken.has(id),
+    ...(ring && { when: data?.when }),
+  }))
+  const diagram =
+    !ring &&
+    options.diagram &&
+    launcherDiagram(
+      {
+        nodes: document.nodes.filter((node) => isStep(node) && byId.has(node.id)),
+        edges: links,
+        viewport: document.viewport,
+      },
+      taken,
+    )
   // Preserve the original occurrence time through filtering and the bounded
   // trail. A review may appear several times with the same step ID.
   const recent = recentEvents(progress.recent).flatMap(({ id, at }) => {
@@ -118,6 +134,12 @@ export async function launcherGraph(
     recentAt: recent.map(({ at }) => at),
     ...timeline,
     ...(canvas && { canvas }),
+    ...(diagram && {
+      diagram: {
+        ...diagram,
+        rounds: Object.fromEntries(steps.map(({ id }) => [id, state.nodes[id]?.round ?? 0])),
+      },
+    }),
     current: ambiguous ? undefined : steps.find((step) => step.status === 'running')?.id,
     host: progress.host,
     updated: progress.latest?.at,

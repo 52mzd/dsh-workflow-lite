@@ -3,6 +3,7 @@
   "compilerOptions": {
     "types": ["node"],
     "paths": {
+      "@xyflow/react": ["./node_modules/@xyflow/react"],
       "fflate": ["./node_modules/fflate"],
       "elkjs/*": ["./node_modules/elkjs/*"],
       "pathe": ["./node_modules/pathe"],

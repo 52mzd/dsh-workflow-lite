@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -58,33 +59,58 @@ func (o observatory) headline(p Project, size core.Size) core.Node {
 
 type flowCursor struct{ from, to string }
 
-// The host clears Current between actions. A deliberate visit selection
-// takes priority over the latest real arrival, including repeated reviews.
-func flowPosition(p Project, d Dialogue) flowCursor {
-	id, pos := focusStep(p).ID, len(p.Recent)-1
-	if d.StepID != "" {
-		id, pos = d.StepID, -1
-		if d.At > 0 && len(p.RecentAt) == len(p.Recent) {
-			for i, at := range p.RecentAt {
-				if at == d.At && p.Recent[i].ID == id {
-					if pos >= 0 {
-						return flowCursor{to: id}
-					}
-					pos = i
-				}
-			}
+type flowSelection struct {
+	flowCursor
+	position int
+	at       int64
+}
+
+// The host clears Current between actions. Keep the last observed arrival
+// unless the user picked an exact visit, including a return to a review.
+func selectedFlow(p Project, d Dialogue) flowSelection {
+	id, at := d.StepID, d.At
+	if id == "" {
+		id = focusStep(p).ID
+	}
+	s := flowSelection{flowCursor: flowCursor{to: id}, position: -1}
+	pos := -1
+	if d.StepID == "" {
+		last := len(p.Recent) - 1
+		if last < 0 || p.Recent[last].ID != id {
+			return s
+		}
+		if len(p.RecentAt) == 0 {
+			pos = last // Older hosts supply only the ordered live trail.
+		} else if len(p.RecentAt) == len(p.Recent) {
+			at = p.RecentAt[last]
 		}
 	}
-	if pos > 0 && p.Recent[pos].ID == id {
-		return flowCursor{p.Recent[pos-1].ID, id}
+	if at > 0 && len(p.RecentAt) == len(p.Recent) {
+		for i, t := range p.RecentAt {
+			if t == at && p.Recent[i].ID == id {
+				if pos >= 0 {
+					return s
+				}
+				pos = i
+			}
+		}
+		if pos >= 0 {
+			s.at = at
+		}
 	}
-	return flowCursor{to: id}
+	s.position = pos
+	if pos > 0 {
+		s.from = p.Recent[pos-1].ID
+	}
+	return s
 }
+
+func flowPosition(p Project, d Dialogue) flowCursor { return selectedFlow(p, d).flowCursor }
 
 // Both the project index and the reader flank the same disc. Clamp the gap
 // on ultrawide displays so the two columns still read as part of the ring.
 func folioBounds(size core.Size, f orbitFrame, margin core.Points) (left, right, top, width, height core.Points) {
-	width = min(334, f.x-f.d/2-margin-26)
+	width = min(max(218, size.Width*.181), 328, f.x-f.d/2-margin-26)
 	left = max(margin, f.x-f.d/2-width-56)
 	height = min(size.Height-146, 744)
 	top = (size.Height-height)/2 + 8
@@ -92,162 +118,152 @@ func folioBounds(size core.Size, f orbitFrame, margin core.Points) (left, right,
 	return
 }
 
-// Both columns stay mounted while opening a conversation. The graph sheet
-// can replace the left overview without replacing the right-hand reader.
+// Navigation, title, actions and the map share one origin, even on a desktop
+// much wider than the orbit. The reader survives step and tab changes.
 func (o observatory) replayPanels(size core.Size, f orbitFrame, margin core.Points) core.Node {
-	margin, right, top, width, height := folioBounds(size, f, margin)
+	x, right, top, w, h := folioBounds(size, f, margin)
 	return core.Show{When: func() bool {
 		page := o.menu.shown.Get()
-		return page == "list" || page == "dialogue" || page == "graph"
+		return page == "list" || page == "dialogue" || (page == "graph" && o.Canvas == nil)
 	}, Then: func(cx *core.Scope) core.Node {
-		left := core.Show{When: func() bool { return o.menu.shown.Get() != "graph" }, Then: func(*core.Scope) core.Node {
-			return workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
-				return core.Dynamic(func(cx *core.Scope) core.Node {
-					cursor := core.NewMemo(cx, func() flowCursor {
-						var selected Dialogue
-						if o.menu.shown.Get() == "dialogue" {
-							selected = o.State().Dialogue
-						}
-						return flowPosition(p, selected)
-					})
-					return core.Dynamic(func(*core.Scope) core.Node {
-						return o.replayOverview(p, cursor.Get(), f, margin, top, width, height, right)
+		left := core.Show{When: func() bool { return o.menu.shown.Get() != "graph" }, Then: func(cx *core.Scope) core.Node {
+			// A new project gets an entrance. Refreshing the same project or
+			// inspecting an earlier visit doesn't replay the entire workflow.
+			type subject struct {
+				root, ref, generation    string
+				temporary, bound, paused bool
+			}
+			identity := core.NewMemo(cx, func() subject {
+				p := o.State().Current()
+				return subject{p.Root, p.Ref, p.Generation, p.Temporary, canPreview(p) && (!p.Temporary || p.Generation != ""), p.Paused || p.Status == "offline"}
+			})
+			return core.Dynamic(func(cx *core.Scope) core.Node {
+				key := identity.Get()
+				entry := intro(cx, 290*time.Millisecond)
+				offset := core.NewSignal(cx, core.Points(0))
+				var motion *flowMotion
+				if key.bound {
+					p := core.Untracked(cx, o.State).Current()
+					motion = newFlowMotion(cx, len(p.Steps), len(p.Edges), key.paused)
+				}
+				content := workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
+					return core.Dynamic(func(cx *core.Scope) core.Node {
+						return o.projectFolio(cx, p, size, f, x, w, right, top, motion, offset)
 					})
 				})
+				layer := instrumentLayer(content)
+				layer.StyleFunc = func() core.Style {
+					t := entry()
+					return core.Style{Opacity: core.Alpha(float32(t)), Transform: core.Transform{TranslateX: core.Points(-13 * (1 - t))}}
+				}
+				return layer
 			})
 		}}
-		return instrumentLayer(left, place(o.replayReader(cx), right, top, width, height))
+		return instrumentLayer(left, place(o.replayReader(cx), right, top, w, h))
 	}}
 }
 
-const (
-	flowHeading = 94
-	flowPitch   = 60
-	flowHeight  = 34
-	flowGutter  = 28
-)
-
-func (o observatory) replayOverview(p Project, cursor flowCursor, f orbitFrame, x, y, w, h, right core.Points) core.Node {
+// Keep the return target compact. The rest of the title line must pass
+// pointer events through to the desktop.
+func (o observatory) folioTitle(p Project, size core.Size) core.View {
+	serial := o.lettering("", 11, ui.Medium, o.muted)
+	serial.ContentFunc = func() string {
+		s := o.State()
+		if p.Root == "" || s.Selected < 0 {
+			return ""
+		}
+		return fmt.Sprintf("/  %02d", s.Selected+1)
+	}
+	back := o.button("directory", "所有项目", o.command("directory"), glyph(lucide.ArrowLeft, 14, o.muted), o.lettering("所有项目", 12, ui.Medium, o.muted), serial)
+	back.Class = "self-start h-[26px] rounded-[5px]"
+	back.Style.JustifyContent = core.JustifyStart
 	title := o.names.Get()[p.Root]
 	if p.Root == "" {
 		title = "等待活跃会话"
 	}
-	name := o.lettering(title, min(25, w*.084), ui.Semibold, o.ink)
+	name := o.lettering(title, min(25, max(19, size.Width*.0155)), ui.Semibold, o.ink)
 	name.TestID = "launcher-name"
-	status := o.lettering(activityLabel(p, statusLabel(p), ""), 12, ui.Medium, o.muted)
-	status.TestID = "launcher-status"
-	root := instrumentLayer()
-	if p.Root != "" && !p.Temporary {
-		root.Children = append(root.Children, place(o.footer(), x, y+h-50, w, 50))
-	} else if p.Temporary {
-		status.Content += "  ·  临时项目 · 只读"
-	}
-	if !canPreview(p) || p.Temporary && p.Generation == "" {
-		body := o.lettering(hint(p), 14, ui.Medium, o.muted)
-		body.MaxLines = 0
-		root.Children = append(root.Children, place(core.Box("gap-[16px]", name, status, body), x, f.y-48, w, 128))
-		return root
-	}
-	count := o.lettering(completion(p).label(), 12, ui.Medium, o.muted)
-	count.TestID = "launcher-arc-count"
-	graph := o.button("graph", "查看流程图", o.command("graph"), glyph(lucide.Maximize2, 13, o.tint), o.lettering("展开画布", 12, ui.Medium, o.tint))
-	graph.Class = "h-[32px] px-[4px]"
-	flow := core.Box("h-[38px] flex-row items-center gap-[8px]", o.lettering("流程图", 13, ui.Semibold, o.ink), count, core.Box("flex-1"), graph)
-	flow.Style.Borders, flow.Style.BorderColor = core.Edges{Bottom: 1}, o.edge
-	heading := core.Box("flex-1 justify-between", name, status, flow)
-	root.Children = append(root.Children, place(heading, x, y, w, flowHeading))
-	steps := previewSteps(p)
-	top, height := y+flowHeading, min(h-flowHeading-54, core.Points(len(steps)*flowPitch))
-	frame := core.Size{Width: w, Height: core.Points(len(steps) * flowPitch)}
-	index := make(map[string]int, len(steps))
-	for i, step := range steps {
-		index[step.ID] = i
-	}
-	layer := core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Width: core.Pt(w), Height: core.Pt(frame.Height)}}
-	layer.Children = append(layer.Children, o.flowLinks(p, index), o.flowStreaks(p, index, cursor, float32(w)))
-	for i, step := range steps {
-		tone := o.ink
-		if step.ID == cursor.to {
-			tone = o.projectInk(p)
-		}
-		text := step.ID + " " + stepTitle(step)
-		label := o.orbitText(p, step.ID, text, 13, ui.Semibold, tone)
-		label.TestID = "launcher-flow-title-" + step.ID
-		label.AdjustsFontSizeToFit, label.MinimumFontScale = true, .8
-		state, _ := darkGraph.state(displayStep(p, step))
-		b := o.button("flow-step-"+step.ID, "查看"+text+"对话", func() { o.Act("step", step.ID) },
-			core.Box("flex-1 min-w-0", label), o.lettering(state, 11, ui.Medium, o.muted))
-		b.Class, b.Hint = "flex-1 px-[7px] rounded-[6px]", text+" · "+state
-		b.Style.Background = o.sheet.Faded(.17)
-		b.Style.Borders, b.Style.BorderColor = core.All(1), o.muted.Faded(.22)
-		if step.ID == cursor.to {
-			b.Style.BorderColor = o.projectInk(p).Faded(.55)
-		}
-		b.Disabled = func() bool { return !inspectable(p, step.ID) }
-		o.bindOrbitFocus(&b, step.ID, -1)
-		layer.Children = append(layer.Children, place(b, flowGutter, core.Points(i*flowPitch)+(flowPitch-flowHeight)/2, w-2*flowGutter, flowHeight))
-	}
+	name.AdjustsFontSizeToFit, name.MinimumFontScale = true, .72
+	name.Style.LetterSpacingEm = -.018
+	name.Style.LineHeight = 32
+	header := core.Box("gap-[16px]", back, name)
+	header.PointerEvents = core.PointerEventsBoxNone
+	return header
+}
 
-	// A short guide has no scroll view over the transparent gaps. A long
-	// guide initially centres the current step and tracks it while scrolling.
+func (o observatory) projectFolio(cx *core.Scope, p Project, size core.Size, f orbitFrame, x, w, right, top core.Points, motion *flowMotion, offset *core.Signal[core.Points]) core.Node {
+	const heading = 74 // 26pt link, 16pt gap, 32pt name
+	const flowHeading = heading + 5 + 38 + 10
+	root := instrumentLayer()
+	footer := core.Points(0)
+	if p.Root != "" && !p.Temporary {
+		footer = 58
+	}
+	height := size.Height - 146
+	title := o.folioTitle(p, size)
+	if motion == nil || !canPreview(p) {
+		status := o.lettering(activityLabel(p, statusLabel(p), ""), 12, ui.Medium, o.muted)
+		status.TestID = "launcher-status"
+		if p.Temporary {
+			status.Content += "  ·  临时项目 · 只读"
+		}
+		body := o.lettering(hint(p), 14, ui.Medium, o.muted)
+		if p.Root == "" {
+			body.Content = "开始 Codex 或 DSH 对话后自动显示"
+		}
+		body.TestID, body.MaxLines = "launcher-hint", 2
+		body.Style.LineHeight = 21
+		column := core.Box("gap-[14px]", title, status, body)
+		column.PointerEvents = core.PointerEventsBoxNone
+		if footer > 0 {
+			column.Children = append(column.Children, o.projectTools())
+		}
+		return place(core.Box("flex-1 justify-center", column), x, size.Height/2-135, w, 270)
+	}
+	m := layoutFlow(p, w, size.Height)
+	visible := min(m.height, height-flowHeading-footer)
+	y := (size.Height - visible - flowHeading - footer) / 2
+	root.Children = append(root.Children, place(title, x, y, w, heading), place(o.flowTools(p, motion), x, y+heading+5, w, 38))
+	if footer > 0 {
+		root.Children = append(root.Children, place(o.projectTools(), x, y+flowHeading+visible+8, w, 50))
+	}
+	selected := core.NewMemo(cx, func() flowSelection {
+		var d Dialogue
+		if o.menu.shown.Get() == "dialogue" {
+			d = o.State().Dialogue
+		}
+		return selectedFlow(p, d)
+	})
 	root.Children = append(root.Children, core.Dynamic(func(cx *core.Scope) core.Node {
-		active, found := index[cursor.to]
-		center := core.Points(active*flowPitch + flowPitch/2)
-		start := min(frame.Height-height, max(0, center-height/2))
-		offset := core.NewSignal(cx, start)
-		var diagram core.Node = layer
-		if frame.Height > height {
-			diagram = core.Scroll{TestID: "launcher-flow-scroll", ContentOffset: core.Point{Y: start},
-				OnScroll: func(e core.ScrollEvent) { offset.Set(e.Offset.Y) },
-				Style:    ui.FillRest, Children: []core.Node{layer}}
-		}
-		view := instrumentLayer(place(diagram, x, top, w, height))
-		if found && cursor.to != "" && p.Status != "offline" {
-			view.Children = append(view.Children, o.refraction(p, cursor.to, f, func() core.Point {
-				visible := center - offset.Get()
-				if visible < 0 || visible > height {
-					return core.Point{}
-				}
-				return core.Point{X: x + w + 5, Y: top + visible}
-			}, func() core.Point { return core.Point{X: right - 10, Y: y + 18} }))
-		}
-		return view
+		sel := selected.Get()
+		return o.flowChart(p, m, sel, motion, offset, f, x, y+flowHeading, right, top, visible)
 	}))
 	return root
 }
 
-// Use only the host's projected edges. A backward edge needs a separate
-// outer lane, including the return to an earlier review.
-func flowPath(width float32, from, to int) []point {
-	right := width - flowGutter
-	start, end := float32(from*flowPitch+flowPitch/2), float32(to*flowPitch+flowPitch/2)
-	lane, across := float32(16), end-26
-	if to <= from {
-		lane, across = 24, end+22
-	}
-	return []point{{right, start}, {right + lane, start}, {right + lane, across}, {flowGutter - lane, across}, {flowGutter - lane, end}, {flowGutter, end}}
+func (o observatory) projectTools() core.View {
+	tools := core.Box("h-[50px]", o.footer())
+	tools.TestID = "launcher-project-tools"
+	tools.PointerEvents = core.PointerEventsBoxNone
+	return tools
 }
 
-func (o observatory) flowLinks(p Project, index map[string]int) core.Canvas {
-	return core.Canvas{Class: "absolute inset-0", TestID: "launcher-flow-links", Style: core.Style{PointerEvents: core.PointerEventsNone},
-		Draw: func(d *core.Drawing, size core.Size) {
-			right := float32(size.Width) - flowGutter
-			for _, edge := range p.Edges {
-				from, a := index[edge.From]
-				to, b := index[edge.To]
-				if !a || !b {
-					continue
-				}
-				tone := o.muted.Faded(.4)
-				if edge.Taken {
-					tone = o.projectInk(p).Faded(.78)
-				}
-				arrow(d, flowPath(float32(size.Width), from, to), tone, edge.Taken)
-			}
-			for i := range len(index) {
-				y := float32(i*flowPitch + flowPitch/2)
-				d.SetStrokeColor(o.muted).SetLineWidth(1.2).BeginPath().Ellipse(flowGutter, y, 2.5, 2.5).Stroke()
-				d.SetFillColor(o.muted).BeginPath().Rect(right-2, y-2, 4, 4).Fill()
-			}
-		}}
+func (o observatory) flowTools(p Project, motion *flowMotion) core.View {
+	count := o.lettering(completion(p).label(), 11, ui.Medium, o.muted)
+	count.TestID = "launcher-arc-count"
+	count.Hint = fmt.Sprintf("共 %d 步", len(p.Steps))
+	redraw := o.button("flow-redraw", "重画流程连线", motion.redraw, glyph(lucide.RotateCw, 13, o.muted))
+	redraw.Class = "h-[30px] w-[30px] rounded-[6px]"
+	redraw.Hint = "重画流程连线"
+	redraw.Disabled = func() bool { return motion.still }
+	target := "展开画布"
+	if o.Canvas != nil {
+		target = "原版画布"
+	}
+	expand := o.button("graph", "查看流程图", o.command("graph"), glyph(lucide.Maximize2, 13, o.tint), o.lettering(target, 12, ui.Medium, o.tint))
+	expand.Class = "h-[30px] rounded-[6px]"
+	tools := core.Box("flex-1 flex-row items-center gap-[6px]", o.lettering("流程图", 13, ui.Semibold, o.ink), count, core.Box("flex-1"), redraw, expand)
+	tools.Style.Borders, tools.Style.BorderColor = core.Edges{Bottom: 1}, o.edge
+	tools.PointerEvents = core.PointerEventsBoxNone
+	return tools
 }

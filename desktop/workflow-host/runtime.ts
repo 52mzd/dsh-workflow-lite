@@ -353,9 +353,12 @@ export async function runtime(home: string, emit: Emit) {
       const input = asRecord(message.args)
       const ref = requireString(input, 'ref')
       const generation = requireString(input, 'generation')
-      if (input.ring !== true) return launcherGraph(message, folder, ref, generation)
+      if (input.ring !== true)
+        return launcherGraph(message, folder, ref, generation, { diagram: input.diagram === true })
       try {
-        return await launcherGraph(message, folder, ref, generation, { live: input.live === true })
+        return await launcherGraph(message, folder, ref, generation, {
+          ring: { live: input.live === true },
+        })
       } catch {
         // Native filesystem errors can contain private absolute paths.
         throw new Error('工作流来源已变更或不可用')

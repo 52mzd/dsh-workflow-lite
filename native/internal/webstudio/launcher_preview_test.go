@@ -3,11 +3,19 @@
 package webstudio
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestNativePreviewUsesBoundTaskOnly(t *testing.T) {
@@ -41,5 +49,178 @@ func TestNativePreviewUsesBoundTaskOnly(t *testing.T) {
 	l.state.Set(s)
 	if len(docs()) > 0 || len(visit().Messages) > 0 {
 		t.Fatal("new task inherited old content")
+	}
+}
+
+// Hold just the first projection, after discovery and before delivery. A
+// restarted subscription would bypass the gate and hide the cancellation.
+type previewGate struct {
+	service
+	calls    atomic.Int32
+	release  chan struct{}
+	canceled chan struct{}
+}
+
+func (h *previewGate) Call(ctx context.Context, req upstream.Request) (json.RawMessage, error) {
+	if h.calls.Add(1) == 1 {
+		select {
+		case <-ctx.Done():
+			close(h.canceled)
+			return nil, ctx.Err()
+		case <-h.release:
+		}
+	}
+	return h.service.Call(ctx, req)
+}
+
+// Mount the actual monitor child window. Calling previewVisit on the editor
+// scope alone cannot catch a read that is disposed with a changing menu row.
+func hoverPreview(t *testing.T) (clientScreen, *nsgotest.Surface, *previewGate) {
+	t.Helper()
+	c, _, _, at := dialogueHarness(t)
+	p := c.window.monitor.state.GetUntracked().Current()
+	p.Steps = append(p.Steps, launcher.Step{ID: "2.3"})
+	p.Recent, p.RecentAt, p.Current = p.Steps, []int64{at, at + 3}, "2.2"
+	result := fmt.Sprintf(`{"steps":[{"id":"2.2"},{"id":"2.3"}],
+		"visits":[{"id":"2.2","at":%d},{"id":"2.3","at":%d}],
+		"owners":["dsh_worker","dsh_worker"],"canvas":{}}`, at, at+3)
+	h := &previewGate{service: &capture{result: json.RawMessage(result)}, release: make(chan struct{}), canceled: make(chan struct{})}
+	w := &Window{ws: c.window.ws, data: c.window.data, host: h}
+	env := dragEnvironment()
+	env.WindowCapabilities = desktop.WindowCapabilities{Place: true, Transparent: true}
+	env.Displays = []core.DisplayInfo{{ID: "main", Main: true, Frame: core.Bounds{Size: core.Size{Width: 1440, Height: 900}}}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		w.cx = cx
+		w.prepareLauncher(cx)
+		w.monitor.window.Show()
+		return core.View{}
+	}, nsgotest.Environment(env), nsgotest.Storage(map[string]string{launcherKey: `{"skin":"arc-desktop"}`}))
+	widget := app.Surface("id:launcher")
+	w.monitor.publish([]launcher.Project{p}, "", nil)
+	widget.Press("id:launcher-toggle")
+	widget.Resize(1440, 900)
+	widget.Hover("id:launcher-tag-0")
+	app.Advance(150 * time.Millisecond)
+	widget.Hover("id:launcher-peek-visit-0")
+	app.Advance(120 * time.Millisecond)
+	app.WaitUntil(2*time.Second, func() bool { return h.calls.Load() > 0 })
+	if !widget.Exists("text:正在读取步骤对话…") {
+		t.Fatal("missing initial loading state")
+	}
+	return clientScreen{app, w}, widget, h
+}
+
+func TestNativePreviewSurvivesMonitorRefresh(t *testing.T) {
+	c, widget, h := hoverPreview(t)
+	l := c.window.monitor
+	p := l.state.GetUntracked().Current()
+	other := launcher.Project{Root: t.TempDir(), Status: "chat", Temporary: true}
+	for i := range 4 {
+		p.Updated++
+		p.Current = []string{"", "2.2"}[i%2]
+		other.Name += "更新"
+		if i == 2 {
+			// An older occurrence arrives, moving the selected one to row 1.
+			p.Recent = []launcher.Step{p.Steps[0], p.Steps[0]}
+			p.RecentAt = []int64{p.RecentAt[0] - 1, p.RecentAt[0]}
+		}
+		c.Post(func() { l.publish([]launcher.Project{p, other}, "", nil) })
+		c.Settle()
+	}
+	close(h.release)
+	widget.WaitUntil(2*time.Second, func() bool { return widget.Exists("text:审查中") })
+	if h.calls.Load() != 1 || widget.Exists("text:正在读取步骤对话…") || l.dialogue.reader != nil || l.selection != "" {
+		t.Fatalf("preview interrupted or selected a dialogue, calls = %d", h.calls.Load())
+	}
+	p.RecentAt = []int64{p.RecentAt[1], p.RecentAt[1]}
+	l.publish([]launcher.Project{p}, "", nil)
+	c.Settle()
+	if widget.Exists("text:审查中") || !widget.Exists("text:同一时刻有多条执行记录，请从步骤中选择轮次。") {
+		t.Fatal("ambiguous visit kept the previous conversation")
+	}
+}
+
+func TestNativePreviewTimeoutRetries(t *testing.T) {
+	c, widget, h := hoverPreview(t)
+	c.Advance(previewTimeout)
+	if !widget.Exists("text:读取步骤对话超时，稍后自动重试。") || widget.Exists("text:正在读取步骤对话…") {
+		t.Fatal("slow read left the monitor loading")
+	}
+	c.WaitUntil(2*time.Second, func() bool {
+		c.Advance(100 * time.Millisecond)
+		return widget.Exists("text:审查中")
+	})
+	if h.calls.Load() != 2 {
+		t.Fatal("unexpected retries", h.calls.Load())
+	}
+}
+
+func TestNativePreviewSwitchReusesOnlySameTask(t *testing.T) {
+	c, widget, h := hoverPreview(t)
+	widget.Hover("id:launcher-peek-visit-1")
+	c.Advance(120 * time.Millisecond)
+	const empty = "text:该次执行只有步骤信号，未找到可归属的用户或助手消息。"
+	widget.WaitUntil(2*time.Second, func() bool { return widget.Exists(empty) })
+	select {
+	case <-h.canceled:
+	default:
+		t.Fatal("switch did not cancel the first read")
+	}
+	widget.Hover("id:launcher-peek-visit-0")
+	c.Advance(120 * time.Millisecond)
+	widget.WaitUntil(2*time.Second, func() bool { return widget.Exists("text:审查中") })
+	if widget.Exists(empty) || h.calls.Load() != 2 {
+		t.Fatalf("stale messages or repeated cold projection, calls = %d", h.calls.Load())
+	}
+	l := c.window.monitor
+	p := l.state.GetUntracked().Current()
+	other := launcher.Project{Root: t.TempDir(), Status: "chat", Temporary: true}
+	l.publish([]launcher.Project{p, other}, "", nil)
+	c.Settle()
+	widget.Hover("id:launcher-tag-1")
+	c.Advance(150 * time.Millisecond)
+	if widget.Exists("text:审查中") || widget.Exists("id:launcher-peek-open") {
+		t.Fatal("project switch retained the last conversation")
+	}
+	widget.Hover("id:launcher-tag-0")
+	c.Advance(150 * time.Millisecond)
+	widget.Hover("id:launcher-peek-visit-0")
+	c.Advance(120 * time.Millisecond)
+	widget.WaitUntil(2*time.Second, func() bool { return widget.Exists("text:审查中") })
+	if h.calls.Load() != 3 {
+		t.Fatal("left the task but retained its projection")
+	}
+}
+
+func TestNativePreviewCancelsOnChange(t *testing.T) {
+	for _, change := range []string{"task", "scope", "close", "offline"} {
+		t.Run(change, func(t *testing.T) {
+			c, widget, h := hoverPreview(t)
+			l := c.window.monitor
+			s := l.state.GetUntracked()
+			p := s.Current()
+			switch change {
+			case "task":
+				p.Generation = "replacement"
+			case "scope":
+				s.RegisteredOnly = true
+			case "close":
+				s.Page = "compact"
+			case "offline":
+				p.Status = "offline"
+			}
+			s.Projects = []launcher.Project{p}
+			l.state.Set(s)
+			c.Settle()
+			select {
+			case <-h.canceled:
+			case <-time.After(2 * time.Second):
+				t.Fatal("read not canceled")
+			}
+			c.Advance(previewTimeout)
+			if h.calls.Load() != 1 || widget.Exists("id:launcher-peek-open") {
+				t.Fatal("invalid preview remained active")
+			}
+		})
 	}
 }

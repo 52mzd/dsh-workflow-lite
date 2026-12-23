@@ -60,9 +60,17 @@ export interface GraphLoadRequest {
    */
   session?: string
 }
+/** 步骤的展示进度。 */
+export interface GraphNodeProgress {
+  status: NodeStatus
+  round: number
+  /** 本次到达的连线 ID。null 表示无可确认的来线，缺省沿用所有已走入边。 */
+  incoming?: string | null
+}
+
 /** 只读图的实时进度，与本次返回的图对应，不含会话内容。 */
 export interface GraphProgress {
-  nodes: Record<string, { status: NodeStatus; round: number }>
+  nodes: Record<string, GraphNodeProgress>
   taken: string[]
 }
 export interface GraphLoadResponse {
