@@ -31,14 +31,13 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 		projects := rows.Get()
 		layout := placePeek(size, f, len(projects), 0, 0)
 		list := core.Box("flex-1 min-h-0", o.peekHeader(layout, len(projects)))
-		layout.shade(&list, layout.list, "projects")
 		o.hover.bind(&list)
 		body := core.Scroll{Style: ui.FillRest, TestID: "launcher-peek-projects"}
 		for i, p := range projects {
 			body.Children = append(body.Children, o.peekProject(cx, layout, p, i))
 		}
 		if len(projects) == 0 {
-			button := o.button("standby", "添加项目", o.command("add"), glyph(lucide.Plus, 15, o.muted), o.lettering("暂无活跃项目 · 添加项目", 13, ui.Medium, o.muted))
+			button := o.button("standby", "添加项目", o.command("add"), o.peekGlyph(lucide.Plus, 15, o.muted), o.lettering("暂无活跃项目 · 添加项目", 13, ui.Medium, o.muted))
 			button.Style.Height = core.Pt(layout.list.Size.Height - layout.head())
 			body.Children = append(body.Children, button)
 		}
@@ -69,9 +68,20 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 	return instrumentLayer(menu, trail, o.peekDetail(cx, size, f, offset))
 }
 
+func (o observatory) peekGlyph(image symbol, size core.Points, tone core.Color) core.Icon {
+	icon := glyph(image, size, tone)
+	if !o.contrast {
+		icon.Style.Filters = []core.Filter{
+			core.DropShadow(core.Point{}, 1, core.RGB(0)),
+			core.DropShadow(core.Point{Y: .5}, 1.5, core.RGBA(0, .9)),
+		}
+	}
+	return icon
+}
+
 func (o observatory) peekHeader(layout peekColumns, count int) core.View {
 	icon := func(id, label string, image symbol, command string) core.View {
-		b := o.button(id, label, o.command(command), glyph(image, 14, o.muted))
+		b := o.button(id, label, o.command(command), o.peekGlyph(image, 14, o.muted))
 		b.Hint = label
 		return b
 	}
@@ -88,9 +98,9 @@ func (o observatory) peekHeader(layout peekColumns, count int) core.View {
 		o.pinPreview()
 	}, core.Dynamic(func(*core.Scope) core.Node {
 		if o.pinned.Get() {
-			return glyph(lucide.PinOff, 14, o.tint)
+			return o.peekGlyph(lucide.PinOff, 14, o.tint)
 		}
-		return glyph(lucide.Pin, 14, o.muted)
+		return o.peekGlyph(lucide.Pin, 14, o.muted)
 	}))
 	toggle.Label = ""
 	toggle.LabelFunc = func() string {
@@ -176,7 +186,6 @@ func (o observatory) peekTrail(cx *core.Scope, size core.Size, f orbitFrame, cou
 	trail := core.Box("flex-1 min-h-0", o.peekTitle(layout, "执行轨迹", o.projectInk(p), o.peekMeta(fmt.Sprintf("%d 条", n), 11)))
 	trail.TestID, trail.StyleFunc = "launcher-peek-trail-column", reveal
 	o.hover.bind(&trail)
-	layout.shade(&trail, layout.trail, "trail")
 	if n == 0 {
 		trail.Children = append(trail.Children, core.Box("flex-1 justify-center", o.lettering(hint(p), 12, ui.Medium, o.muted)))
 		return insidePeek(trail, layout.trail)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -232,24 +233,55 @@ func TestPreviewMenuReadability(t *testing.T) {
 	app, _ := directoryApp(t, core.Size{Width: 1440, Height: 900}, State{Page: preview, Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}})
 	app.Hover("id:launcher-tag-0")
 	app.Advance(450 * time.Millisecond)
-	for _, id := range []string{"projects", "trail"} {
-		canvas := app.Find("id:launcher-peek-shade-" + id)
-		size := canvas.Bounds().Size
-		if canvas.Props.PointerEvents != core.PointerEventsNone || size.Width != 302 {
-			t.Fatalf("%s expanded the interactive area: %v", id, size)
+	for _, menu := range []struct{ id, label string }{
+		{"projects", "id:launcher-tag-0 >> Desktop"},
+		{"trail", "id:launcher-peek-visit-1 >> 2.2"},
+	} {
+		column := app.Find("id:launcher-peek-" + menu.id).Parent
+		for _, view := range append([]*nsgotest.View{column}, column.Children...) {
+			if view.Drawing != nil || view.Style.Background != 0 || view.Style.Effects != nil {
+				t.Errorf("%s menu has a backdrop on %q", menu.id, view.Props.TestID)
+			}
 		}
-		img, err := nsgotest.Render(canvas.Drawing, size, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		x, y := img.Bounds().Dx()/2, img.Bounds().Dy()/2
-		center, mid, corner := img.RGBAAt(x, y), img.RGBAAt(x+int(float64(x)*.67), y), img.RGBAAt(0, 0)
-		if center.A < 170 || center.A > 177 || mid.A < 123 || mid.A > 136 || corner.A != 0 || center.B <= center.R {
-			t.Fatalf("wrong gradient behind %s: %v / %v / %v", id, center, mid, corner)
+		label := app.Find(menu.label)
+		if label.Style.Background != 0 || label.TextShadow.Color != core.RGB(0) || label.TextShadow.Radius <= 0 {
+			t.Errorf("%s should have a black text shadow on a transparent background", menu.label)
 		}
 	}
 	app.Press("id:launcher-anchor")
-	if app.Exists("id:launcher-peek-shade-projects") || !app.Exists("id:launcher-directory-index") {
-		t.Fatal("preview shading escaped into project index")
+	if app.Exists("id:launcher-peek-projects") || !app.Exists("id:launcher-directory-index") {
+		t.Fatal("expanding the preview did not replace the menu with the project index")
+	}
+}
+
+func TestPreviewMenuIconContrast(t *testing.T) {
+	for _, contrast := range []bool{false, true} {
+		s := State{Page: preview, Skin: SkinDesktop, CanDesktop: true, Projects: []Project{folioProject()}}
+		app, state := directoryApp(t, core.Size{Width: 1440, Height: 900}, s)
+		app.SetEnvironment(core.Environment{IncreaseContrast: contrast})
+		app.Advance(time.Second)
+		checkIcon := func(id string) {
+			t.Helper()
+			button := app.Find("id:launcher-" + id)
+			i := slices.IndexFunc(button.Children, func(v *nsgotest.View) bool { return v.Kind == nsgotest.KindCanvas })
+			if i < 0 || button.Style.Effects != nil || button.Style.Background != 0 {
+				t.Fatalf("%s lost its icon or gained a button backdrop", id)
+			}
+			effects := button.Children[i].Style.Effects
+			if contrast {
+				if effects != nil {
+					t.Errorf("%s has icon effects in enhanced contrast", id)
+				}
+			} else if effects == nil || len(effects.Filters) == 0 || effects.Filters[0].Kind != core.FilterDropShadow || effects.Filters[0].Shadow.Color != core.RGB(0) {
+				t.Errorf("%s needs a black shadow on the icon strokes", id)
+			}
+		}
+		for _, id := range []string{"pin", "anchor", "settings", "compact", "tag-0"} {
+			checkIcon(id)
+		}
+		s.Projects = nil
+		state.Set(&s)
+		app.Settle()
+		checkIcon("standby")
 	}
 }

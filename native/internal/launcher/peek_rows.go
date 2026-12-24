@@ -62,7 +62,7 @@ func (o observatory) peekProject(cx *core.Scope, layout peekColumns, p Project, 
 	} else {
 		b.Children = append([]core.Node{beacon}, b.Children...)
 	}
-	layout.arrow(&b, o.muted)
+	o.peekArrow(layout, &b)
 	layout.row(&b, height, tone, o.muted, lit, func() bool { return o.peekChoice.Get() == p.Root })
 	bindPreviewDelay(cx, &b, 135*time.Millisecond, func() { o.choosePeek(p.Root) })
 	o.bindOrbitFocus(&b, p.Root, -1)
@@ -96,7 +96,7 @@ func (o observatory) peekVisitRow(cx *core.Scope, layout peekColumns, p Project,
 	b := o.button("peek-visit-"+strconv.Itoa(v.position), "查看"+title+"对话", func() { o.openVisit(p, v) }, num,
 		core.Box("flex-1 min-w-0", label), o.peekMeta(meta, 10))
 	if o.canPreviewVisit() {
-		layout.arrow(&b, o.muted)
+		o.peekArrow(layout, &b)
 	}
 	layout.row(&b, peekVisitRow, tone, o.muted, lit, func() bool { return o.peekVisit.Get() == src })
 	// Keep the visit as the target for a double-click or zoom even when
@@ -106,14 +106,18 @@ func (o observatory) peekVisitRow(cx *core.Scope, layout peekColumns, p Project,
 	return b
 }
 
-func (l peekColumns) arrow(b *core.View, muted core.Color) {
+func (o observatory) peekArrow(l peekColumns, b *core.View) {
 	icon := lucide.ChevronRight
 	if l.stacked() {
 		icon = lucide.ChevronDown
 	} else if l.left {
 		icon = lucide.ChevronLeft
 	}
-	arrow := glyph(icon, 13, muted.Faded(.6))
+	tone := o.muted.Faded(.85)
+	if o.contrast {
+		tone = o.muted.Faded(.6)
+	}
+	arrow := o.peekGlyph(icon, 13, tone)
 	arrow.Style.Margin.Right = 3
 	if l.left && !l.stacked() {
 		b.Children = append([]core.Node{arrow}, b.Children...)

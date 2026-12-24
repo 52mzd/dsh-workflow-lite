@@ -104,34 +104,3 @@ func (l peekColumns) dialogue(height, offset core.Points) core.Bounds {
 func insidePeek(node core.Node, box core.Bounds) core.View {
 	return place(node, box.Origin.X, box.Origin.Y, box.Size.Width, box.Size.Height)
 }
-
-// Match the prototype's feathered ellipse behind the two side-by-side
-// menus. Its overscan is paint only; the desktop still owns the gaps.
-func (layout peekColumns) shade(column *core.View, box core.Bounds, id string) {
-	if layout.stacked() {
-		return // The stacked layout would overlay the shadows.
-	}
-	// Keep the two halos equally wide even when the trail is narrower.
-	const shadeWidth = peekListWidth + 80
-	shade := core.Canvas{
-		TestID: "launcher-peek-shade-" + id,
-		Style: core.Style{
-			Position: core.Absolute, PointerEvents: core.PointerEventsNone,
-			Left: core.Pt((box.Size.Width - shadeWidth) / 2), Top: core.Pt(-50),
-			Width: core.Pt(shadeWidth), Height: core.Pt(box.Size.Height + 100),
-		},
-		Draw: func(d *core.Drawing, size core.Size) {
-			rx, ry := float32(size.Width)/2, float32(size.Height)/2
-			if rx <= 0 || ry <= 0 {
-				return
-			}
-			d.Save().Translate(rx, ry).Scale(1, ry/rx)
-			d.SetFillGradient(core.CanvasRadial(0, 0, 0, 0, 0, rx,
-				core.GradientStop{Offset: .16, Color: core.RGBA(0x031124, 174.0/255)},
-				core.GradientStop{Offset: .67, Color: core.RGBA(0x021125, 130.0/255)},
-				core.GradientStop{Offset: 1, Color: core.RGBA(0x021125, 0)},
-			)).BeginPath().Ellipse(0, 0, rx, rx).Fill().Restore()
-		},
-	}
-	column.Children = append([]core.Node{shade}, column.Children...)
-}

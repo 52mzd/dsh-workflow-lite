@@ -139,7 +139,7 @@ func (o observatory) peekDialogue(cx *core.Scope, match peekMatch, read func() D
 		return o.peekMessages(d, match.client, tone)
 	})
 	open := o.button("peek-open", "查看对话", func() { o.openVisit(p, v) },
-		o.lettering("查看对话", 12, ui.Regular, tone), glyph(lucide.ArrowUpRight, 14, tone))
+		o.lettering("查看对话", 12, ui.Regular, tone), o.peekGlyph(lucide.ArrowUpRight, 14, tone))
 	open.Class, open.Style.Hover = "self-start h-[26px]", nil
 	content.Children = append(content.Children, messages, open)
 	height := core.NewSignal(cx, layout.head())
