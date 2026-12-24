@@ -50,13 +50,19 @@ func (o observatory) directoryNow(cx *core.Scope, p Project, w, h core.Points, d
 	header.TestID = "launcher-directory-now"
 	header.Style.LetterSpacingEm = .1
 	header.Style.Margin.Bottom = 20
-	header.OnLayout = func(b core.Bounds) { dock.Set(b.Origin.Y + b.Size.Height/2) }
-	column := core.Box("flex-1 justify-center")
+	header.Style.LineHeight = 18
+	column := core.Box("")
 	column.PointerEvents = core.PointerEventsBoxNone
+	column.OnLayout = func(b core.Bounds) { dock.Set(b.Origin.Y + header.Style.LineHeight/2) }
+	centered := func() core.View {
+		v := core.Box("flex-1 justify-center", o.folio(column, "now"))
+		v.PointerEvents = core.PointerEventsBoxNone
+		return v
+	}
 	if p.Root == "" {
 		header.Content = "STATUS　/　监控状态"
 		column.Children = []core.Node{header, o.lettering("等待会话开始", 14, ui.Medium, o.muted)}
-		return column
+		return centered()
 	}
 	name := o.orbitText(p, p.Root, "", min(22, max(18, w*.077)), ui.Semibold, o.ink)
 	name.ContentFunc = func() string { return o.names.Get()[p.Root] }
@@ -132,5 +138,5 @@ func (o observatory) directoryNow(cx *core.Scope, p Project, w, h core.Points, d
 			return o.desktopTrail(p, min(4, int(h/150)))
 		}))
 	}
-	return column
+	return centered()
 }

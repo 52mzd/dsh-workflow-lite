@@ -15,6 +15,12 @@ import (
 // keeps the space between lines transparent.
 func (o observatory) lettering(text string, size core.Points, weight core.FontWeight, tone core.Color) core.Text {
 	label := hudLabel(text, size, weight, tone)
+	if o.onPanel {
+		if o.contrast {
+			label.Style.Color = o.ink
+		}
+		return label
+	}
 	if o.contrast {
 		label.Style.Color, label.Style.Background = o.ink, o.sheet
 		return label

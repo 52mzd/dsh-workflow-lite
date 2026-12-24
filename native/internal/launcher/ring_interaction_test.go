@@ -126,3 +126,31 @@ func TestRingGraphAndVisitButtons(t *testing.T) {
 	set("settings", Dialogue{})
 	verify("skin-arc-ring", "skin", string(SkinRing))
 }
+
+func TestRingAdjacentVisitRechecksTrail(t *testing.T) {
+	p := folioProject()
+	current := p
+	var action string
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		h := hud{View: View{
+			State: func() State {
+				return State{Projects: []Project{current}, Dialogue: Dialogue{StepID: "2.2", Round: 1, Total: 2, At: 2000}}
+			},
+			Act: func(cmd, target string) { action = cmd + " " + target },
+		}}
+		return h.dialoguePanel()
+	}, nsgotest.Size(360, 320))
+	// A recovered record shifts the target after render but before the click.
+	current.Recent = append([]Step{p.Recent[0]}, p.Recent...)
+	current.RecentAt = append([]int64{900}, p.RecentAt...)
+	app.Press("id:launcher-adjacent-1")
+	if action != "visit 3" {
+		t.Errorf("after insertion got %q, want visit 3", action)
+	}
+	action = ""
+	current.Generation = "replaced"
+	app.Press("id:launcher-adjacent-1")
+	if action != "" {
+		t.Errorf("opened %q after task replacement", action)
+	}
+}

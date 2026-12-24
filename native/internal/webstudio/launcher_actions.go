@@ -225,7 +225,13 @@ func (w *Window) inspectStep(s launcher.State, command, target string) {
 		w.monitor.stepOrigin = s.Page
 	}
 	s.Page = "dialogue"
-	s.Dialogue = launcher.Dialogue{StepID: step, Round: round, At: at, Loading: true}
+	next := launcher.Dialogue{StepID: step, Round: round, At: at, Loading: true}
+	if command == "round" && s.Skin == launcher.SkinDesktop {
+		// Keep the confirmed choices in place while the new visit loads.
+		// Its client, time and messages may all differ from the previous one.
+		next.Total = s.Dialogue.Total
+	}
+	s.Dialogue = next
 	w.openLauncherDialogue(s)
 }
 

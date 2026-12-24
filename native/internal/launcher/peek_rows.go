@@ -40,7 +40,7 @@ func (o observatory) peekProject(cx *core.Scope, layout peekColumns, p Project, 
 	lit := func() bool { return o.orbitLit(p.Root) }
 	label.StyleFunc = func() core.Style {
 		if lit() && !o.contrast {
-			return core.Style{Color: ui.Mix(tone, core.RGB(0xffffff), .15)}
+			return core.Style{Color: ui.Mix(tone, o.ink, .15)}
 		}
 		return core.Style{}
 	}
@@ -55,7 +55,7 @@ func (o observatory) peekProject(cx *core.Scope, layout peekColumns, p Project, 
 	}
 	b := o.button("tag-"+strconv.Itoa(i), name+"，"+task, func() { o.enter(p.Root) },
 		core.Box("flex-1 min-w-0 gap-[4px]", label, summary),
-		o.lettering(stage, 11, ui.Regular, ui.Mix(tone, core.RGB(0xffffff), .30)))
+		o.lettering(stage, 11, ui.Medium, ui.Mix(tone, o.ink, .30)))
 	if layout.left && !layout.stacked() {
 		beacon.Style.Margin = core.Edges{Left: 4, Right: 2}
 		b.Children = append(b.Children, beacon)
@@ -88,7 +88,7 @@ func (o observatory) peekVisitRow(cx *core.Scope, layout peekColumns, p Project,
 	label := o.lettering(title, 12, ui.Medium, o.ink)
 	label.StyleFunc = func() core.Style {
 		if lit() && !o.contrast {
-			return core.Style{Color: ui.Mix(tone, core.RGB(0xffffff), .42)}
+			return core.Style{Color: ui.Mix(tone, o.ink, .42)}
 		}
 		return core.Style{}
 	}

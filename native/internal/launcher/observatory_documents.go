@@ -76,6 +76,9 @@ func (o observatory) readingWindow(cx *core.Scope, size core.Size, p Project, d 
 	window := core.Box("flex-1 overflow-hidden", bar, scroll)
 	window.TestID = "launcher-reading-window"
 	window.Style.Background, window.Style.BorderColor = core.RGBA(0x0c1b2b, .98), o.edge
+	if o.onPanel {
+		window.Style.Background = o.sheet
+	}
 	window.Style.BorderWidth, window.Style.CornerRadius = 1, 15
 	t := intro(cx, 190*time.Millisecond)
 	window.StyleFunc = func() core.Style {

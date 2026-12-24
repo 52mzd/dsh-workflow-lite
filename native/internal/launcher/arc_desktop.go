@@ -36,6 +36,8 @@ type observatory struct {
 	switchTo    func(mode string, remember bool)
 	pinned      *core.Signal[bool]
 	livePreview *core.Memo[bool]
+	onPanel     bool
+	nativeBlur  bool
 }
 
 func (o observatory) canPreviewVisit() bool {
@@ -299,10 +301,10 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 					return nil
 				}
 				at := m.origin.Get()
-				return o.peek(cx, size, previewFrame(size, at))
+				return o.panelInk(cx).peek(cx, size, previewFrame(size, at))
 			})
 		} else {
-			layer = o.workspace(size, id, frame, near, hover)
+			layer = o.workspace(cx, size, id, frame, near, hover)
 		}
 		body.Children = append(body.Children, o.revealControls(layer, transition))
 		return body
@@ -391,9 +393,12 @@ func (o observatory) enter(root string) {
 	o.Act("list", "")
 }
 
-func (h hud) desktopGlass(radius core.Points, children ...core.Node) core.View {
-	return core.View{Class: "flex-1 min-h-0 overflow-hidden", Style: h.surface(radius), OnFileDrop: h.Drop,
-		Children: append([]core.Node{h.legibility(radius, .38, .40)}, children...)}
+func (o observatory) desktopGlass(radius core.Points, children ...core.Node) core.View {
+	if o.onPanel {
+		return core.View{Class: "flex-1 min-h-0 overflow-hidden", Style: o.materialStyle(radius), OnFileDrop: o.Drop, Children: children}
+	}
+	return core.View{Class: "flex-1 min-h-0 overflow-hidden", Style: o.surface(radius), OnFileDrop: o.Drop,
+		Children: append([]core.Node{o.legibility(radius, .38, .40)}, children...)}
 }
 
 func (o observatory) modes() core.Node {

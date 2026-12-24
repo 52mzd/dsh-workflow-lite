@@ -90,7 +90,7 @@ func (o observatory) directory(cx *core.Scope, size core.Size, f orbitFrame, mar
 				return core.Point{X: right - 10, Y: top + dock.Get()}
 			})
 		})
-		return instrumentLayer(place(column, left, y, width, h), leader)
+		return instrumentLayer(place(o.folio(column, "index"), left, y, width, h), leader)
 	})
 	phase := intro(cx, 210*time.Millisecond)
 	root := instrumentLayer(index, place(now, right, top, width, height))

@@ -11,8 +11,9 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *core.Signal[bool], hover func(bool)) core.Node {
+func (o observatory) workspace(cx *core.Scope, size core.Size, id string, f orbitFrame, near *core.Signal[bool], hover func(bool)) core.Node {
 	w, h := size.Width, size.Height
+	tools := o.materialInk(cx)
 	margin := min(90, w*.038)
 	brandW, brandH := min(298, w*.182), min(112, w*.068+16)
 	if id == replay {
@@ -20,18 +21,18 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 		brandW, brandH = min(w*.32, f.x-f.d/2-margin), 44
 	}
 	waiting := core.Show{When: func() bool { return o.State().Waiting != "" }, Then: func(*core.Scope) core.Node {
-		text := hudLabel("", 13, ui.Semibold, o.ink)
+		text := hudLabel("", 13, ui.Semibold, tools.ink)
 		text.ContentFunc = func() string { return o.State().Waiting }
-		b := o.button("waiting", "查看待处理请求", o.command("waiting"), glyph(lucide.Bell, 16, o.live), text)
+		b := tools.button("waiting", "查看待处理请求", o.command("waiting"), glyph(lucide.Bell, 16, tools.tint), text)
 		b.Class = "flex-1 rounded-full"
-		return o.desktopGlass(20, b)
+		return tools.desktopGlass(20, b)
 	}}
 	waitX := w - margin - 341
 	if o.Orbit != nil {
 		waitX -= 136
 	}
-	root := instrumentLayer(place(o.masthead(id, w), margin-9, 16, brandW, brandH), place(waiting, waitX, 22, 110, 40), place(o.dock(), w-margin-220, 20, 220, 44),
-		place(o.modes(), w/2-149, h-58, 298, 44))
+	root := instrumentLayer(place(o.masthead(id, w), margin-9, 16, brandW, brandH), place(waiting, waitX, 22, 110, 40), place(tools.dock(), w-margin-220, 20, 220, 44),
+		place(tools.modes(), w/2-149, h-58, 298, 44))
 	if id == replay {
 		root.Children = append(root.Children, o.replayPanels(size, f, margin))
 	}
@@ -39,7 +40,7 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 	content := core.Dynamic(func(cx *core.Scope) core.Node {
 		page := o.menu.shown.Get()
 		if page == "directory" {
-			return o.directory(cx, size, f, margin)
+			return o.panelInk(cx).directory(cx, size, f, margin)
 		}
 		if id == replay && page == "graph" && o.Canvas != nil {
 			return o.expandedCanvas(cx, size)
@@ -61,7 +62,7 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 		if page == "settings" {
 			height = min(447, height)
 		}
-		panel := place(o.sheetPanel(page, width, height), margin, top, width, height)
+		panel := place(tools.sheetPanel(page, width, height), margin, top, width, height)
 		phase := intro(cx, 170*time.Millisecond)
 		panel.StyleFunc = func() core.Style {
 			return core.Style{Opacity: core.Alpha(float32(phase())), Transform: core.Transform{TranslateX: core.Points(-12 * (1 - phase()))}}
@@ -75,7 +76,8 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 func (o observatory) sheetPanel(page string, width, height core.Points) core.Node {
 	switch page {
 	case "settings":
-		header := core.Box("h-[54px] flex-row items-center pl-[20px] pr-[7px]", hudLabel("监控设置", 16, ui.Semibold, o.ink), core.Box("flex-1"), o.desktopIcon("list", "关闭", lucide.X, "list"))
+		header := core.Box("h-[54px] flex-row items-center pl-[20px] pr-[7px] gap-[8px]", hudLabel("监控设置", 16, ui.Semibold, o.ink),
+			core.Box("flex-1"), core.Dynamic(o.panelPicker), o.desktopIcon("list", "关闭", lucide.X, "list"))
 		return o.desktopGlass(24, header, o.settings())
 	case "dialogue":
 		title := hudLabel("", 16, ui.Semibold, o.ink)

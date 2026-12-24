@@ -50,7 +50,14 @@ func (h hud) dialoguePanel() core.Node {
 			}
 			thread := core.Scroll{TestID: "launcher-dialogue", Style: ui.FillRest, AnchorContent: true,
 				Children: []core.Node{core.Box("gap-[12px] p-[14px]", content...)}}
-			return core.Box("flex-1 min-h-0", rounds, thread, h.visitNavigation(d))
+			navigation := core.Dynamic(func(*core.Scope) core.Node {
+				p := h.State().Current()
+				if pos := dialoguePosition(p, d); pos >= 0 {
+					return h.visitNavigation(p, pos)
+				}
+				return nil
+			})
+			return core.Box("flex-1 min-h-0", rounds, thread, navigation)
 		})
 	})
 }
@@ -100,44 +107,56 @@ func (h hud) speechBubble(host string, m DialogueMessage) core.Node {
 	return core.Box(align+" gap-[5px]", hudLabel(speaker, 11, ui.Semibold, h.tint), box)
 }
 
-// Match a visit from the end of the observed suffix. An older visit may
-// already have left the short trail; never substitute a different step.
-func (h hud) visitNavigation(d Dialogue) core.Node {
-	return core.Dynamic(func(*core.Scope) core.Node {
-		project := h.State().Current()
-		recent := project.Recent
-		if d.Round <= 0 || d.Total < d.Round || len(recent) < 2 {
-			return nil
+// A filtered trail may omit later rounds. Only a successful read from a
+// legacy host with no timestamps can use offsets from the end of the trail.
+func dialoguePosition(p Project, d Dialogue) int {
+	if d.Loading || d.Round <= 0 || d.Round > d.Total || len(p.Recent) < 2 || !inspectable(p, d.StepID) {
+		return -1
+	}
+	if len(p.RecentAt) > 0 || d.At != 0 {
+		return selectedFlow(p, d).position
+	}
+	if d.Issue != "" {
+		return -1
+	}
+	skip := d.Total - d.Round
+	for i := len(p.Recent) - 1; i >= 0; i-- {
+		if p.Recent[i].ID != d.StepID {
+			continue
 		}
-		skip := d.Total - d.Round
-		i := len(recent) - 1
-		for ; i >= 0; i-- {
-			if recent[i].ID == d.StepID {
-				if d.At > 0 && len(project.RecentAt) == len(recent) {
-					if project.RecentAt[i] == d.At {
-						break
-					}
-					continue
-				}
-				if skip == 0 {
-					break
-				}
-				skip--
-			}
+		if skip == 0 {
+			return i
 		}
-		if i < 0 {
-			return nil
+		skip--
+	}
+	return -1
+}
+
+func (h hud) adjacentButton(p Project, pos, delta int, title string, children ...core.Node) core.View {
+	i := pos + delta
+	v := orbitVisit{position: i}
+	enabled := i >= 0 && i < len(p.Recent) && inspectable(p, p.Recent[i].ID)
+	if enabled && len(p.RecentAt) > 0 {
+		v.at = p.RecentAt[i]
+		enabled = selectedFlow(p, Dialogue{StepID: p.Recent[i].ID, At: v.at}).position == i
+	}
+	b := h.button("adjacent-"+strconv.Itoa(delta), title, func() {
+		if enabled {
+			h.inspectVisit(p, v)
 		}
-		link := func(delta int, title string, icon symbol) core.Node {
-			j := i + delta
-			btn := h.button("adjacent-"+strconv.Itoa(delta), title, func() { h.Act("visit", strconv.Itoa(j)) }, glyph(icon, 13, h.tint), hudLabel(title, 12, ui.Medium, h.tint))
-			btn.Disabled = func() bool { return j < 0 || j >= len(recent) }
-			btn.Style.Disabled = &core.Style{Opacity: core.Alpha(.35), Cursor: core.CursorDefault}
-			btn.Class = "w-[86px] h-[34px]"
-			btn.Style.CornerRadius = 12
-			return btn
-		}
-		return core.Box("h-[42px] px-[12px] flex-row items-center justify-between",
-			link(-1, "上一步", lucide.ArrowLeft), hudLabel(fmt.Sprintf("%d / %d", i+1, len(recent)), 11, ui.Semibold, h.muted), link(1, "下一步", lucide.ArrowRight))
-	})
+	}, children...)
+	b.Disabled = func() bool { return !enabled }
+	b.Style.Disabled = &core.Style{Opacity: core.Alpha(.35), Cursor: core.CursorDefault}
+	return b
+}
+
+func (h hud) visitNavigation(p Project, pos int) core.View {
+	link := func(delta int, title string, icon symbol) core.Node {
+		btn := h.adjacentButton(p, pos, delta, title, glyph(icon, 13, h.tint), hudLabel(title, 12, ui.Medium, h.tint))
+		btn.Class = "w-[86px] h-[34px]"
+		btn.Style.CornerRadius = 12
+		return btn
+	}
+	return core.Box("h-[42px] px-[12px] flex-row items-center justify-between",
+		link(-1, "上一步", lucide.ArrowLeft), hudLabel(fmt.Sprintf("%d / %d", pos+1, len(p.Recent)), 11, ui.Semibold, h.muted), link(1, "下一步", lucide.ArrowRight))
 }

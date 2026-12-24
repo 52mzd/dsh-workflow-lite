@@ -15,7 +15,7 @@ import (
 )
 
 func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Node {
-	if !o.contrast {
+	if !o.contrast && !o.onPanel {
 		o.ink, o.muted, o.tint = core.RGB(0xf6f5f2), core.RGB(0xcedce8), core.RGB(0xffd49a)
 	}
 	offset := core.NewSignal(cx, core.Points(0))
@@ -42,7 +42,7 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 			body.Children = append(body.Children, button)
 		}
 		list.Children = append(list.Children, body)
-		return insidePeek(list, layout.list)
+		return o.peekPanel("projects", list, layout, layout.list)
 	})
 	// A new choice reveals the trail. A monitor refresh may update its
 	// rows, but must not replay the animation or discard manual scrolling.
@@ -70,7 +70,7 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 
 func (o observatory) peekGlyph(image symbol, size core.Points, tone core.Color) core.Icon {
 	icon := glyph(image, size, tone)
-	if !o.contrast {
+	if !o.contrast && !o.onPanel {
 		icon.Style.Filters = []core.Filter{
 			core.DropShadow(core.Point{}, 1, core.RGB(0)),
 			core.DropShadow(core.Point{Y: .5}, 1.5, core.RGBA(0, .9)),
@@ -188,12 +188,12 @@ func (o observatory) peekTrail(cx *core.Scope, size core.Size, f orbitFrame, cou
 	o.hover.bind(&trail)
 	if n == 0 {
 		trail.Children = append(trail.Children, core.Box("flex-1 justify-center", o.lettering(hint(p), 12, ui.Medium, o.muted)))
-		return insidePeek(trail, layout.trail)
+		return o.peekPanel("trail", trail, layout, layout.trail)
 	}
 	scroll := position.scroll(p, max(0, core.Points(n*peekVisitRow)+layout.head()-layout.trail.Size.Height))
 	for _, v := range visits {
 		scroll.Children = append(scroll.Children, o.peekVisitRow(cx, layout, p, v, ranks[v]))
 	}
 	trail.Children = append(trail.Children, scroll)
-	return insidePeek(trail, layout.trail)
+	return o.peekPanel("trail", trail, layout, layout.trail)
 }

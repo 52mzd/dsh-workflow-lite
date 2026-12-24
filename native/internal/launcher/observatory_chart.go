@@ -9,11 +9,11 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// Port, path, condition, picker and the leader all use the same host boxes.
+// Port, path, condition, hit area and the leader all use the same host boxes.
 func (o observatory) flowChart(p Project, m flowMap, sel flowSelection, motion *flowMotion, offset *core.Signal[core.Points], f orbitFrame, x, y, right, top, visible core.Points) core.Node {
 	changed := motion.selectVisit(sel, m)
 	layer := core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Width: core.Pt(m.width), Height: core.Pt(m.height)}}
-	layer.Children = append(layer.Children, flowLinks(m, sel.flowCursor, motion), o.flowStreaks(m, sel.flowCursor, motion))
+	layer.Children = append(layer.Children, o.flowLinks(m, sel.flowCursor, motion), o.flowStreaks(m, sel.flowCursor, motion))
 	var current *flowCard
 	for i, c := range m.cards {
 		if c.ID == sel.to {
@@ -51,18 +51,22 @@ func (e flowLink) selected(cursor flowCursor) bool {
 	return e.taken && e.From == cursor.from && e.To == cursor.to
 }
 
-func (e flowLink) paint() (core.Color, string) {
+func (o observatory) wireInk(e flowLink) (core.Color, string) {
+	line, pass, fail := core.RGB(0x8fc8ff), core.RGB(0x74ef99), core.RGB(0xff9e92)
+	if o.onPanel && !o.dark {
+		line, pass, fail = lightGraph.wire, lightGraph.success, lightGraph.danger
+	}
 	switch e.When {
 	case "pass":
-		return core.RGB(0x74ef99), "通过"
+		return pass, "通过"
 	case "fail":
-		return core.RGB(0xff9e92), "未通过"
+		return fail, "未通过"
 	default:
-		return core.RGB(0x8fc8ff), ""
+		return line, ""
 	}
 }
 
-func flowLinks(m flowMap, cursor flowCursor, motion *flowMotion) core.Canvas {
+func (o observatory) flowLinks(m flowMap, cursor flowCursor, motion *flowMotion) core.Canvas {
 	// Allocate animation nodes on mount, outside the canvas paint callback.
 	anim := make([]wireMotion, len(m.links))
 	for i, e := range m.links {
@@ -72,7 +76,7 @@ func flowLinks(m flowMap, cursor flowCursor, motion *flowMotion) core.Canvas {
 		Draw: func(d *core.Drawing, _ core.Size) {
 			scale := float32(math.Sqrt(float64(m.sx * m.sy)))
 			for i, e := range m.links {
-				ink, condition := e.paint()
+				ink, condition := o.wireInk(e)
 				width, opacity := float32(1.05), float32(.42)
 				if e.taken {
 					opacity = .86
@@ -100,7 +104,7 @@ func flowLinks(m flowMap, cursor flowCursor, motion *flowMotion) core.Canvas {
 					if e.When == "fail" {
 						w = 38
 					}
-					fillBox(d, x-w/2, y-7, w, 14, 4, core.RGB(0x0b1a2c).Faded(opacity))
+					fillBox(d, x-w/2, y-7, w, 14, 4, o.sheet.Faded(opacity))
 					d.SetFillColor(ink).FillText(condition, x-w/2+4, y, core.Font{Size: 10, Weight: ui.Semibold})
 				}
 				d.Restore()

@@ -48,17 +48,13 @@ func (o observatory) replayConversation(p Project, width core.Points) core.Node 
 				}
 			}
 			title := strings.TrimSpace(d.StepID + " " + name)
-			head := core.Box("flex-row items-center h-[30px] gap-[6px]", o.callout(p, d.StepID, title, width))
-			if d.Total > 1 && d.Round > 0 {
-				head.Children = append(head.Children, o.replayRounds(d, width))
-			} else {
-				head.Children = append(head.Children, o.lettering(clientName(d.Host), 12, ui.Regular, o.muted))
-			}
+			head := core.Box("flex-row items-center h-[30px] gap-[6px]", o.callout(p, d.StepID, title, width), o.conversationStamp(p, d))
 			column := core.Box("flex-1 min-h-0 gap-[8px]", head)
-			if pos := selectedFlow(p, d).position; pos >= 0 && d.Round > 0 && len(p.Recent) > 1 {
+			if d.Total > 1 {
+				column.Children = append(column.Children, o.replayRounds(d, width))
+			}
+			if pos := dialoguePosition(p, d); pos >= 0 {
 				column.Children = append(column.Children, o.replayJump(p, pos))
-			} else if d.At == 0 && d.Round > 0 {
-				column.Children = append(column.Children, o.visitNavigation(d))
 			}
 			thread := core.Box("gap-[23px] pt-[8px] pr-[4px] pb-[16px]")
 			for i, m := range d.Messages {
@@ -85,6 +81,7 @@ func (o observatory) replayConversation(p Project, width core.Points) core.Node 
 					text = "正在读取步骤对话…"
 				}
 				note := o.lettering(text, 13, ui.Medium, o.muted)
+				note.TestID = "launcher-dialogue-note"
 				note.MaxLines = 0
 				thread.Children = append(thread.Children, note)
 			}
@@ -94,53 +91,75 @@ func (o observatory) replayConversation(p Project, width core.Points) core.Node 
 	})
 }
 
+// The visit time describes the open conversation. Only the host's confirmed
+// round numbers are navigation targets, never positions in a clipped trail.
+func (o observatory) conversationStamp(p Project, d Dialogue) core.Text {
+	text := clientName(d.Host)
+	hint := ""
+	if d.At > 0 {
+		layout := "15:04:05"
+		for i, at := range p.RecentAt {
+			if i < len(p.Recent) && p.Recent[i].ID == d.StepID && at != d.At && at > 0 && at/1000 == d.At/1000 {
+				layout = "15:04:05.000"
+				break
+			}
+		}
+		when := time.UnixMilli(d.At)
+		if text != "" {
+			text += " · "
+		}
+		text += when.Format(layout)
+		hint = when.Format("2006-01-02 15:04:05.000")
+	}
+	t := o.lettering(text, 11, ui.Medium, o.muted)
+	t.TestID, t.Hint = "launcher-conversation-at", hint
+	t.Style.FontFeatures = map[string]int{"tnum": 1}
+	return t
+}
+
 func (o observatory) replayRounds(d Dialogue, width core.Points) core.View {
-	row := core.Box("flex-row items-center gap-[5px]")
+	track := core.Box("flex-1 flex-row items-center gap-[2px] p-[3px] rounded-[10px]")
+	track.Style.Background = o.ink.Faded(.08)
 	first := max(1, min(d.Round-1, d.Total-2))
 	for n := first; n <= min(first+2, d.Total); n++ {
-		tone := o.muted
-		if n == d.Round {
-			tone = o.tint
-		}
 		text := fmt.Sprintf("第 %d 轮", n)
-		label := text
-		// Keep the selected round explicit. The fraction on the next line
-		// counts visits across the whole visible trail, not step rounds.
-		if d.Total > 2 && width < 300 && n != d.Round {
-			label = strconv.Itoa(n)
+		ink := o.muted
+		if n == d.Round {
+			ink = o.tint
 		}
+		label := o.lettering(text, 12, ui.Medium, ink)
+		label.AdjustsFontSizeToFit, label.MinimumFontScale = true, .8
 		id := strconv.Itoa(n)
-		b := o.button("round-"+id, text, func() {
-			if n != d.Round {
-				o.Act("round", id)
-			}
-		}, o.lettering(label, 12, ui.Medium, tone))
-		b.Class = "h-[30px] min-w-[24px]"
-		b.Style.Hover = nil
+		b := o.button("round-"+id, text, func() { o.Act("round", id) }, label)
+		b.Class = "flex-1 min-w-0 h-[28px] rounded-[7px]"
 		b.Selected = func() bool { return n == d.Round }
-		b.Hint = text
-		row.Children = append(row.Children, b)
+		b.Hint = fmt.Sprintf("%s，共 %d 轮", text, d.Total)
+		if n == d.Round {
+			b.Style.Background = o.tint.Faded(.18)
+			b.Style.Hover, b.Style.Active, b.Style.Cursor = nil, nil, core.CursorDefault
+			b.Disabled = func() bool { return true }
+		}
+		track.Children = append(track.Children, b)
+	}
+	row := core.Box("flex-row items-center gap-[8px]", track)
+	row.TestID = "launcher-dialogue-rounds"
+	if d.Total > 3 && width >= 260 {
+		row.Children = append(row.Children, o.lettering(fmt.Sprintf("共 %d 轮", d.Total), 11, ui.Medium, o.muted))
 	}
 	return row
 }
 
 func (o observatory) replayJump(p Project, pos int) core.View {
+	if len(p.RecentAt) == 0 {
+		return o.visitNavigation(p, pos)
+	}
 	link := func(delta int, label string, icon symbol) core.Node {
-		i := pos + delta
-		b := o.button("adjacent-"+strconv.Itoa(delta), label, func() {
-			if i >= 0 && i < len(p.RecentAt) {
-				o.inspectVisit(p, orbitVisit{position: i, at: p.RecentAt[i]})
-			}
-		}, glyph(icon, 13, o.muted), o.lettering(label, 12, ui.Regular, o.muted))
+		b := o.adjacentButton(p, pos, delta, label, glyph(icon, 13, o.muted), o.lettering(label, 12, ui.Regular, o.muted))
 		if delta > 0 {
 			slices.Reverse(b.Children)
 		}
 		b.Class = "h-[36px]"
 		b.Style.Hover = nil
-		b.Disabled = func() bool {
-			return i < 0 || i >= len(p.RecentAt) || p.RecentAt[i] <= 0 || !inspectable(p, p.Recent[i].ID)
-		}
-		b.Style.Disabled = &core.Style{Opacity: core.Alpha(.35), Cursor: core.CursorDefault}
 		return b
 	}
 	count := o.lettering(fmt.Sprintf("%02d  /  %02d", pos+1, len(p.Recent)), 11, ui.Medium, o.muted)

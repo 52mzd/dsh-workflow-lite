@@ -41,7 +41,7 @@ func (o observatory) flowStreaks(m flowMap, cursor flowCursor, motion *flowMotio
 				active = e.From == key || e.To == key
 			}
 			if active {
-				layer.Children = append(layer.Children, flowStreak(cx, i, e, m, motion, current))
+				layer.Children = append(layer.Children, o.flowStreak(cx, i, e, m, motion, current))
 			}
 		}
 		return layer
@@ -73,12 +73,12 @@ func followPath(progress core.AnimatedNode, wire DiagramWire) streakTransform {
 	return streakTransform{field(0), field(1), field(2), field(3), field(4)}
 }
 
-func flowStreak(cx *core.Scope, i int, e flowLink, m flowMap, motion *flowMotion, current bool) core.Canvas {
+func (o observatory) flowStreak(cx *core.Scope, i int, e flowLink, m flowMap, motion *flowMotion, current bool) core.Canvas {
 	count := max(1, min(2, int(math.Round(e.Length/200))))
 	duration := time.Duration(max(1.3, min(5, e.Length/110)) * float64(time.Second))
 	phase := core.NewAnimatedValue(cx, 0)
 	cx.StartAnimation(core.Loop(core.Timing(phase, 1, core.TimingConfig{Duration: duration, Easing: core.BezierEasing(core.Linear)}), 0), nil)
-	ink, _ := e.paint()
+	ink, _ := o.wireInk(e)
 	gradient := core.CanvasLinear(-10, 0, 10, 0,
 		core.GradientStop{Color: ink.Faded(0)},
 		core.GradientStop{Offset: .57, Color: ink},

@@ -268,6 +268,31 @@ func TestLauncherDialogueCancellation(t *testing.T) {
 	}
 }
 
+func TestLauncherDesktopDialogueRoundSwitch(t *testing.T) {
+	c, gate := dialogueRounds(t)
+	close(gate.release)
+	w, l := c.window, c.window.monitor
+	s := l.state.GetUntracked()
+	s.CanDesktop = true
+	l.state.Set(s)
+	w.launcherAction("skin", string(launcher.SkinDesktop))
+	w.launcherAction("visit", "1")
+	c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+	for _, round := range []int{1, 2} {
+		w.launcherAction("round", fmt.Sprint(round))
+		d := l.state.GetUntracked().Dialogue
+		if !d.Loading || d.Round != round || d.Total != 2 || d.At != 0 || d.Host != "" || len(d.Messages) > 0 {
+			t.Fatalf("round choices disappeared or old content remained during switch: %+v", d)
+		}
+		c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
+		s = l.state.GetUntracked()
+		d = s.Dialogue
+		if d.Round != round || d.Total != 2 || d.At != s.Current().RecentAt[round-1] || len(d.Messages) != 1 || d.Messages[0].Text != []string{"审查中", "复审中"}[round-1] {
+			t.Fatalf("round selection and visit disagree: %+v", d)
+		}
+	}
+}
+
 func TestLauncherDesktopDialogueNavigation(t *testing.T) {
 	c, _, _, at := dialogueHarness(t)
 	w, l := c.window, c.window.monitor

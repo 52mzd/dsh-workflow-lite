@@ -58,6 +58,12 @@ func (o observatory) replayReader(cx *core.Scope, size core.Size, x, y, w, h cor
 		})
 		entry := intro(cx, 210*time.Millisecond)
 		side := place(folio, x, y, w, h)
+		if o.onPanel {
+			// Size short documents and histories to their intrinsic height.
+			// The existing scrollport takes over at the available height.
+			side.Style.Height, side.Style.MaxHeight = core.Length{}, core.Pt(h)
+		}
+		side = o.folio(side, "reader")
 		side.StyleFunc = func() core.Style {
 			t := entry()
 			return core.Style{Opacity: core.Alpha(float32(t)), Transform: core.Transform{TranslateX: core.Points(9 * (1 - t))}}
@@ -81,6 +87,9 @@ func (o observatory) readerTabs(p Project, active string, tab *core.Signal[strin
 	step := focusStep(p)
 	tabs := core.Box("h-[28px] flex-row items-center")
 	tabs.Style.Gap = min(32, max(10, (width-180)/3))
+	if o.onPanel {
+		tabs.Style.Gap = 3
+	}
 	for _, t := range []struct {
 		id, key, label string
 		icon           symbol
@@ -109,6 +118,12 @@ func (o observatory) readerTabs(p Project, active string, tab *core.Signal[strin
 		b.Class = "h-[28px]"
 		b.Style.Hover = nil
 		b.Selected = func() bool { return active == t.key }
+		if o.onPanel {
+			b.Class = "h-[28px] px-[7px] rounded-full"
+			b.Style.Gap = 5
+			b.Style.Selected = &core.Style{Background: o.ink.Faded(.11)}
+			b.Style.Hover = &core.Style{Background: o.wash}
+		}
 		if t.key == "dialogue" {
 			b.Disabled = func() bool { return active != "dialogue" && !inspectable(p, step.ID) }
 			b.Style.Disabled = &core.Style{Opacity: core.Alpha(.48), Cursor: core.CursorDefault}

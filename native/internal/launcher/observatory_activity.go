@@ -45,8 +45,8 @@ func (o observatory) openVisit(p Project, v orbitVisit) {
 	o.inspectVisit(p, v)
 }
 
-func (o observatory) inspectVisit(p Project, v orbitVisit) {
-	q := o.State().Current()
+func (h hud) inspectVisit(p Project, v orbitVisit) {
+	q := h.State().Current()
 	id := p.Recent[v.position].ID
 	if p.Root != q.Root || p.Ref != q.Ref || p.Generation != q.Generation || p.Temporary != q.Temporary ||
 		!inspectable(q, id) {
@@ -55,7 +55,7 @@ func (o observatory) inspectVisit(p Project, v orbitVisit) {
 	// Older hosts have no timestamps. Keep their positional navigation
 	// only while the entire observed suffix is still identical.
 	if len(p.RecentAt) == 0 && len(q.RecentAt) == 0 && slices.Equal(p.Recent, q.Recent) {
-		o.Act("visit", strconv.Itoa(v.position))
+		h.Act("visit", strconv.Itoa(v.position))
 		return
 	}
 	if v.at <= 0 || len(q.Recent) != len(q.RecentAt) {
@@ -71,7 +71,7 @@ func (o observatory) inspectVisit(p Project, v orbitVisit) {
 		}
 	}
 	if match >= 0 {
-		o.Act("visit", strconv.Itoa(match))
+		h.Act("visit", strconv.Itoa(match))
 	}
 }
 

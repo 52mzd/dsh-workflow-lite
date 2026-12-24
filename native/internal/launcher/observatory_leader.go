@@ -38,11 +38,19 @@ func (o observatory) refraction(p Project, id string, f orbitFrame, left, right 
 			if dock == (core.Point{}) {
 				return
 			}
+			if o.onPanel {
+				// Keep the pair of end marks outside the material on either side.
+				if dock.X < f.x {
+					dock.X += folioPadding
+				} else {
+					dock.X -= folioPadding
+				}
+			}
 			band, wire := refractedPath(proj.outline, float64(slot)/float64(len(proj.hits)), f, dock)
 			if len(wire) == 0 {
 				return
 			}
-			ink := o.projectInk(p)
+			ink := o.orbitFocus.projectInk(p)
 			if id == p.Root && !o.orbitLit(id) {
 				ink = o.muted.Faded(.65)
 			}

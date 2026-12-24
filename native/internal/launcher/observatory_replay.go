@@ -63,6 +63,7 @@ type flowSelection struct {
 	flowCursor
 	position int
 	at       int64
+	reading  bool
 }
 
 // The host clears Current between actions. Keep the last observed arrival
@@ -72,7 +73,7 @@ func selectedFlow(p Project, d Dialogue) flowSelection {
 	if id == "" {
 		id = focusStep(p).ID
 	}
-	s := flowSelection{flowCursor: flowCursor{to: id}, position: -1}
+	s := flowSelection{flowCursor: flowCursor{to: id}, position: -1, reading: d.StepID != ""}
 	pos := -1
 	if d.StepID == "" {
 		last := len(p.Recent) - 1
@@ -123,11 +124,18 @@ func folioBounds(size core.Size, f orbitFrame, margin core.Points) (left, right,
 // Navigation, title, actions and the map share one origin, even on a desktop
 // much wider than the orbit. The reader survives step and tab changes.
 func (o observatory) replayPanels(size core.Size, f orbitFrame, margin core.Points) core.Node {
-	x, right, top, w, h := folioBounds(size, f, margin)
 	return core.Show{When: func() bool {
 		page := o.menu.shown.Get()
 		return page == "list" || page == "dialogue" || (page == "graph" && o.Canvas == nil)
 	}, Then: func(cx *core.Scope) core.Node {
+		panel := o.panelInk(cx)
+		x, right, top, w, h := folioBounds(size, f, margin)
+		if panel.onPanel {
+			// Match the map and reader origins without moving the ring or
+			// changing the available width used by Workflow Lite's paths.
+			h = panel.mapHeight(size)
+			top = (size.Height - h) / 2
+		}
 		left := core.Show{When: func() bool { return o.menu.shown.Get() != "graph" }, Then: func(cx *core.Scope) core.Node {
 			// A new project gets an entrance. Refreshing the same project or
 			// inspecting an earlier visit doesn't replay the entire workflow.
@@ -150,7 +158,7 @@ func (o observatory) replayPanels(size core.Size, f orbitFrame, margin core.Poin
 				}
 				content := workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
 					return core.Dynamic(func(cx *core.Scope) core.Node {
-						return o.projectFolio(cx, p, size, f, x, w, right, top, motion, offset)
+						return panel.projectFolio(cx, p, size, f, x, w, right, top, motion, offset)
 					})
 				})
 				layer := instrumentLayer(content)
@@ -161,8 +169,16 @@ func (o observatory) replayPanels(size core.Size, f orbitFrame, margin core.Poin
 				return layer
 			})
 		}}
-		return instrumentLayer(left, o.replayReader(cx, size, right, top, w, h))
+		return instrumentLayer(left, panel.replayReader(cx, size, right, top, w, h))
 	}}
+}
+
+func (o observatory) mapHeight(size core.Size) core.Points {
+	margin := core.Points(67)
+	if o.onPanel {
+		margin = 84 // Leave the header and mode controls clear of the inset.
+	}
+	return min(size.Height-2*margin, 820)
 }
 
 // Keep the return target compact. The rest of the title line must pass
@@ -201,7 +217,7 @@ func (o observatory) projectFolio(cx *core.Scope, p Project, size core.Size, f o
 	if p.Root != "" && !p.Temporary {
 		footer = 58
 	}
-	height := min(size.Height-134, 820)
+	height := o.mapHeight(size)
 	title := o.folioTitle(p, size)
 	if motion == nil || !canPreview(p) {
 		status := o.lettering(activityLabel(p, statusLabel(p), ""), 12, ui.Medium, o.muted)
@@ -220,11 +236,17 @@ func (o observatory) projectFolio(cx *core.Scope, p Project, size core.Size, f o
 		if footer > 0 {
 			column.Children = append(column.Children, o.projectTools())
 		}
-		return place(core.Box("flex-1 justify-center", column), x, size.Height/2-135, w, 270)
+		return place(core.Box("flex-1 justify-center", o.folio(column, "flow")), x, size.Height/2-135, w, 270)
 	}
 	m := layoutFlow(p, w, size.Height)
 	visible := min(m.height, height-flowHeading-footer)
 	y := (size.Height - height) / 2
+	if o.onPanel {
+		// The map is a single material, including controls but excluding the
+		// projected leader. Short tasks stop at their last actual row.
+		back := place(nil, x, y, w, flowHeading+visible+footer)
+		root.Children = append(root.Children, o.folio(back, "flow"))
+	}
 	root.Children = append(root.Children, place(title, x, y, w, heading), place(o.flowTools(p, motion), x, y+heading+5, w, 38))
 	if footer > 0 {
 		root.Children = append(root.Children, place(o.projectTools(), x, y+flowHeading+visible+8, w, 50))
@@ -265,6 +287,11 @@ func (o observatory) flowTools(p Project, motion *flowMotion) core.View {
 	}
 	expand := o.button("graph", "查看流程图", o.command("graph"), glyph(lucide.Maximize2, 13, o.tint), o.lettering(target, 12, ui.Medium, o.tint))
 	expand.Class = "h-[30px] rounded-[6px]"
+	if o.onPanel {
+		expand.Class = "h-[28px] px-[8px] rounded-full"
+		expand.Style.Background = o.tint.Faded(.10)
+		count.Style.FontFeatures = map[string]int{"tnum": 1}
+	}
 	tools := core.Box("flex-1 flex-row items-center gap-[6px]", o.lettering("流程图", 13, ui.Semibold, o.ink), count, core.Box("flex-1"), redraw, expand)
 	tools.Style.Borders, tools.Style.BorderColor = core.Edges{Bottom: 1}, o.edge
 	tools.PointerEvents = core.PointerEventsBoxNone

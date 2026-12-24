@@ -156,6 +156,7 @@ func (o observatory) orbitGestures(cx *core.Scope, d core.Points, bounds func() 
 
 func (o observatory) orbitControls(cx *core.Scope, mode func() string, size core.Size, paused *core.Signal[bool], hover func(bool), post func(orbitInput)) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
+		o := o.materialInk(cx)
 		id := mode()
 		command := func(what string) func() {
 			return func() {

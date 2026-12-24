@@ -15,7 +15,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func directoryApp(t *testing.T, size core.Size, initial State) (*nsgotest.App, *core.Signal[*State]) {
+func directoryApp(t *testing.T, size core.Size, initial State, options ...nsgotest.Option) (*nsgotest.App, *core.Signal[*State]) {
 	t.Helper()
 	var state *core.Signal[*State]
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -38,7 +38,7 @@ func directoryApp(t *testing.T, size core.Size, initial State) (*nsgotest.App, *
 				}
 				state.Set(&next)
 			}}.Content(cx)
-	}, nsgotest.Size(size.Width, size.Height), nsgotest.ManualFrames())
+	}, append([]nsgotest.Option{nsgotest.Size(size.Width, size.Height), nsgotest.ManualFrames()}, options...)...)
 	app.PostMessage(lunarSurface, `{"type":"ready"}`)
 	app.Advance(time.Second)
 	return app, state
@@ -230,7 +230,8 @@ func TestDirectoryNativeExpandPreview(t *testing.T) {
 func TestPreviewMenuReadability(t *testing.T) {
 	p := reviewProject()
 	p.Name, p.Generation, p.RecentAt = "Desktop", "g", []int64{1, 2, 3, 4}
-	app, _ := directoryApp(t, core.Size{Width: 1440, Height: 900}, State{Page: preview, Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}})
+	app, _ := directoryApp(t, core.Size{Width: 1440, Height: 900}, State{Page: preview, Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}},
+		nsgotest.Storage(map[string]string{panelMaterialKey: "clear"}))
 	app.Hover("id:launcher-tag-0")
 	app.Advance(450 * time.Millisecond)
 	for _, menu := range []struct{ id, label string }{
@@ -257,7 +258,7 @@ func TestPreviewMenuReadability(t *testing.T) {
 func TestPreviewMenuIconContrast(t *testing.T) {
 	for _, contrast := range []bool{false, true} {
 		s := State{Page: preview, Skin: SkinDesktop, CanDesktop: true, Projects: []Project{folioProject()}}
-		app, state := directoryApp(t, core.Size{Width: 1440, Height: 900}, s)
+		app, state := directoryApp(t, core.Size{Width: 1440, Height: 900}, s, nsgotest.Storage(map[string]string{panelMaterialKey: "clear"}))
 		app.SetEnvironment(core.Environment{IncreaseContrast: contrast})
 		app.Advance(time.Second)
 		checkIcon := func(id string) {

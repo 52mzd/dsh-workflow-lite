@@ -38,16 +38,16 @@ func TestFlowReturnStaysWithProject(t *testing.T) {
 				}
 			}
 			check()
-			if !app.Exists("id:launcher-flow-redraw") || !app.Exists("id:launcher-flow-icon-2.2") || !app.Exists("id:launcher-flow-pick-1") || !app.Exists("id:launcher-flow-pick-3") {
-				t.Fatal("diagram is missing tools, step glyphs or repeat visits")
+			if !app.Exists("id:launcher-flow-redraw") || !app.Exists("id:launcher-flow-icon-2.2") || app.Exists("id:launcher-flow-pick-1") || app.Exists("id:launcher-flow-pick-3") {
+				t.Fatal("diagram lost a tool or glyph, or retained in-card time buttons")
 			}
-			if !app.Exists("id:launcher-flow-step-2.1 >> 完成") || app.Exists("id:launcher-flow-step-2.2 >> 执行中") {
-				t.Fatal("show the state on a single visit and the pickers on a repeat")
+			if !app.Exists("id:launcher-flow-step-2.1 >> 完成") || !app.Exists("id:launcher-flow-step-2.2 >> 执行中") {
+				t.Fatal("single and repeated steps must both show their current state")
 			}
-			app.Press("id:launcher-flow-pick-1")
+			app.Press("id:launcher-flow-step-2.2")
 			app.Advance(500 * time.Millisecond)
 			if state.Get().Page != "dialogue" {
-				t.Fatal("round picker did not open a visit")
+				t.Fatal("repeated step did not open a visit")
 			}
 			check()
 			s.Projects = []Project{s.Projects[0], {Root: p.Root, Name: p.Name, Host: p.Host, Status: "chat"}}
@@ -119,14 +119,14 @@ func TestFlowDrawingKeepsRealRoutesAndRedrawsInOrder(t *testing.T) {
 	}
 	check(2, 0)
 	s.Page = "dialogue"
-	s.Dialogue = Dialogue{StepID: "2.2", At: 2, Round: 1}
+	s.Dialogue = Dialogue{StepID: "2.2", At: 2, Round: 1, Total: 2}
 	state.Set(&s)
 	app.Advance(320 * time.Millisecond)
 	check(0, 2)
 	if opacity(last) < .99 {
 		t.Fatal("picking a visit replayed all cards")
 	}
-	app.Hover("id:launcher-flow-pick-1")
+	app.Hover("id:launcher-round-1")
 	check(0, 2)
 	app.HoverOut()
 	prev := app.Find("id:launcher-flow-links").ID
@@ -222,7 +222,7 @@ func TestFlowNoArrivalWithoutEvidence(t *testing.T) {
 	}
 }
 
-func TestFlowPicksShowAndOpenObservedTime(t *testing.T) {
+func TestFlowCardKeepsExactVisitInClippedTrail(t *testing.T) {
 	p := routedReviewProject()
 	// Twelve recent visits start at the repair before the second of seven reviews.
 	p.Recent, p.RecentAt = nil, nil
@@ -247,15 +247,13 @@ func TestFlowPicksShowAndOpenObservedTime(t *testing.T) {
 					}}.Content(cx)
 			}, nsgotest.Size(1120, 640), nsgotest.ManualFrames())
 			app.Advance(time.Second)
-			id := fmt.Sprint("id:launcher-flow-pick-", pos)
-			label := app.Find(id).Props.Label
+			const id = "id:launcher-flow-step-2.2"
 			stamp := time.UnixMilli(at).Format("15:04:05")
-			if !app.Exists(id+" >> text:"+stamp) || !strings.Contains(label, stamp) || strings.Contains(label, "轮") {
-				t.Errorf("wanted observed time %s in picker and accessible label, got %q", stamp, label)
+			if app.Find("id:launcher-conversation-at").Text != stamp || app.Exists("id:launcher-dialogue-rounds") {
+				t.Errorf("wanted the observed time %s without fabricated rounds", stamp)
 			}
-			card, button := app.Find("id:launcher-flow-card-2.2").WindowFrame(), app.Find(id).WindowFrame()
-			if button.Origin.X < card.Origin.X || button.Origin.X+button.Size.Width > card.Origin.X+card.Size.Width {
-				t.Errorf("selected time extends beyond card: %v / %v", button, card)
+			if !app.Find(id).Props.Selected || !strings.Contains(app.Find(id).Props.Hint, stamp) {
+				t.Errorf("step no longer targets the open visit at %s", stamp)
 			}
 			app.Press(id)
 			if opened != at {
@@ -292,7 +290,11 @@ func TestFlowBackfillPreservesArrivalAndScroll(t *testing.T) {
 		return offsets[2] > 0
 	}
 	app.Advance(2 * time.Second)
-	if redrawing() || !app.Exists("id:launcher-flow-pick-2") {
+	latest := func(at int64) bool {
+		nodes := app.QueryMounted("id:launcher-flow-step-2.2")
+		return len(nodes) == 1 && strings.HasSuffix(nodes[0].Props.Hint, time.UnixMilli(at).Format("15:04:05.000"))
+	}
+	if redrawing() || !latest(4) {
 		t.Fatal("latest review did not settle")
 	}
 	app.ScrollTo(scroll, core.Point{Y: 400})
@@ -305,28 +307,27 @@ func TestFlowBackfillPreservesArrivalAndScroll(t *testing.T) {
 	if redrawing() {
 		t.Error("backfill replayed the same arrival")
 	}
-	if len(app.QueryMounted("id:launcher-flow-pick-3")) != 1 || len(app.QueryMounted("id:launcher-flow-pick-2")) != 0 {
-		t.Fatal("backfill kept stale picker positions")
+	if !latest(4) {
+		t.Fatal("backfill changed the selected review")
 	}
 	next := p
 	next.Recent = append(p.Recent, p.Steps[2], p.Steps[1])
 	next.RecentAt = append(p.RecentAt, 5, 6)
 	state.Set(&State{Page: "list", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{next}})
 	app.Advance(80 * time.Millisecond)
-	if !redrawing() || !app.Exists("id:launcher-flow-pick-5") {
+	if !redrawing() || !latest(6) || !app.Exists("id:launcher-flow-step-2.2") {
 		t.Fatal("new visit on the same route did not replay and scroll into view")
 	}
 }
 
-func TestFlowPairFitsBesideTitle(t *testing.T) {
+func TestRepeatedStepHasOneFullSizeButton(t *testing.T) {
 	for _, tc := range []struct {
 		width, height core.Points
 		unit          int64
-		layout        string
 	}{
-		{1120, 640, 1, "05.000"},
-		{1440, 900, 1000, "04:05"},
-		{3440, 1304, 60000, "15:04"},
+		{1120, 640, 1},
+		{1440, 900, 1000},
+		{3440, 1304, 60000},
 	} {
 		t.Run(fmt.Sprint(tc.width), func(t *testing.T) {
 			p := routedReviewProject()
@@ -336,23 +337,17 @@ func TestFlowPairFitsBesideTitle(t *testing.T) {
 			s := State{Page: "list", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}}
 			app, _ := directoryApp(t, core.Size{Width: tc.width, Height: tc.height}, s)
 			card := app.Find("id:launcher-flow-card-2.2").WindowFrame()
+			b := app.Find("id:launcher-flow-step-2.2")
 			title := app.Find("id:launcher-flow-title-2.2").WindowFrame()
-			if title.Size.Width < 40 {
-				t.Errorf("missing space for step title: %v", title)
+			state := app.Find("id:launcher-flow-state-2.2").WindowFrame()
+			if frame := b.WindowFrame(); frame != card || b.Props.Selected {
+				t.Errorf("live status should not split the card or mark it as being read: %v, %v", card, frame)
 			}
-			start := title.Origin.X + title.Size.Width
-			for _, pos := range []int{1, 3} {
-				id := fmt.Sprint("id:launcher-flow-pick-", pos)
-				pick := app.Find(id)
-				frame := pick.WindowFrame()
-				if frame.Origin.X < start-1 || frame.Origin.X+frame.Size.Width > card.Origin.X+card.Size.Width {
-					t.Errorf("clipped picker: %v between %g and %g", frame, start, card.Origin.X+card.Size.Width)
-				}
-				start = frame.Origin.X + frame.Size.Width
-				stamp := time.UnixMilli(p.RecentAt[pos])
-				if app.Find(id+" >> text:"+stamp.Format(tc.layout)).Text != stamp.Format(tc.layout) || !strings.Contains(pick.Props.Label, stamp.Format("15:04:05.000")) || pick.Props.Hint != pick.Props.Label {
-					t.Errorf("picker lost the visit time: %s / %s", pick.Props.Label, pick.Props.Hint)
-				}
+			if title.Size.Width < 40 || title.Origin.X+title.Size.Width > state.Origin.X || state.Origin.X+state.Size.Width > card.Origin.X+card.Size.Width {
+				t.Errorf("title or status clipped: %v, %v in %v", title, state, card)
+			}
+			if !strings.Contains(b.Props.Hint, time.UnixMilli(p.RecentAt[3]).Format("15:04:05.000")) {
+				t.Fatalf("latest visit missing from hint %q", b.Props.Hint)
 			}
 		})
 	}

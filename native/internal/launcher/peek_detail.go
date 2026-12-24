@@ -148,7 +148,7 @@ func (o observatory) peekDialogue(cx *core.Scope, match peekMatch, read func() D
 	column := core.Box("flex-1 min-h-0", scroll)
 	column.TestID, column.StyleFunc = "launcher-peek-detail", reveal
 	o.hover.bind(&column)
-	pane := insidePeek(column, layout.detail)
+	pane := o.peekPanel("detail", column, layout, layout.detail)
 	pane.StyleFunc = func() core.Style {
 		box := layout.dialogue(height.Get(), offset.Get())
 		return core.Style{Top: core.Pt(box.Origin.Y), Height: core.Pt(box.Size.Height)}
@@ -183,7 +183,7 @@ func (o observatory) peekMessages(d Dialogue, client string, tone core.Color) co
 	group := func(role, text string) core.View {
 		label := o.lettering(role, 11, ui.Regular, tone)
 		label.Style.LetterSpacing, label.Style.LineHeightMultiple = .5, 1.5
-		line := o.lettering(text, 12, ui.Regular, core.RGB(0xf0f6ff))
+		line := o.lettering(text, 12, ui.Regular, o.ink)
 		line.MaxLines, line.Style.LineHeightMultiple = 3, 1.65
 		return core.Box("gap-[3px] mb-[11px]", label, line)
 	}

@@ -37,3 +37,7 @@
 **Constraint** 最近轨迹是经过筛选的有限序列。应按当前授权的任务身份、步骤和实际执行时间确认唯一访问，刷新时保持已验证的访问标识。若发生歧义或权限失效，应清空内容，不能改为显示另一轮同名步骤的对话。验证见 step_dialogue_test.go 和 TestLauncherDialogueThroughWorkflowHost。
 
 来源：arc-ring-monitor（2026-12-22）。补充 req:backend/desktop-sessions#observed-trail，沿用 req:backend/desktop-sessions#preview-authority 的权限范围。
+
+切换轮次或监控视图时，完整记录里可能包含最近轨迹已过滤的单独派发。按总轮数倒推「上一步 / 下一步」会跳到另一轮的相邻步骤。各视图应等执行时间唯一匹配后再开放相邻导航。只有旧宿主整条轨迹都不提供时间，且本轮已成功读完时，才能按轮次定位。筛选规则见 `desktop/workflow-host/launcherVisits.ts`，跨视图验证见 `native/internal/launcher/observatory_folio_test.go`。
+
+来源：ring-frosted-surfaces（2026-12-24）。沿用本节的任务身份和授权约束。
