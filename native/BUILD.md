@@ -29,6 +29,14 @@ make run
 
 没有 Make 时可在 `desktop/` 运行 `npm run package:go-studio -- macos_arm64`，多个目标用逗号分隔。请随程序一起分发整个目录。单独运行 NSGo 的裸构建命令不会装配前端和服务。macOS 使用临时签名，未做公证。Windows 需要 WebView2，Linux 需要 NSGo 桌面依赖和 WebKitGTK 6.0。
 
+## 贺岁开屏
+
+正式桌面程序为同一用户的前三次主窗口启动播放《一笔生春》。播放中可以按键或点击进入，播完停在贺图。系统开启减少动态效果或视频无法解码时显示静态贺图。第四次直接恢复工作区。唤回已隐藏的窗口、切换外观和项目都不占用次数。
+
+构建时将 `media/spring/` 下的影片和贺图放进 `.studio/spring/`，由原生播放器读取。正式包中的目录和 `ui/` 平级。更新片源时同步替换对应的收尾画面，保留 16:9 比例和内嵌音轨。
+
+`make run` 是开发模式，跳过开屏。运行 `go test -count=1 -run '^TestSpring' ./internal/webstudio` 可以在临时目录检查次数、按键、转场和降级行为。验收实际播放器时使用 `make packages` 生成的程序，在独立测试账户中连续启动四次，每次用「退出」完全关闭。保留个人配置目录中的 `app.workflowlite.studio/spring/`。
+
 ## 同步 SpecRune 服务
 
 在 `desktop/` 运行 `node scripts/specrune.mjs --check ../SpecRune`，核对插件文件和版本。升级时运行 `node scripts/specrune.mjs --sync ../SpecRune` 后再次检查，保留上游许可证。Go 桌面版打包服务端路由和私有管道适配器，项目界面在 `desktop/src/workflow/studio/` 中维护。构建会检查独立的插件页面没有混入 Go 版。

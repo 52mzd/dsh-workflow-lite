@@ -66,6 +66,14 @@ await build({
   },
 })
 renameSync(join(monitor, 'monitor.html'), join(monitor, 'index.html'))
+
+// The native player covers both layouts. Keep its media outside the two
+// WebView roots so neither the editor nor the monitor can serve it.
+const spring = join(stage, 'spring')
+mkdirSync(spring, { recursive: true })
+for (const name of ['film.mp4', 'poster.jpg'])
+  cpSync(join(root, '../native/media/spring', name), join(spring, name))
+
 const runtime = join(stage, 'runtime')
 rmSync(runtime, { force: true, recursive: true })
 for (const name of ['workflow.mjs', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'skills'])

@@ -38,7 +38,7 @@ func (w *Window) send(action, value string) {
 }
 
 func (w *Window) action(name string) func() {
-	return func() { w.send(name, "") }
+	return w.workspaceAction(func() { w.send(name, "") })
 }
 
 // Keep the platform WebView mounted across page, sidebar and toolbar changes.
@@ -59,8 +59,9 @@ func (w *Window) shell(cx *core.Scope, view core.WebView) core.Node {
 	width := core.NewSignal(cx, core.Points(222))
 	sidebarWidth := func() core.Points { return min(width.Get(), max(198, cx.Env().Window().Width-680)) }
 	dialog, showSearch := w.searchDialog(cx)
+	showSearch = w.workspaceAction(showSearch)
 	w.showSearch = showSearch
-	w.menus(cx, showSearch, func() { setOpen(!open.Get()) })
+	w.menus(cx, showSearch, w.workspaceAction(func() { setOpen(!open.Get()) }))
 	colors := ui.ColorsOf(cx)
 	title := ui.Textf(func() string { return w.chrome.Get().Title }, 15, ui.Semibold, colors.Text)
 	title.MaxLines = 1
@@ -89,7 +90,12 @@ func (w *Window) shell(cx *core.Scope, view core.WebView) core.Node {
 		)},
 		Header: []core.Node{heading}, Actions: []core.Node{titleBarDrag(cx), core.Dynamic(w.toolbar)},
 	}
-	return core.Box("w-full h-full", studioShell(cx, shell, view, ring.Get), dialog)
+	root := core.Box("w-full h-full", studioShell(cx, shell, view, ring.Get), dialog)
+	// A native modal blocks clicks, but screen readers can still traverse
+	// its siblings unless we hide them from the accessibility tree.
+	w.splashOpen = core.NewSignal(cx, false)
+	root.AccessibilityElementsHidden = w.splashOpen.Get
+	return root
 }
 
 func supportsSidebarGlass(cx *core.Scope) bool {

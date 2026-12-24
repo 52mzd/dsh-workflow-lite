@@ -18,6 +18,9 @@ type closeAttempt struct {
 }
 
 func (w *Window) onQuit(q *desktop.QuitRequest) {
+	if w.spring != nil {
+		w.spring.dismiss()
+	}
 	if q.Forced() {
 		return
 	}

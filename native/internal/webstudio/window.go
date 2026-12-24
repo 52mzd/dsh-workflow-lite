@@ -26,6 +26,9 @@ type Window struct {
 	monitor    *monitorWindow
 	monitorDir string
 	ring       *ringReader
+	spring     *springScreen
+	splashOpen *core.Signal[bool]
+	didSpring  bool
 	projectState
 	panelState
 	tasks      []follow.Entry
@@ -56,16 +59,30 @@ func (w *Window) Root(cx *core.Scope) core.Node {
 	cx.SetLocale("zh-Hans")
 	cx.SetTitle(appName)
 	p, err := locations()
-	if err == nil {
-		var v core.WebView
-		w.monitorDir = filepath.Join(filepath.Dir(p.ui), "monitor")
-		w.prepareLauncher(cx)
-		v, err = w.mount(cx, p)
-		if err == nil {
-			w.startLauncher(p)
-			return w.shell(cx, v)
-		}
+	if err != nil {
+		return loadError(err)
 	}
+	w.monitorDir = filepath.Join(filepath.Dir(p.ui), "monitor")
+	w.prepareLauncher(cx)
+	// Give the editor a sibling scope. Installing its WebView policy on
+	// the root would also revoke the monitor's native click-through access.
+	editor := core.Func(func(editor *core.Scope) core.Node {
+		v, err := w.mount(editor, p)
+		if err != nil {
+			return loadError(err)
+		}
+		w.startLauncher(p)
+		return w.shell(editor, v)
+	})
+	if core.App().Development {
+		return editor
+	}
+	// Mount after the editor, in a sibling scope. Only this native layer
+	// needs to read the bundled movie outside the WebView's asset root.
+	return core.Group{editor, core.Func(func(cx *core.Scope) core.Node { return w.springSplash(cx, p) })}
+}
+
+func loadError(err error) core.Node {
 	return core.Text{Class: "p-6", Content: "无法加载 " + appName + "。" + err.Error()}
 }
 
@@ -168,6 +185,9 @@ func (w *Window) handle(r web.Request, respond answer) {
 			return
 		}
 		w.chrome.Set(state)
+		if w.spring != nil {
+			w.spring.hasChrome = true
+		}
 		respond(true, nil)
 	case "studio_state":
 		var cursor struct {
