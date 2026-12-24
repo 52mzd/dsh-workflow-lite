@@ -1,0 +1,29 @@
+{
+  "id": "ring-live-prefetch",
+  "name": "ring-live-prefetch",
+  "title": "活跃会话提前加载步骤对话并对齐星环原型",
+  "description": "发现活跃且有任务绑定的 Codex、DSH 会话就进行受控预读，随后增量更新，步骤悬停快速查看。按 Orbit Signals 原型实测核准桌面监控的布局与交互。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-24",
+  "completedAt": "2026-12-24",
+  "branch": "codex/nsgo-desktop-experiment",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-24-monitor-read-budget"
+  ],
+  "parent": null,
+  "decompose_reason": "同一星环步骤菜单从活跃发现到鼠标悬停的端到端体验，展示和预读共用同一组真实访问、身份检查与原型对照验收。",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
