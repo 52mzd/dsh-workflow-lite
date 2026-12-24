@@ -29,6 +29,14 @@ func (w *Window) launcherAction(command, target string) {
 		}
 	case "compact", "list", "graph", "settings":
 		l.setPage(command)
+	case "live-preview":
+		if state.Skin != launcher.SkinDesktop || !state.CanDesktop {
+			return
+		}
+		state.LivePreview = !state.LivePreview
+		l.prefs.LivePreview = state.LivePreview
+		l.state.Set(state)
+		l.save(w.cx)
 	case "orbit", "hover":
 		if !state.FloatingRing() {
 			return

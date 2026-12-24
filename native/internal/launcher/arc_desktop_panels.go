@@ -35,7 +35,7 @@ func (o observatory) desktopTrail(p Project, capacity int) core.Node {
 		if len(p.RecentAt) == len(p.Recent) {
 			v.at = p.RecentAt[i]
 		}
-		title := step.ID + " " + stepTitle(step)
+		title := step.ID + " " + visitTitle(p, i)
 		ink := o.muted
 		if i == len(p.Recent)-1 {
 			ink = o.projectInk(p)

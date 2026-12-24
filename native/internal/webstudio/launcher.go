@@ -10,7 +10,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/ring"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 )
@@ -30,6 +32,10 @@ type monitorWindow struct {
 	done         chan struct{}
 	picking      bool
 	noticeID     uint64
+	activity     *evidence.ActivityReader
+	warm         map[ring.StepRequest]*warmTask
+	sources      *core.Signal[map[string]*launcherSource]
+	stopWarm     func()
 	preview      *monitorSession
 	dialogue     dialogueReader
 	stepOrigin   string
@@ -41,6 +47,7 @@ type launcherPrefs struct {
 	Desktop        bool          `json:"desktop"`
 	Hidden         bool          `json:"hidden"`
 	ManualExpand   bool          `json:"manualExpand,omitempty"`
+	LivePreview    bool          `json:"livePreview,omitempty"`
 	RegisteredOnly bool          `json:"registeredOnly,omitempty"`
 	Skin           launcher.Skin `json:"skin,omitempty"`
 }
@@ -84,7 +91,8 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 	}
 	initial := launcher.State{
 		Page: "compact", Skin: l.prefs.Skin, RegisteredOnly: l.prefs.RegisteredOnly,
-		ManualExpand: l.prefs.ManualExpand, Desktop: l.prefs.Desktop, CanLevel: desktop.Capabilities(cx).Level,
+		ManualExpand: l.prefs.ManualExpand, LivePreview: l.prefs.LivePreview,
+		Desktop: l.prefs.Desktop, CanLevel: desktop.Capabilities(cx).Level,
 	}
 	l.state = core.NewSignalFunc(cx, initial, func(a, b launcher.State) bool { return reflect.DeepEqual(a, b) })
 	width, height := launcher.MonitorSize(initial.Page, initial.Skin)
@@ -105,7 +113,7 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 		})
 		orbit := monitorPage(child, w.monitorDir)
 		v := launcher.View{
-			Documents: w.monitorDocuments, PreviewVisit: w.previewVisit,
+			Documents: w.monitorDocuments, PreviewVisit: w.previewVisit, VisitHistory: w.monitorHistory,
 			Orbit: orbit, Canvas: monitorCanvas(orbit), State: l.state.Get, Act: w.launcherAction, Drag: launcher.DragHandle, Drop: w.dropMonitorFolders}
 		return v.WindowContent(child)
 	})
@@ -121,6 +129,8 @@ func (w *Window) startLauncher(p paths) {
 		return
 	}
 	cx := w.cx
+	l.activity = evidence.NewActivityReader()
+	w.bindLauncherWarm()
 	w.bindLauncherDialogue()
 	// A window close keeps the editor, its unsaved history, and the job alive.
 	// An explicit app quit still travels through onQuit and the save barrier.
@@ -143,10 +153,11 @@ func (w *Window) startLauncher(p paths) {
 	cx.Cleanup(cancel)
 	go func() {
 		defer close(l.done)
-		watchActiveLauncher(ctx, p, w.host, l.changes, func(rows []launcher.Project) {
+		watchActiveLauncher(ctx, p, w.host, l.changes, l.activity, func(snapshot launcherSnapshot) {
 			cx.Post(func() {
 				if ctx.Err() == nil {
-					l.publish(rows, w.ws.path, w.run)
+					l.sources.Set(snapshot.sources)
+					l.publish(snapshot.rows, w.ws.path, w.run)
 				}
 			})
 		})
@@ -161,6 +172,9 @@ func (w *Window) startLauncher(p paths) {
 }
 
 func (l *monitorWindow) stop() {
+	if l != nil && l.stopWarm != nil {
+		l.stopWarm()
+	}
 	if l != nil && l.cancel != nil {
 		l.cancel()
 		<-l.done

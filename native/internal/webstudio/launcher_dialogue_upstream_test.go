@@ -25,7 +25,7 @@ func checkLauncherDialogueThroughWorkflowHost(t *testing.T, skin launcher.Skin) 
 	c, _, _, at := dialogueHarness(t)
 	w, l := c.window, c.window.monitor
 	s := l.state.GetUntracked()
-	s.Skin, s.CanDesktop = skin, true
+	s.Skin, s.CanDesktop, s.LivePreview = skin, true, skin == launcher.SkinDesktop
 	l.state.Set(s)
 	script, err := filepath.Abs("../../../desktop/runtime/workflow.mjs")
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,11 +27,24 @@ const activityTimeout = 15 * time.Minute
 // never conversation contents, and drop entries on removal or rotation.
 type ActivityReader struct {
 	codex, dsh string
-	cache      map[string]activityLog
+	cache      atomic.Pointer[activityIndex]
 }
+
+type activityIndex map[string]activityLog
 
 func NewActivityReader() *ActivityReader {
 	return &ActivityReader{codex: home("CODEX_HOME", ".codex"), dsh: home("DSH_HOME", ".dsh")}
+}
+
+// Fork gives a new worker the last complete set of file cursors. Published
+// maps are immutable. Each worker still scans for changes and independently
+// validates live turns before reading any task content.
+func (r *ActivityReader) Fork() *ActivityReader {
+	next := NewActivityReader()
+	if r != nil && r.codex == next.codex && r.dsh == next.dsh {
+		next.cache.Store(r.cache.Load())
+	}
+	return next
 }
 
 // Scan checks dates by last write rather than creation. Resuming a Codex
@@ -39,7 +53,11 @@ func (r *ActivityReader) Scan(ctx context.Context, now time.Time) []Activity {
 	cutoff := now.Add(-activityTimeout)
 	// Events can land during discovery, after the caller sampled now.
 	latest := now.Add(2 * time.Second).UnixMilli()
-	next := make(map[string]activityLog)
+	var previous activityIndex
+	if index := r.cache.Load(); index != nil {
+		previous = *index
+	}
+	next := make(activityIndex)
 	var active []Activity
 	for _, store := range []struct{ host, dir string }{{"codex", r.codex}, {"dsh", r.dsh}} {
 		if ctx.Err() != nil || !filepath.IsAbs(store.dir) {
@@ -69,7 +87,7 @@ func (r *ActivityReader) Scan(ctx context.Context, now time.Time) []Activity {
 				return
 			}
 			key := store.host + "/" + name
-			log := r.cache[key]
+			log := previous[key]
 			if !unchanged(info, log.stamp) {
 				log = log.refresh(ctx, root, name, info, store.host, id)
 			}
@@ -85,7 +103,7 @@ func (r *ActivityReader) Scan(ctx context.Context, now time.Time) []Activity {
 	if ctx.Err() != nil {
 		return nil
 	}
-	r.cache = next
+	r.cache.Store(&next)
 	return active
 }
 

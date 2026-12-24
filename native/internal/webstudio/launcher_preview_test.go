@@ -14,7 +14,6 @@ import (
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
@@ -23,7 +22,7 @@ func TestNativePreviewUsesBoundTaskOnly(t *testing.T) {
 	w := c.window
 	l := w.monitor
 	s := l.state.GetUntracked()
-	s.Skin, s.CanDesktop, s.Page = launcher.SkinDesktop, true, "peek"
+	s.Skin, s.CanDesktop, s.LivePreview, s.Page = launcher.SkinDesktop, true, true, "peek"
 	p := s.Current()
 	p.Recent, p.RecentAt = p.Steps, []int64{at}
 	bindingFile(t, filepath.Join(p.Root, ".specrune/tasks/demo/prd.md"), "# 原任务")
@@ -79,7 +78,7 @@ func (h *previewGate) Call(ctx context.Context, req upstream.Request) (json.RawM
 
 // Mount the actual monitor child window. Calling previewVisit on the editor
 // scope alone cannot catch a read that is disposed with a changing menu row.
-func hoverPreview(t *testing.T) (clientScreen, *nsgotest.Surface, *previewGate) {
+func hoverVisit(t *testing.T, prefs string) (clientScreen, *nsgotest.Surface, *previewGate) {
 	t.Helper()
 	c, _, _, at := dialogueHarness(t)
 	p := c.window.monitor.state.GetUntracked().Current()
@@ -90,16 +89,13 @@ func hoverPreview(t *testing.T) (clientScreen, *nsgotest.Surface, *previewGate) 
 		"owners":["dsh_worker","dsh_worker"],"canvas":{}}`, at, at+3)
 	h := &previewGate{service: &capture{result: json.RawMessage(result)}, release: make(chan struct{}), canceled: make(chan struct{})}
 	w := &Window{ws: c.window.ws, data: c.window.data, host: h}
-	env := dragEnvironment()
-	env.WindowCapabilities = desktop.WindowCapabilities{Place: true, Transparent: true}
-	env.Displays = []core.DisplayInfo{{ID: "main", Main: true, Frame: core.Bounds{Size: core.Size{Width: 1440, Height: 900}}}}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		w.cx = cx
 		w.prepareLauncher(cx)
 		w.bindLauncherDialogue()
 		w.monitor.window.Show()
 		return core.View{}
-	}, nsgotest.Environment(env), nsgotest.Storage(map[string]string{launcherKey: `{"skin":"arc-desktop"}`}))
+	}, nsgotest.Environment(desktopMonitorEnvironment()), nsgotest.Storage(map[string]string{launcherKey: prefs}))
 	widget := app.Surface("id:launcher")
 	w.monitor.publish([]launcher.Project{p}, "", nil)
 	widget.Press("id:launcher-toggle")
@@ -108,11 +104,54 @@ func hoverPreview(t *testing.T) (clientScreen, *nsgotest.Surface, *previewGate) 
 	app.Advance(150 * time.Millisecond)
 	widget.Hover("id:launcher-peek-visit-0")
 	app.Advance(120 * time.Millisecond)
+	return clientScreen{app, w}, widget, h
+}
+
+const liveMonitorPrefs = `{"skin":"arc-desktop","livePreview":true}`
+
+func hoverPreview(t *testing.T) (clientScreen, *nsgotest.Surface, *previewGate) {
+	t.Helper()
+	app, widget, h := hoverVisit(t, liveMonitorPrefs)
+	if !widget.Exists("id:launcher-peek-pending") || widget.Exists("text:正在读取步骤对话…") {
+		t.Fatal("a fast preview should not flash a loading message")
+	}
+	app.Advance(150 * time.Millisecond)
 	app.WaitUntil(2*time.Second, func() bool { return h.calls.Load() > 0 })
 	if !widget.Exists("text:正在读取步骤对话…") {
 		t.Fatal("missing initial loading state")
 	}
-	return clientScreen{app, w}, widget, h
+	return app, widget, h
+}
+
+func TestNativePreviewOffKeepsVisitsOnDemand(t *testing.T) {
+	c, widget, h := hoverVisit(t, `{"skin":"arc-desktop"}`)
+	l := c.window.monitor
+	const row = "id:launcher-peek-visit-0"
+	for _, id := range []string{row, "id:launcher-peek-visit-1", row} {
+		widget.Hover(id)
+		c.Advance(launcherInterval)
+		if h.calls.Load() != 0 || l.preview != nil || widget.Exists("id:launcher-peek-detail") ||
+			widget.Exists("id:launcher-peek-pending") || widget.Exists("id:launcher-peek-open") {
+			t.Fatal("a hover read or displayed a disabled preview")
+		}
+		for _, child := range widget.Find(id).Children {
+			if child.Kind == nsgotest.KindCanvas {
+				t.Fatal("step points to an unavailable preview")
+			}
+		}
+	}
+	close(h.release)
+	widget.Press(row)
+	c.WaitUntil(2*time.Second, func() bool { return len(l.state.GetUntracked().Dialogue.Messages) == 1 })
+	s := l.state.GetUntracked()
+	if h.calls.Load() != 1 || s.Page != "dialogue" || s.Dialogue.At != s.Current().RecentAt[0] ||
+		s.Dialogue.Messages[0].Text != "审查中" {
+		t.Fatal("press did not load exactly the clicked visit")
+	}
+	c.window.launcherAction("back", "")
+	if l.preview != nil || l.dialogue.reader != nil || len(l.warm) > 0 {
+		t.Fatal("closing the explicit dialogue retained a reader")
+	}
 }
 
 func TestNativePreviewSurvivesMonitorRefresh(t *testing.T) {
@@ -245,7 +284,7 @@ func TestNativePreviewSwitchReusesOnlySameTask(t *testing.T) {
 }
 
 func TestNativePreviewCancelsOnChange(t *testing.T) {
-	for _, change := range []string{"task", "ref", "registration", "scope", "close", "offline"} {
+	for _, change := range []string{"task", "ref", "registration", "scope", "close", "offline", "disable", "fallback", "skin"} {
 		t.Run(change, func(t *testing.T) {
 			c, widget, h := hoverPreview(t)
 			l := c.window.monitor
@@ -264,6 +303,12 @@ func TestNativePreviewCancelsOnChange(t *testing.T) {
 				s.Page = "compact"
 			case "offline":
 				p.Status = "offline"
+			case "disable":
+				s.LivePreview = false
+			case "fallback":
+				s.CanDesktop = false
+			case "skin":
+				s.Skin = launcher.SkinRing
 			}
 			s.Projects = []launcher.Project{p}
 			l.state.Set(s)

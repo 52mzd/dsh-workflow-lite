@@ -39,6 +39,13 @@ func TestDirectoryNowFollowsOnlyVerifiedReplies(t *testing.T) {
 		}.Content(cx)
 	}, nsgotest.Size(1120, 640), nsgotest.ManualFrames())
 	const summary, open = "id:launcher-directory-summary", "id:launcher-directory-open"
+	if reads != 0 || app.Find(summary).Text != p.Task || !app.Exists("id:launcher-trail-visit-3") {
+		t.Fatal("default directory must show the task and visits without reading replies")
+	}
+	enabled := *state.GetUntracked()
+	enabled.LivePreview = true
+	state.Set(&enabled)
+	app.Settle()
 	if app.Find(summary).Text != p.Task || !app.Exists("text:Codex + DSH · 2.2 审查") {
 		t.Fatal("loading preview lost the live task")
 	}

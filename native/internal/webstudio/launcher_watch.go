@@ -8,20 +8,40 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/ring"
 )
+
+// Project rows carry display facts only. The task's private feed can start
+// preparing messages as soon as its binding is known, before projection.
+type launcherSource struct {
+	ref, generation string
+	feed            ring.MonitorFeed
+}
+
+type launcherSnapshot struct {
+	rows    []launcher.Project
+	sources map[string]*launcherSource
+}
+
+func (r *launcherReader) monitorSource(e follow.Entry) *launcherSource {
+	return &launcherSource{ref: e.Ref, generation: e.Generation, feed: ring.MonitorFeed{Root: r.root, Identity: r.ws.identity, Events: &r.feed}}
+}
 
 // The registry, not a WebView's active tab or visibility, owns the readers.
 // Only this goroutine publishes complete, ordered, immutable snapshots.
-func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []launcherTarget, publish func([]launcher.Project)) {
+func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []launcherTarget, publish func(launcherSnapshot)) {
 	type subscription struct {
 		target  launcherTarget
 		project launcher.Project
+		bound   *launcherSource
 		stop    context.CancelFunc
 	}
 	type result struct {
 		source  *subscription
 		project launcher.Project
+		bound   *launcherSource
 	}
 	active := map[string]*subscription{}
 	defer func() {
@@ -56,9 +76,9 @@ func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []
 						sub.project.Status = "managed"
 					}
 					if !target.temporary || len(target.sessions) != 0 {
-						go pollLauncher(life, target, p, host, slots, func(project launcher.Project) {
+						go pollLauncher(life, target, p, host, slots, func(project launcher.Project, bound *launcherSource) {
 							select {
-							case results <- result{sub, project}:
+							case results <- result{sub, project, bound}:
 							case <-life.Done():
 							}
 						})
@@ -75,24 +95,32 @@ func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []
 			active = next
 		case update := <-results:
 			sub := active[update.project.Root]
-			if sub != update.source || reflect.DeepEqual(sub.project, update.project) {
+			if sub != update.source || sub.bound == update.bound && reflect.DeepEqual(sub.project, update.project) {
 				continue
 			}
 			sub.project = update.project
+			sub.bound = update.bound
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		snapshot := make([]launcher.Project, len(order))
+		sources := make(map[string]*launcherSource, len(order))
 		for i, sub := range order {
 			snapshot[i] = sub.project
+			if sub.bound != nil {
+				sources[sub.project.Root] = sub.bound
+			}
 		}
-		publish(snapshot)
+		publish(launcherSnapshot{snapshot, sources})
 	}
 }
 
-func pollLauncher(ctx context.Context, target launcherTarget, p paths, host service, slots chan struct{}, send func(launcher.Project)) {
+func pollLauncher(ctx context.Context, target launcherTarget, p paths, host service, slots chan struct{}, send func(launcher.Project, *launcherSource)) {
 	reader := launcherReader{root: target.root, generation: target.generation, sessions: target.sessions, runs: filepath.Join(p.data, "runs"), host: host}
+	reader.onBound = func(bound *launcherSource) {
+		send(launcher.Project{Root: target.root, Name: filepath.Base(target.root), Host: target.host, Temporary: target.temporary, Status: "chat"}, bound)
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -117,7 +145,10 @@ func pollLauncher(ctx context.Context, target launcherTarget, p paths, host serv
 		if target.host == "" {
 			project.Status = "managed"
 		}
-		send(project)
+		if project.Status != "active" {
+			reader.source = nil
+		}
+		send(project, reader.source)
 		timer.Reset(launcherInterval)
 	}
 }

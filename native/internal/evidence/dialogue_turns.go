@@ -4,7 +4,9 @@ package evidence
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"time"
 )
@@ -41,10 +43,46 @@ func (c *dialogueLog) window(at int64) (turnWindow, bool) {
 // immutable log snapshot. The caller supplies the task's next step / archive
 // limit. A missing or ambiguous turn never authorizes a time-only fallback.
 func (logs *DialogueReader) ReadVisit(root, key, task string, at, until int64, initial bool) ([]Message, bool) {
-	if at <= 0 || until < at || task == "" {
+	return logs.ReadVisitAt(context.Background(), nil, root, key, task, at, until, initial)
+}
+
+// ReadVisitAt uses the same committed log prefix as the event projection.
+func (logs *DialogueReader) ReadVisitAt(ctx context.Context, version *LogVersion, root, key, task string, at, until int64, initial bool) ([]Message, bool) {
+	read := VisitRead{Logs: logs}
+	return read.ReadVisitAt(ctx, version, root, key, task, at, until, initial)
+}
+
+// VisitVersion is evidence for one already displayed turn. Never retain
+// the parsed turn, its task switches or its messages for an oversized log.
+type VisitVersion struct {
+	log       LogVersion
+	root, cwd string
+}
+
+// The event projection can lag an append. Both the actual file and
+// the projected prefix must still match the original visit.
+func (p *VisitVersion) matches(actual os.FileInfo, v LogVersion) bool {
+	return unchanged(actual, p.log.stamp) && unchanged(v.stamp, p.log.stamp) &&
+		v.offset == p.log.offset && v.tail == p.log.tail && matchesWorkspace(p.root, p.cwd)
+}
+
+// VisitRead belongs to one monitor request. An automatic read can confirm
+// the previous display, but only a click can read past the retention limit.
+type VisitRead struct {
+	Logs               *DialogueReader
+	Automatic, Limited bool // file count or per-log retention budget
+	Previous, Version  *VisitVersion
+}
+
+func (r *VisitRead) ReadVisitAt(ctx context.Context, version *LogVersion, root, key, task string, at, until int64, initial bool) ([]Message, bool) {
+	r.Limited, r.Version = false, nil
+	if ctx.Err() != nil || at <= 0 || until < at || task == "" {
 		return nil, false
 	}
-	c := logs.snapshot(root, key)
+	return r.visit(r.load(ctx, root, key, version), task, at, until, initial)
+}
+
+func (r *VisitRead) visit(c *dialogueLog, task string, at, until int64, initial bool) ([]Message, bool) {
 	if c == nil {
 		return nil, false
 	}
@@ -58,6 +96,9 @@ func (logs *DialogueReader) ReadVisit(root, key, task string, at, until int64, i
 	until, initiating, ok := w.taskInterval(task, at, until)
 	if !ok {
 		return nil, false
+	}
+	if r.Limited {
+		r.Version = &VisitVersion{LogVersion{c.stamp, c.offset, c.tail}, w.root, w.cwd}
 	}
 	var prompt Message
 	var result []Message

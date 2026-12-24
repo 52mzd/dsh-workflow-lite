@@ -70,6 +70,18 @@ func TestReplayReaderAndStepFocus(t *testing.T) {
 		t.Fatalf("document clipped: %v of %v", scroll.Frame, scroll.Content)
 	}
 	app.ScrollTo(reader, core.Point{Y: 32})
+	s := *state.Get()
+	s.Notice = "updated"
+	state.Set(&s)
+	app.Settle()
+	if app.Find(reader).Offset.Y != 32 {
+		t.Fatal("a status refresh reset the reader")
+	}
+	app.Press("id:launcher-file-1")
+	if !app.Exists("text:Private design") || app.Exists("id:launcher-visit-1") {
+		t.Fatal("file selection failed or document space lost to the execution log")
+	}
+	app.Press("id:launcher-history")
 	before := app.Find(step).TextStyle.Color
 	original := wire.Ops
 	for _, test := range []struct {
@@ -98,18 +110,6 @@ func TestReplayReaderAndStepFocus(t *testing.T) {
 	if len(actions) != 0 || app.Find(step).TextStyle.Color != before || !reflect.DeepEqual(original, app.Find(leader).Ops) {
 		t.Fatal("hover moved replay or refraction")
 	}
-	s := *state.Get()
-	s.Notice = "updated"
-	state.Set(&s)
-	app.Settle()
-	if app.Find(reader).Offset.Y != 32 {
-		t.Fatal("a status refresh reset the reader")
-	}
-	app.Press("id:launcher-file-1")
-	if !app.Exists("text:Private design") {
-		t.Fatal("file selection failed")
-	}
-	app.Press("id:launcher-history")
 	app.Hover("id:launcher-visit-1")
 	app.Press("id:launcher-visit-1")
 	app.HoverOut()

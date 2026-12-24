@@ -4,6 +4,7 @@ package follow
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -155,17 +156,23 @@ func (f *Feed) Read(folder string) ([]Entry, []upstream.Session, error) {
 	if err != nil || nav.history == nil {
 		return nav.entries, nil, err
 	}
-	return nav.read(true)
+	return nav.read(context.Background(), true, nil)
 }
 
 // ReadLive reads the task belonging to an executing desktop job or one of
 // the ongoing conversations. A valid but idle pointer is not a candidate.
 // Keep all history for the chosen task (including earlier relay clients).
 func (f *Feed) ReadLive(folder, generation string, sessions []string) ([]Entry, []upstream.Session, error) {
-	return f.readLive(folder, generation, sessions, nil)
+	return f.ReadLiveContext(context.Background(), folder, generation, sessions, nil)
 }
 
-func (f *Feed) readLive(folder, generation string, sessions, only []string) ([]Entry, []upstream.Session, error) {
+// ReadLiveContext announces the selected binding before scanning a potentially
+// large client log. It never gives the observer a session key or its history.
+func (f *Feed) ReadLiveContext(ctx context.Context, folder, generation string, sessions []string, bound func(Entry)) ([]Entry, []upstream.Session, error) {
+	return f.readLive(ctx, folder, generation, sessions, nil, bound, nil)
+}
+
+func (f *Feed) readLive(ctx context.Context, folder, generation string, sessions, only []string, bound func(Entry), versions map[string]evidence.LogVersion) ([]Entry, []upstream.Session, error) {
 	nav, err := f.navigation(folder)
 	if err != nil {
 		return nil, nil, err
@@ -197,10 +204,18 @@ func (f *Feed) readLive(folder, generation string, sessions, only []string) ([]E
 	if only != nil && (len(active) == 0 || nav.entries[0].Archived || nav.entries[0].Status == "completed") {
 		return nil, nil, nil
 	}
-	return nav.read(only == nil)
+	if bound != nil && !nav.entries[0].Archived && nav.entries[0].Status != "completed" && ctx.Err() == nil {
+		for _, b := range active {
+			if slices.Contains(sessions, b.binding.Key) {
+				bound(nav.entries[0])
+				break
+			}
+		}
+	}
+	return nav.read(ctx, only == nil, versions)
 }
 
-func (nav navigation) read(includeDetached bool) ([]Entry, []upstream.Session, error) {
+func (nav navigation) read(ctx context.Context, includeDetached bool, versions map[string]evidence.LogVersion) ([]Entry, []upstream.Session, error) {
 	root, history := nav.root, nav.history
 	history.mu.Lock()
 	defer history.mu.Unlock()
@@ -217,11 +232,14 @@ func (nav navigation) read(includeDetached bool) ([]Entry, []upstream.Session, e
 		if t.Recreated || duplicate {
 			cutoff = t.Birth
 		}
-		input := history.reader.Read(evidence.Query{
+		input := history.reader.ReadContext(ctx, evidence.Query{
 			Root: root, Dir: filepath.Join(root, entry.Ref), Ref: cmp.Or(b.Ref, entry.Ref),
 			Host: b.Host, Session: b.Session, Created: t.Created, Bound: b.Bound, ArchiveTitle: t.Title,
 			Birth: cutoff, Reused: duplicate || (t.Recreated && cutoff == 0),
 		})
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if input.Projection != nil {
 			hasProjection[t.Key] = true
 			// A previous DSH owner can supply this task's history, but
@@ -246,6 +264,10 @@ func (nav navigation) read(includeDetached bool) ([]Entry, []upstream.Session, e
 		}
 		next[key] = cached
 		if len(cached.data) > 0 {
+			// Message-only appends reuse the report but advance the log.
+			if versions != nil && b.Key != "" {
+				versions[b.Key] = input.Version
+			}
 			sessions = append(sessions, upstream.Session{
 				ID: "external:" + cmp.Or(b.Key, t.Key), Cwd: root, Host: b.Host,
 				Task: filepath.Base(t.ID), Updated: max(input.Updated, b.Seen),

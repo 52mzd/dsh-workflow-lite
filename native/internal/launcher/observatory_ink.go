@@ -10,18 +10,28 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// Desktop captions sit directly over other apps. Keep contrast close to
-// the glyphs, with a soft falloff into the transparent area around them.
+// One neutral edge for both idle and highlighted text. A tight shadow
+// separates thin strokes from a bright desktop, while a wider falloff
+// keeps the space between lines transparent.
 func (o observatory) lettering(text string, size core.Points, weight core.FontWeight, tone core.Color) core.Text {
 	label := hudLabel(text, size, weight, tone)
 	if o.contrast {
 		label.Style.Color, label.Style.Background = o.ink, o.sheet
 		return label
 	}
+	if tone == o.muted {
+		label.Style.Color = core.RGB(0xe1ebf4)
+	}
+	if size <= 13 && weight == ui.Regular {
+		label.Style.FontWeight = ui.Medium
+	}
+	label.Style.TextShadowColor = core.RGB(0x000000)
 	label.Style.TextShadowOffset = core.Point{Y: 1}
-	label.Style.TextShadowRadius = 1.5
-	label.Style.Filters = []core.Filter{core.DropShadow(core.Point{}, max(3, size*.11), o.sheet), core.DropShadow(core.Point{}, 1.4, o.sheet)}
-	label.Style.TextShadowColor = o.sheet
+	label.Style.TextShadowRadius = 1.15
+	label.Style.Filters = []core.Filter{
+		core.DropShadow(core.Point{}, 1, core.RGB(0x000000)),
+		core.DropShadow(core.Point{}, 2.75, core.RGBA(0x000000, .98)),
+	}
 	return label
 }
 

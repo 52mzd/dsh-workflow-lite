@@ -125,8 +125,9 @@ func (l *activityLog) header(line []byte, name, host, id string) bool {
 }
 
 func (l *activityLog) consume(ctx context.Context, in *bufio.Reader, compressed bool) bool {
+	var lines recordBuffer
 	for ctx.Err() == nil {
-		line, n, err := readLine(in)
+		line, n, err := lines.read(in)
 		if err == io.EOF {
 			return !compressed || n == 0
 		}

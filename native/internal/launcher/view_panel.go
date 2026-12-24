@@ -401,6 +401,16 @@ func (h hud) settings() core.Node {
 		return p.Root == "" || p.Temporary
 	}
 	actions := []core.Node{level, scope}
+	if h.skin == SkinDesktop {
+		previews := action("live-preview", "实时对话预览", func() string {
+			if h.State().LivePreview {
+				return "已开启 · 后台预读，悬停查看摘要"
+			}
+			return "已关闭 · 点击步骤查看对话"
+		}, lucide.MessagesSquare, h.command("live-preview"))
+		previews.Selected = func() bool { return h.State().LivePreview }
+		actions = append(actions, previews)
+	}
 	if h.skin == SkinRing {
 		actions = append(actions, action("hover", "悬停展开", func() string {
 			if h.State().ManualExpand {

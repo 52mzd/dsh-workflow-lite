@@ -103,7 +103,7 @@ func (o observatory) orbitText(p Project, key, text string, size core.Points, we
 		if tone == ink {
 			ink = o.ink
 		}
-		return core.Style{Color: ink, TextShadowColor: o.projectInk(p).Faded(.8), TextShadowRadius: 4}
+		return core.Style{Color: ink}
 	}
 	return t
 }

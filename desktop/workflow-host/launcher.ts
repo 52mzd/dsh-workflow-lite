@@ -118,10 +118,15 @@ export async function launcherGraph(
     )
   // Preserve the original occurrence time through filtering and the bounded
   // trail. A review may appear several times with the same step ID.
-  const recent = recentEvents(progress.recent).flatMap(({ id, at }) => {
-    const step = byId.get(id)
-    return step ? [{ step, at }] : []
-  })
+  const aggregate = observer.taskSessions.find(
+    (row) => row.id === 'managed:' + generation,
+  )?.external
+  const recent = recentEvents(progress.recent, aggregate).flatMap(
+    ({ id, at, host, managed, review }) => {
+      const step = byId.get(id)
+      return step ? [{ step: { ...step, host, managed, review }, at }] : []
+    },
+  )
   // A timestamp shared by independent calls cannot identify the live card.
   const last = timeline?.visits.at(-1)
   const ambiguous = last?.tied && last.at === progress.latest?.at

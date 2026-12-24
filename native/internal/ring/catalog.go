@@ -28,7 +28,8 @@ type Scope struct {
 	Active   func(context.Context) []Target
 	Managed  func(string, follow.Entry, []upstream.Session) ([]upstream.Session, error)
 
-	boundOnly bool // an auto-discovered monitor row cannot borrow studio history access
+	Monitor   *MonitorFeed // native event cursor only, never a permission
+	boundOnly bool         // an auto-discovered monitor row cannot borrow studio history access
 }
 
 type Target struct {

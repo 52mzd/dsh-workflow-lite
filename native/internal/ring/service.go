@@ -112,7 +112,7 @@ func (db *Service) task(ctx context.Context, scope Scope, req request) (any, err
 		case "workflow":
 			return current.canvas
 		case "chat":
-			return current.conversation(&db.chats, req.Visit)
+			return current.conversation(ctx, &db.chats, req.Visit)
 		default:
 			return current
 		}
@@ -125,6 +125,7 @@ const (
 	snapshotView sourceView = iota
 	documentsView
 	monitorFilesView
+	monitorWarmView
 )
 
 // Callers supply a freshly authorized source. Check it again after reading
@@ -148,7 +149,12 @@ func (db *Service) readSource(ctx context.Context, scope Scope, s source, view s
 	}
 	defer dir.Close()
 	var response any
-	if view != snapshotView {
+	if view == monitorWarmView {
+		response, err = db.warmBound(ctx, scope, s, e)
+		if err != nil {
+			return nil, err
+		}
+	} else if view != snapshotView {
 		reader := documentReader{ctx: ctx, project: p.Path, entriesLeft: 8192, bytesLeft: 16 << 20}
 		if view == monitorFilesView {
 			// Don't scan research, context or project session archives on each monitor poll.

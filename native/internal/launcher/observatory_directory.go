@@ -20,13 +20,20 @@ const (
 // The index is a peer of the task reader, not a sheet over it. Only a list
 // longer than the available space should acquire a scroll hit region.
 func (o observatory) directory(cx *core.Scope, size core.Size, f orbitFrame, margin core.Points) core.Node {
-	left, right, top, width, height := folioBounds(size, f, margin)
+	// The index flanks the equator. Keep it narrower than the task reader
+	// without changing the disc's frame.
+	width := min(328, max(218, size.Width*.181), f.x-f.d/2-margin-30)
+	left := max(margin, f.x-f.d/2-width-60)
+	right := size.Width - left - width
+	height := min(size.Height-146, 744)
+	top := (size.Height - height) / 2
 	count := core.NewMemo(cx, func() int { return len(o.State().Projects) })
 	selected := core.NewMemo(cx, func() int { return o.State().Selected })
 	dock := core.NewSignal(cx, core.Points(0))
+	trail := core.NewSignal(cx, "")
 	now := workflowView(func() Project { return o.State().Current() }, func(p Project) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
-			return o.directoryNow(cx, p, width, height, dock)
+			return o.directoryNow(cx, p, width, height, dock, trail)
 		})
 	})
 	index := core.Dynamic(func(cx *core.Scope) core.Node {

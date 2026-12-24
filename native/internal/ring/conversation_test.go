@@ -46,7 +46,7 @@ func visibleMessage(turn, text string, at int64, user bool) string {
 
 func requireDialogue(t *testing.T, s snapshot, token string, want ...string) {
 	t.Helper()
-	result := s.conversation(new(evidence.DialogueReader), token)
+	result := s.conversation(t.Context(), new(evidence.DialogueReader), token)
 	var got []string
 	for _, m := range result.Messages {
 		got = append(got, m.Text)

@@ -15,7 +15,7 @@ import (
 // same step must never stand in for a missing or ambiguous observation.
 func (o observatory) directoryReply(cx *core.Scope, p Project) func() (string, string) {
 	i := len(p.Recent) - 1
-	if o.PreviewVisit == nil || i < 0 || len(p.RecentAt) != len(p.Recent) {
+	if !o.canPreviewVisit() || i < 0 || len(p.RecentAt) != len(p.Recent) {
 		return nil
 	}
 	id, at := p.Recent[i].ID, p.RecentAt[i]
@@ -45,7 +45,7 @@ func (o observatory) directoryReply(cx *core.Scope, p Project) func() (string, s
 	}
 }
 
-func (o observatory) directoryNow(cx *core.Scope, p Project, w, h core.Points, dock *core.Signal[core.Points]) core.Node {
+func (o observatory) directoryNow(cx *core.Scope, p Project, w, h core.Points, dock *core.Signal[core.Points], trail *core.Signal[string]) core.Node {
 	header := o.lettering("NOW　/　正在进行", 11, ui.Medium, o.muted)
 	header.TestID = "launcher-directory-now"
 	header.Style.LetterSpacingEm = .1
@@ -70,9 +70,15 @@ func (o observatory) directoryNow(cx *core.Scope, p Project, w, h core.Points, d
 	}
 	unbound := p.Temporary && (p.Ref == "" || p.Generation == "" || p.Status == "offline")
 	flow := canPreview(p) && !unbound
-	stage, status, fallback := "", statusLabel(p), detail(p)
+	stage, status, fallback, client := "", statusLabel(p), detail(p), p.Host
 	if flow {
 		stage, fallback = stageLabel(p, true), p.Task
+		if i := len(p.Recent) - 1; i >= 0 && p.Current != "" && p.Recent[i].ID == p.Current {
+			if meta := visitMeta(p, i); meta.Host != "" {
+				client = meta.Host
+			}
+			stage = p.Current + " " + visitTitle(p, i)
+		}
 		if stage != "" && !p.managed() && (p.Status == "active" || p.Status == "running") {
 			status = ""
 		}
@@ -81,7 +87,7 @@ func (o observatory) directoryNow(cx *core.Scope, p Project, w, h core.Points, d
 	}
 	read := o.directoryReply(cx, p)
 	column.Children = append(column.Children, core.Dynamic(func(*core.Scope) core.Node {
-		host, text := p.Host, fallback
+		host, text := client, fallback
 		if read != nil {
 			source, reply := read()
 			host, text = cmp.Or(source, host), cmp.Or(reply, text)
@@ -101,10 +107,28 @@ func (o observatory) directoryNow(cx *core.Scope, p Project, w, h core.Points, d
 	if flow {
 		open := o.button("directory-open", "查看流程图", func() { o.enter(p.Root) },
 			o.lettering("查看流程图", 14, ui.Semibold, o.tint), glyph(lucide.ArrowUpRight, 15, o.tint))
-		open.Class = "self-start h-[32px] mt-[18px]"
+		open.Class = "h-[32px]"
 		open.Style.Hover = nil
 		o.bindOrbitFocus(&open, p.Root, -1)
-		column.Children = append(column.Children, open, core.Dynamic(func(*core.Scope) core.Node {
+		actions := core.Box("mt-[18px] flex-row items-center justify-between", open)
+		// The index leads with the latest reply. A history shortcut keeps
+		// earlier visits reachable without opening the full task reader.
+		if o.canPreviewVisit() && len(p.Recent) > 0 {
+			toggle := o.button("directory-trail", "执行轨迹", func() {
+				if trail.GetUntracked() == p.Root {
+					trail.Set("")
+				} else {
+					trail.Set(p.Root)
+				}
+			}, glyph(lucide.ClockArrowLeft, 15, o.muted))
+			toggle.Class, toggle.Hint = "w-[32px] h-[32px] rounded-full", "执行轨迹"
+			toggle.Selected = func() bool { return trail.Get() == p.Root }
+			actions.Children = append(actions.Children, toggle)
+		}
+		column.Children = append(column.Children, actions, core.Dynamic(func(*core.Scope) core.Node {
+			if o.canPreviewVisit() && trail.Get() != p.Root {
+				return nil
+			}
 			return o.desktopTrail(p, min(4, int(h/150)))
 		}))
 	}

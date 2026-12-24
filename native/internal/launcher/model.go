@@ -21,9 +21,10 @@ type Project struct {
 	Current               string // Step ID
 	Steps                 []Step
 	Edges                 []Edge
-	Diagram               *Diagram // optional read-only Workflow Lite geometry
-	Recent                []Step   // chronological observations, may contain repeats
-	RecentAt              []int64  // aligned millisecond timestamps of actual visits
+	Diagram               *Diagram    // optional read-only Workflow Lite geometry
+	Recent                []Step      // chronological observations, may contain repeats
+	RecentAt              []int64     // aligned millisecond timestamps of actual visits
+	RecentMeta            []VisitMeta // display labels only, never used to locate a dialogue
 }
 
 type Step struct {
@@ -59,6 +60,7 @@ type State struct {
 	Selected       int
 	Page           string // compact, peek, list, directory, graph, settings, orbit, dialogue
 	ManualExpand   bool
+	LivePreview    bool
 	Dialogue       Dialogue // ephemeral, only while inspecting one step
 	Desktop        bool     // user prefers the desktop layer
 	CanLevel       bool
@@ -82,6 +84,12 @@ func (s State) FloatingRing() bool {
 	return s.displaySkin() == SkinRing
 }
 
+// Keep the preference when the desktop skin falls back to a floating ring.
+// Explicit step reads are available on both skins regardless of this setting.
+func (s State) LivePreviewEnabled() bool {
+	return s.LivePreview && s.displaySkin() == SkinDesktop
+}
+
 func (s State) Current() Project {
 	if s.Selected >= 0 && s.Selected < len(s.Projects) {
 		return s.Projects[s.Selected]
@@ -96,9 +104,17 @@ type Action func(command, target string)
 // TaskDocument is an ephemeral excerpt for the native reader, never for WebGL.
 type TaskDocument struct{ Label, Text string }
 
+// VisitExcerpt exists only while the user is inspecting the native log.
+// It never belongs to Project, the canvas, or the orbit renderer.
+type VisitExcerpt struct {
+	StepID, Host, Text string
+	At                 int64
+}
+
 type View struct {
 	Documents    func(*core.Scope, Project) func() []TaskDocument
 	PreviewVisit func(*core.Scope, Project, int) func() Dialogue
+	VisitHistory func(*core.Scope, Project) func() []VisitExcerpt
 	// Orbit is an optional, dedicated local renderer. No studio RPC is attached.
 	Orbit  func(*core.Scope) core.WebView
 	Canvas func(*core.Scope) core.WebView

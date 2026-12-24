@@ -4,56 +4,101 @@ package launcher
 
 import "github.com/nsgo-dev/nsgo/core"
 
+const (
+	peekListWidth  = 222
+	peekHeading    = 38 // 34pt title and 4pt below its rule
+	peekProjectRow = 61
+	peekStackHead  = 34
+	peekStackRow   = 52
+	peekVisitRow   = 32
+)
+
 // Reserve the list position before a project is hovered. The trail stays
-// aligned with the list, only the final column tracks the visited row.
+// aligned with the list. Detail is the space available to the measured text.
 type peekColumns struct {
 	list, trail, detail core.Bounds
+	left                bool
+	rowCenter           core.Points
+}
+
+func (l peekColumns) stacked() bool { return l.list.Origin.X == l.trail.Origin.X }
+
+func (l peekColumns) head() core.Points {
+	if l.stacked() {
+		return peekStackHead
+	}
+	return peekHeading
 }
 
 func placePeek(size core.Size, f orbitFrame, projects, visits, position int) peekColumns {
-	const margin, head, row, step = 12, 36, 60, 32
+	const margin, rimGap, listGap, trailGap = 12, 18, 26, 24
 	h := size.Height
-	right := f.x <= size.Width/2
-	room := max(f.x, size.Width-f.x) - f.d/2 - 18 - margin
-	wide, pair := room >= 764, room >= 476
+	limit := h - 2*margin
+	l := peekColumns{left: f.x > size.Width/2}
+	room := max(f.x, size.Width-f.x) - f.d/2 - rimGap - margin
 	box := func(offset, top, width, height core.Points) core.Bounds {
-		x := f.x + f.d/2 + 18 + offset
-		if !right {
-			x = f.x - f.d/2 - 18 - offset - width
+		x := f.x + f.d/2 + rimGap + offset
+		if l.left {
+			x = f.x - f.d/2 - rimGap - offset - width
 		}
 		return core.Bounds{Origin: core.Point{X: x, Y: max(margin, min(top, h-margin-height))}, Size: core.Size{Width: width, Height: height}}
 	}
-	listW, listH := core.Points(222), core.Points(head+row*min(5, max(1, projects)))
-	trailH := core.Points(head + step*min(9, max(1, visits)))
-	if !pair {
-		listW = min(room, 267)
-		listH = min(listH, head+row*3)
-		trailH = min(trailH, head+step*5)
-		// Reserve the bottom area even before a visit is selected.
-		y := min(f.y-listH/2, h-margin-listH-(head+step*5)-196)
-		list := box(0, y, listW, listH)
-		trail := box(0, (list.Origin.Y+list.Size.Height)+12, listW, trailH)
-		top := (trail.Origin.Y + trail.Size.Height) + 14
-		return peekColumns{list, trail, box(0, top, listW, min(242, h-margin-top))}
+	projects, visits = max(1, projects), max(1, visits)
+	if room < 476 {
+		// Leave room for both scrollports before either child is mounted.
+		const gap = 12
+		w := min(room, 267)
+		reserve := min(690, limit)
+		budget := reserve - 2*gap
+		trailMax := min(peekStackHead+178, budget*.35)
+		listH := min(core.Points(peekStackHead+peekStackRow*projects), budget-trailMax-min(192, budget*.3))
+		trailH := min(core.Points(peekStackHead+peekVisitRow*visits), trailMax)
+		y := min(f.y-reserve/2, h-margin-reserve)
+		l.list = box(0, y, w, listH)
+		l.trail = box(0, l.list.Origin.Y+listH+gap, w, trailH)
+		top := l.trail.Origin.Y + trailH + gap
+		l.detail = box(0, top, w, h-margin-top)
+		return l
 	}
-	list := box(0, f.y-listH/2, listW, listH)
-	w := min(core.Points(222), room-listW-26)
-	if !wide {
-		trailH = min(trailH, head+step*7)
+	listH := min(limit, core.Points(peekHeading+peekProjectRow*projects))
+	reserve := min(limit, max(244, listH))
+	l.list = box(0, min(f.y-reserve/2, h-margin-reserve), peekListWidth, listH)
+	const trailX = peekListWidth + listGap
+	w := core.Points(205)
+	trailH := min(limit, core.Points(peekHeading+peekVisitRow*visits))
+	if room < 764 {
+		w = peekListWidth
+		trailH = min(trailH, peekHeading+288, peekHeading+h/2-65)
 	}
-	trail := box(listW+26, list.Origin.Y+(listH-trailH)/2, w, trailH)
-	if wide {
-		first := max(0, visits-9)
-		middle := trail.Origin.Y + head + step/2 + core.Points(max(0, position-first)*step)
-		return peekColumns{list, trail, box(listW+26+w+24, middle-119, min(266, room-listW-26-w-24), 238)}
+	l.trail = box(trailX, l.list.Origin.Y+(listH-trailH)/2, w, trailH)
+	if room >= 764 {
+		l.rowCenter = l.trail.Origin.Y + peekHeading + core.Points(position*peekVisitRow+peekVisitRow/2)
+		l.detail = box(trailX+w+trailGap, margin, 254, limit)
+		return l
 	}
-	above, below := trail.Origin.Y-margin-14, h-margin-(trail.Origin.Y+trail.Size.Height)-14
-	height := min(238, max(above, below))
-	y := (trail.Origin.Y + trail.Size.Height) + 14
-	if below < height {
-		y = trail.Origin.Y - 14 - height
+	// Shared column. Choose the roomier end once, independently of the row.
+	y := l.trail.Origin.Y + trailH + 14
+	above, below := l.trail.Origin.Y-margin-14, h-margin-y
+	height := min(288, max(above, below))
+	if height > below {
+		y = l.trail.Origin.Y - 14 - height
 	}
-	return peekColumns{list, trail, box(listW+26, y, w, height)}
+	l.detail = box(trailX, y, w, height)
+	return l
+}
+
+func (l peekColumns) dialogue(height, offset core.Points) core.Bounds {
+	b := l.detail
+	b.Size.Height = min(height, b.Size.Height)
+	bottom := l.detail.Origin.Y + l.detail.Size.Height
+	switch {
+	case l.rowCenter != 0:
+		y := l.rowCenter - offset - b.Size.Height/2
+		b.Origin.Y = max(b.Origin.Y, min(y, bottom-b.Size.Height))
+	case b.Origin.Y < l.trail.Origin.Y:
+		b.Origin.Y = bottom - b.Size.Height
+	}
+	return b
 }
 
 func insidePeek(node core.Node, box core.Bounds) core.View {
@@ -63,15 +108,17 @@ func insidePeek(node core.Node, box core.Bounds) core.View {
 // Match the prototype's feathered ellipse behind the two side-by-side
 // menus. Its overscan is paint only; the desktop still owns the gaps.
 func (layout peekColumns) shade(column *core.View, box core.Bounds, id string) {
-	if layout.list.Origin.X == layout.trail.Origin.X {
+	if layout.stacked() {
 		return // The stacked layout would overlay the shadows.
 	}
+	// Keep the two halos equally wide even when the trail is narrower.
+	const shadeWidth = peekListWidth + 80
 	shade := core.Canvas{
 		TestID: "launcher-peek-shade-" + id,
 		Style: core.Style{
 			Position: core.Absolute, PointerEvents: core.PointerEventsNone,
-			Left: core.Pt(-40), Top: core.Pt(-50),
-			Width: core.Pt(box.Size.Width + 80), Height: core.Pt(box.Size.Height + 100),
+			Left: core.Pt((box.Size.Width - shadeWidth) / 2), Top: core.Pt(-50),
+			Width: core.Pt(shadeWidth), Height: core.Pt(box.Size.Height + 100),
 		},
 		Draw: func(d *core.Drawing, size core.Size) {
 			rx, ry := float32(size.Width)/2, float32(size.Height)/2

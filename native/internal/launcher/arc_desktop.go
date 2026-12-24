@@ -31,10 +31,15 @@ type observatory struct {
 	projection *core.Signal[*orbitProjection]
 	hud
 	orbitFocus
-	motion   *orbitMotion
-	mode     *core.Signal[string]
-	switchTo func(mode string, remember bool)
-	pinned   *core.Signal[bool]
+	motion      *orbitMotion
+	mode        *core.Signal[string]
+	switchTo    func(mode string, remember bool)
+	pinned      *core.Signal[bool]
+	livePreview *core.Memo[bool]
+}
+
+func (o observatory) canPreviewVisit() bool {
+	return o.PreviewVisit != nil && o.livePreview.Get()
 }
 
 func (h hud) observatory(cx *core.Scope) core.Node {
@@ -141,8 +146,10 @@ func orbitAt(mode string, size core.Size, origin orbitFrame) orbitFrame {
 	case ambient:
 		return orbitFrame{w * .7, h * .443, min(w*.49, h-168, 904)}
 	default:
-		side := max(278, min(420, w*.26))
-		return orbitFrame{w / 2, (h - 70) / 2, min(w-2*side, h-202, 1010)}
+		// Frame the two folios around one fixed, centred scene. A change
+		// of project, visit or open tab must not move the camera.
+		side := replayMargin(w) + min(328, max(218, w*.181)) + 44
+		return orbitFrame{w / 2, h / 2, min(w-2*side, h-116, 1210)}
 	}
 }
 
@@ -160,6 +167,9 @@ func place(child core.Node, x, y, w, h core.Points) core.View {
 // selected visit, dialogue contents or monitor feed don't reset the camera.
 func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 	origin := o.origin(size)
+	// Only the native text panels subscribe. Changing this setting must
+	// leave the mounted renderer, camera and window placement alone.
+	o.livePreview = core.NewMemo(cx, func() bool { return o.State().LivePreviewEnabled() })
 	view := core.NewMemo(cx, func() string {
 		switch o.menu.shown.Get() {
 		case preview:

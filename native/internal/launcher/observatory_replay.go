@@ -107,13 +107,15 @@ func selectedFlow(p Project, d Dialogue) flowSelection {
 
 func flowPosition(p Project, d Dialogue) flowCursor { return selectedFlow(p, d).flowCursor }
 
-// Both the project index and the reader flank the same disc. Clamp the gap
-// on ultrawide displays so the two columns still read as part of the ring.
+func replayMargin(w core.Points) core.Points { return min(88, max(24, w*.0365)) }
+
+// Align both columns with the disc even on ultrawide desktops. The reader
+// starts just below the breadcrumb, along the map controls.
 func folioBounds(size core.Size, f orbitFrame, margin core.Points) (left, right, top, width, height core.Points) {
-	width = min(max(218, size.Width*.181), 328, f.x-f.d/2-margin-26)
-	left = max(margin, f.x-f.d/2-width-56)
-	height = min(size.Height-146, 744)
-	top = (size.Height-height)/2 + 8
+	width = min(max(232, size.Width*.215), 360, f.x-f.d/2-margin-30)
+	left = max(margin, f.x-f.d/2-width-60)
+	height = min(size.Height-144, size.Height*.69, 710)
+	top = size.Height*.55 - height/2
 	right = size.Width - left - width
 	return
 }
@@ -159,7 +161,7 @@ func (o observatory) replayPanels(size core.Size, f orbitFrame, margin core.Poin
 				return layer
 			})
 		}}
-		return instrumentLayer(left, place(o.replayReader(cx), right, top, w, h))
+		return instrumentLayer(left, o.replayReader(cx, size, right, top, w, h))
 	}}
 }
 
@@ -186,20 +188,20 @@ func (o observatory) folioTitle(p Project, size core.Size) core.View {
 	name.AdjustsFontSizeToFit, name.MinimumFontScale = true, .72
 	name.Style.LetterSpacingEm = -.018
 	name.Style.LineHeight = 32
-	header := core.Box("gap-[16px]", back, name)
+	header := core.Box("gap-[11px]", back, name)
 	header.PointerEvents = core.PointerEventsBoxNone
 	return header
 }
 
 func (o observatory) projectFolio(cx *core.Scope, p Project, size core.Size, f orbitFrame, x, w, right, top core.Points, motion *flowMotion, offset *core.Signal[core.Points]) core.Node {
-	const heading = 74 // 26pt link, 16pt gap, 32pt name
+	const heading = 69 // 26pt link, 11pt gap, 32pt name
 	const flowHeading = heading + 5 + 38 + 10
 	root := instrumentLayer()
 	footer := core.Points(0)
 	if p.Root != "" && !p.Temporary {
 		footer = 58
 	}
-	height := size.Height - 146
+	height := min(size.Height-134, 820)
 	title := o.folioTitle(p, size)
 	if motion == nil || !canPreview(p) {
 		status := o.lettering(activityLabel(p, statusLabel(p), ""), 12, ui.Medium, o.muted)
@@ -222,7 +224,7 @@ func (o observatory) projectFolio(cx *core.Scope, p Project, size core.Size, f o
 	}
 	m := layoutFlow(p, w, size.Height)
 	visible := min(m.height, height-flowHeading-footer)
-	y := (size.Height - visible - flowHeading - footer) / 2
+	y := (size.Height - height) / 2
 	root.Children = append(root.Children, place(title, x, y, w, heading), place(o.flowTools(p, motion), x, y+heading+5, w, 38))
 	if footer > 0 {
 		root.Children = append(root.Children, place(o.projectTools(), x, y+flowHeading+visible+8, w, 50))
@@ -259,6 +261,7 @@ func (o observatory) flowTools(p Project, motion *flowMotion) core.View {
 	target := "展开画布"
 	if o.Canvas != nil {
 		target = "原版画布"
+		count.Content, count.Hint = fmt.Sprintf("%d 步", len(p.Steps)), "已完成 "+completion(p).label()
 	}
 	expand := o.button("graph", "查看流程图", o.command("graph"), glyph(lucide.Maximize2, 13, o.tint), o.lettering(target, 12, ui.Medium, o.tint))
 	expand.Class = "h-[30px] rounded-[6px]"

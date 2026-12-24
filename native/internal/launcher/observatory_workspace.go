@@ -16,6 +16,7 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 	margin := min(90, w*.038)
 	brandW, brandH := min(298, w*.182), min(112, w*.068+16)
 	if id == replay {
+		margin = replayMargin(w)
 		brandW, brandH = min(w*.32, f.x-f.d/2-margin), 44
 	}
 	waiting := core.Show{When: func() bool { return o.State().Waiting != "" }, Then: func(*core.Scope) core.Node {
@@ -58,7 +59,7 @@ func (o observatory) workspace(size core.Size, id string, f orbitFrame, near *co
 		top := max(82, brandH+24)
 		height := min(810, h-top-81)
 		if page == "settings" {
-			height = min(399, height)
+			height = min(447, height)
 		}
 		panel := place(o.sheetPanel(page, width, height), margin, top, width, height)
 		phase := intro(cx, 170*time.Millisecond)

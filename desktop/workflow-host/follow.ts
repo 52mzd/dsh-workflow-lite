@@ -21,7 +21,13 @@ import {
   type FollowTask,
   refreshScanCache,
 } from '../../src/sources/specrune/tasks.ts'
-import { fixReturn, reviewEdges, reviewTimeline, withReviewExit, type ReviewLoop } from './reviewLoop.ts'
+import {
+  fixReturn,
+  reviewEdges,
+  reviewTimeline,
+  withReviewExit,
+  type ReviewLoop,
+} from './reviewLoop.ts'
 import { artifactsChanged } from './taskArtifacts.ts'
 import { inside, type ExternalHistory, type Session, type Workspaces } from './workspaces.ts'
 
@@ -44,7 +50,7 @@ function snapshot(cwd: string, steps: string[]) {
 
 type EventTime = { id: string; at: number }
 type Visit = EventTime & { kind: 'phase' | 'command' | 'dispatch' }
-export type ObservedVisits = { data: ExternalHistory; visits: Visit[] }
+export type ObservedVisits = Pick<Observation, 'data' | 'host'> & { visits: Visit[] }
 export type Observation = { key: string; data: ExternalHistory; host: Session['host'] }
 type History = {
   owner?: Session
@@ -227,7 +233,7 @@ export async function observedProgress(
         track(id, at, explicit)
       },
     )
-    if (!data.detached && visits.length) recent.push({ data, visits })
+    if (!data.detached && visits.length) recent.push({ data, host, visits })
     for (const step of calls) add(step)
     if (
       data.cursor &&

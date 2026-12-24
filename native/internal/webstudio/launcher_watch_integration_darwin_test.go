@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 )
@@ -81,9 +82,9 @@ func TestLauncherWatchHeadlessCodexAndDSH(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		watchActiveLauncher(ctx, p, host, registry, func(rows []launcher.Project) {
+		watchActiveLauncher(ctx, p, host, registry, evidence.NewActivityReader(), func(s launcherSnapshot) {
 			select {
-			case results <- rows:
+			case results <- s.rows:
 			case <-ctx.Done():
 			}
 		})

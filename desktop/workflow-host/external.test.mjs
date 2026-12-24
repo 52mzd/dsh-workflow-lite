@@ -690,6 +690,16 @@ test('private launcher observes two roots, preserves real review order and canno
     )
     assert.deepEqual(graph.recentAt, [at, at + 10, at + 20, at + 30])
     assert.deepEqual(
+      graph.recent.map(({ host, review }) => [host, review]),
+      [
+        ['dsh', undefined],
+        ['dsh', 1],
+        ['dsh', undefined],
+        [undefined, 2],
+      ],
+    )
+    assert.equal(graph.recent.at(-1).managed, 'only')
+    assert.deepEqual(
       graph.recent.map((step) => step.title),
       ['Work', '审查', '修复', '审查'],
     )
@@ -996,13 +1006,20 @@ for (const host of ['codex', 'dsh']) {
       ]
       const read = () => request({ method: 'launcher', args: row.external, sessions: [row] })
       const graph = await read()
-      assert.deepEqual(graph.recent.map((s) => s.id), ['1.0', '1.4'])
+      assert.deepEqual(
+        graph.recent.map((s) => s.id),
+        ['1.0', '1.4'],
+      )
       assert.equal(graph.current, undefined)
       row.external.calls.push(call('2.1', at + 3))
       const next = await read()
-      assert.deepEqual(next.recent.map((s) => s.id), ['1.0', '1.4', '2.1'])
+      assert.deepEqual(
+        next.recent.map((s) => s.id),
+        ['1.0', '1.4', '2.1'],
+      )
       assert.equal(next.current, '2.1')
-    }))
+    }),
+  )
 }
 
 for (const host of ['codex', 'dsh']) {
@@ -1063,6 +1080,72 @@ for (const host of ['codex', 'dsh']) {
     }),
   )
 }
+
+test('monitor separates managed receipts from simultaneous external clients', () =>
+  fixture(async ({ root, request }) => {
+    const row = task(root)
+    const at = Date.now()
+    const managed = {
+      ...row,
+      id: 'managed:' + row.external.generation,
+      host: 'dsh',
+      external: {
+        ...row.external,
+        steps: ['2.2', '2.3', '2.2'].map((id, i) => ({ id, at: at + i, via: 'main' })),
+      },
+    }
+    const other = (host) => ({
+      ...row,
+      id: 'external:' + host + '_private',
+      host,
+      external: { ...row.external, calls: [call('2.2', at)] },
+    })
+    const recent = async (...sessions) => {
+      const graph = await request({ method: 'launcher', args: row.external, sessions })
+      assert.doesNotMatch(JSON.stringify(graph), /private|managed:|generation/u)
+      return graph.recent.map(({ host, managed }) => [host, managed])
+    }
+    assert.deepEqual(await recent(managed), Array(3).fill([undefined, 'only']))
+    for (const host of ['dsh', 'codex']) {
+      assert.deepEqual((await recent(managed, other(host)))[0], [host, 'mixed'])
+      assert.deepEqual((await recent(other(host), managed))[0], [host, 'mixed'])
+    }
+    assert.deepEqual((await recent(other('codex'), managed, other('dsh')))[0], [undefined, 'mixed'])
+  }))
+
+test('monitor labels survive clipping and never guess a client from a tied timestamp', () =>
+  fixture(async ({ root, request }) => {
+    const row = task(root)
+    const at = Date.now()
+    const source = (host, calls) => ({
+      ...row,
+      host,
+      external: { ...row.external, calls, scoped: true },
+    })
+    const recent = async (...sessions) =>
+      (await request({ method: 'launcher', args: row.external, sessions })).recent
+    const clipped = await recent(
+      source(
+        'codex',
+        Array.from({ length: 14 }, (_, i) => call('2.2', at + i)),
+      ),
+    )
+    assert.equal(clipped.length, 12)
+    assert.equal(clipped[0].review, 3)
+    assert.equal(clipped.at(-1).review, 14)
+    const [duplicate] = await recent(
+      source('codex', [call('2.2', at)]),
+      source('dsh', [call('2.2', at)]),
+    )
+    assert.equal(duplicate.id, '2.2')
+    assert.equal(duplicate.host, undefined)
+    const afterGap = await recent(
+      source('codex', [call('2.2', at), call('2.2', at + 1), call('2.2', at + 2)]),
+      source('dsh', [call('2.1', at)]),
+    )
+    assert.equal(afterGap.length, 2)
+    assert.ok(afterGap.every((v) => v.host === 'codex' && v.review === undefined))
+  }))
 
 test('launcher accepts a tie only within one scoped command in one observation', () =>
   fixture(async ({ root, request }) => {
@@ -1244,7 +1327,11 @@ for (const host of ['codex', 'dsh']) {
       )
       const prior = await read([fix, check(at + 10), implement(at)])
       assert.deepEqual(prior.recentAt, [at, at + 10, at + 20])
-      assert.deepEqual(repairing, { ...prior, recent: repairing.recent, recentAt: [at + 10, at + 20] })
+      assert.deepEqual(repairing, {
+        ...prior,
+        recent: repairing.recent,
+        recentAt: [at + 10, at + 20],
+      })
     }),
   )
 }
@@ -1300,11 +1387,17 @@ for (const [name, sequence] of [
       )
       context.sessions = [row]
       const launcher = await request({ method: 'launcher', args: row.external, sessions: [row] })
-      assert.deepEqual(launcher.recent.slice(-2).map((s) => s.id), ['2.2', '3.4'])
-      assert.deepEqual(launcher.edges.filter((e) => e.to === '3.4'), [
-        { from: '2.2', to: '3.4', taken: true },
-      ])
-      const { name: workflow, sourceKey } = (await rpc('graph/list')).workflows.find((g) => g.sourceRef === ref)
+      assert.deepEqual(
+        launcher.recent.slice(-2).map((s) => s.id),
+        ['2.2', '3.4'],
+      )
+      assert.deepEqual(
+        launcher.edges.filter((e) => e.to === '3.4'),
+        [{ from: '2.2', to: '3.4', taken: true }],
+      )
+      const { name: workflow, sourceKey } = (await rpc('graph/list')).workflows.find(
+        (g) => g.sourceRef === ref,
+      )
       const graph = await rpc('graph/load', { name: workflow, sourceKey, view: 'progress' })
       assert.deepEqual(graph.problems, [])
       assert.deepEqual(graph.warnings ?? [], [])
@@ -1312,5 +1405,6 @@ for (const [name, sequence] of [
       const exit = graph.document.edges.find((e) => e.target === '3.4')
       assert.equal(exit.source, '2.2')
       assert.ok(graph.progress.taken.includes(exit.id))
-    }))
+    }),
+  )
 }

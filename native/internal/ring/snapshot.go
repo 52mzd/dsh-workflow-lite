@@ -33,6 +33,7 @@ type snapshot struct {
 	Revision string  `json:"revision"`
 	canvas   json.RawMessage
 	end      map[string]int64
+	versions map[string]evidence.LogVersion
 	root     string
 	task     string
 }
@@ -64,14 +65,15 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 	}
 	z.touched = time.Now()
 
-	var found []follow.Entry
-	var rows []upstream.Session
-	var err error
+	var only []string
 	if s.temporary {
-		found, rows, err = s.project.feed.ReadBound(root, e.Generation, s.sessions)
-	} else {
-		found, rows, err = s.project.feed.ReadLive(root, e.Generation, nil)
+		if len(s.sessions) == 0 {
+			return snapshot{}, missing
+		}
+		only = s.sessions
 	}
+	versions := make(map[string]evidence.LogVersion)
+	found, rows, err := s.project.feed.ReadSnapshot(ctx, root, e.Generation, only, versions)
 	if err != nil || len(found) != 1 || found[0] != e {
 		return snapshot{}, missing
 	}
@@ -89,13 +91,21 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 	}
 	if !s.temporary {
 		for key, until := range s.project.sessionRecords(ctx, base, entries)[e.ID] {
+			if ctx.Err() != nil {
+				return snapshot{}, missing
+			}
 			if _, exists := owners[key]; exists {
 				continue
 			}
-			if row, ok := follow.RecordedSession(db.logs, root, e, key, until); ok {
+			if row, ok := follow.RecordedSession(ctx, db.logs, root, e, key, until, versions); ok {
 				owners[key] = until
 				rows = append(rows, row)
 			}
+		}
+		// A canceled final scan is indistinguishable from an absent record.
+		// Never project or cache that incomplete set of sessions.
+		if ctx.Err() != nil {
+			return snapshot{}, missing
 		}
 		if scope.Managed != nil {
 			rows, err = scope.Managed(root, e, rows)
@@ -127,6 +137,7 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 	g := z.graph
 	s.Hosts = slices.Clone(s.Hosts)
 	a := snapshot{card: s.card, Steps: slices.Clone(g.Steps), Edges: g.Edges, Visits: []visit{}, end: owners, root: root, task: filepath.Base(e.Ref)}
+	a.versions = versions
 	a.canvas = g.Canvas
 	if a.Steps == nil {
 		a.Steps = []Step{}
@@ -211,9 +222,21 @@ func artifactStamps(base, task *os.Root) []any {
 type messageSet struct {
 	Messages []evidence.Message `json:"messages"`
 	Note     string             `json:"note"`
+	window   visitWindow
 }
 
-func (s snapshot) conversation(logs *evidence.DialogueReader, token string) messageSet {
+// A live visit's wall-clock cutoff advances every poll. Its actual
+// boundaries change only when another visit or an archive is observed.
+type visitWindow struct {
+	end, next int64
+	initial   bool
+}
+
+type visitReader interface {
+	ReadVisitAt(ctx context.Context, version *evidence.LogVersion, root, key, task string, at, until int64, initial bool) ([]evidence.Message, bool)
+}
+
+func (s snapshot) conversation(ctx context.Context, logs visitReader, token string) messageSet {
 	out := messageSet{Messages: []evidence.Message{}}
 	i := slices.IndexFunc(s.Visits, func(v visit) bool { return v.Token == token })
 	if i < 0 {
@@ -230,6 +253,7 @@ func (s snapshot) conversation(logs *evidence.DialogueReader, token string) mess
 		return out
 	}
 	until := s.end[v.Key]
+	out.window.end = until
 	if until == 0 {
 		until = time.Now().UnixMilli()
 	}
@@ -243,6 +267,7 @@ func (s snapshot) conversation(logs *evidence.DialogueReader, token string) mess
 			continue
 		}
 		if j > i {
+			out.window.next = row.At
 			until = min(until, row.At-1)
 			break
 		}
@@ -252,7 +277,14 @@ func (s snapshot) conversation(logs *evidence.DialogueReader, token string) mess
 		return out
 	}
 	initial := first && (v.ID == "1.0" || v.ID == "1.4")
-	messages, ok := logs.ReadVisit(s.root, v.Key, s.task, v.At, until, initial)
+	out.window.initial = initial
+	var version *evidence.LogVersion
+	if s.versions != nil {
+		// A missing cursor (for example a projection-only row) is invalid.
+		current := s.versions[v.Key]
+		version = &current
+	}
+	messages, ok := logs.ReadVisitAt(ctx, version, s.root, v.Key, s.task, v.At, until, initial)
 	if !ok {
 		out.Note = "无法唯一确认该次执行所属的会话轮次或任务，已隐藏对话。"
 		return out

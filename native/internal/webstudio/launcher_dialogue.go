@@ -74,14 +74,8 @@ func (w *Window) openLauncherDialogue(s launcher.State) {
 	}
 	l, cx := w.monitor, w.cx
 	d := &l.dialogue
-	task, reader := monitorTask(s.Current()), d.reader
-	if reader == nil || reader.task != task {
-		reader = l.preview
-	}
+	reader := w.monitorDialogueReader(monitorTask(s.Current()))
 	l.preview = nil
-	if reader == nil || reader.task != task {
-		reader = w.newMonitorSession(task)
-	}
 	d.clear()
 	// The clicked row may unmount immediately. Own the read and its timer
 	// on the window until a new selection or a monitor update cancels them.
@@ -133,7 +127,11 @@ func (w *Window) refreshLauncherDialogue(ctx context.Context, q ring.StepRequest
 			if len(next.Messages) < len(result.Messages) {
 				next.Issue = fmt.Sprintf("桌面监控仅显示最近 %d 条消息。", monitorMessageLimit)
 			}
+			if result.Version != nil && !result.Unchanged {
+				next.Issue += "对话较长，重新打开该步骤可刷新。"
+			}
 		}
+		result.Messages = nil
 		cx.Post(func() {
 			s := l.state.GetUntracked()
 			if ctx.Err() != nil || dialogueSelection(s) != d.query {
@@ -147,7 +145,12 @@ func (w *Window) refreshLauncherDialogue(ctx context.Context, q ring.StepRequest
 			}
 			// A timed-out read may finish late. Only its completion can
 			// schedule a retry, never publish messages or pin a token.
+			q.Automatic, q.Previous = true, nil
 			if completed {
+				if result.Unchanged {
+					next.Messages, next.Issue = s.Dialogue.Messages, s.Dialogue.Issue
+				}
+				q.Previous = result.Version
 				if result.Token != "" {
 					q.Round, q.Token = result.Round, result.Token
 				}

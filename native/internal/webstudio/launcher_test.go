@@ -36,17 +36,22 @@ func TestLauncherSkinReadsLegacyAndMalformedPreferences(t *testing.T) {
 	} {
 		raw := `{"roots":["project"],"selected":"project","desktop":true,"hidden":true,"registeredOnly":true,"manualExpand":true` + tc.field + `}`
 		prefs := parseLauncherPrefs(raw)
-		if prefs.Skin != tc.want || prefs.Selected != "project" || !slices.Equal(prefs.Roots, []string{"project"}) ||
+		if prefs.LivePreview || prefs.Skin != tc.want || prefs.Selected != "project" || !slices.Equal(prefs.Roots, []string{"project"}) ||
 			!prefs.RegisteredOnly || !prefs.Hidden || !prefs.Desktop || !prefs.ManualExpand {
 			t.Fatalf("lost launcher preferences reading %s: %+v", raw, prefs)
 		}
 	}
 }
 
-func TestLauncherSkinSelectionAndWindowCapabilities(t *testing.T) {
+func desktopMonitorEnvironment() core.Environment {
 	env := dragEnvironment()
 	env.WindowCapabilities = desktop.WindowCapabilities{Place: true, Transparent: true}
 	env.Displays = []core.DisplayInfo{{ID: "main", Main: true, Frame: core.Bounds{Size: core.Size{Width: 1440, Height: 900}}}}
+	return env
+}
+
+func TestLauncherSkinSelectionAndWindowCapabilities(t *testing.T) {
+	env := desktopMonitorEnvironment()
 	w := Window{ws: &workspace{}}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		w.cx = cx
@@ -76,6 +81,9 @@ func TestLauncherSkinSelectionAndWindowCapabilities(t *testing.T) {
 			widget.Resize(launcher.Size("list"))
 		}
 		widget.Press("id:launcher-settings")
+		if widget.Exists("id:launcher-live-preview") != (before == launcher.SkinDesktop && l.state.GetUntracked().CanDesktop) {
+			t.Fatalf("wrong preview control for skin %q", before)
+		}
 		if accepted {
 			id := string(next)
 			if next == launcher.SkinOriginal {
@@ -160,6 +168,9 @@ func TestLauncherSidebarToggle(t *testing.T) {
 		return w.shell(cx, core.WebView{TestID: "editor", Ref: &w.view, Style: core.Style{FlexGrow: 1}})
 	}, nsgotest.Environment(env), nsgotest.Size(1100, 780))
 	l, widget := w.monitor, app.Surface("id:launcher")
+	if l.state.GetUntracked().LivePreview {
+		t.Fatal("first launch enabled dialogue prefetch")
+	}
 	selected := func(want bool) {
 		t.Helper()
 		if app.Find("id:show-launcher").Props.Selected != want {

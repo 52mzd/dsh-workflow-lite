@@ -13,6 +13,7 @@ import (
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 )
 
@@ -23,6 +24,8 @@ type launcherReader struct {
 	generation string
 	sessions   []string
 	feed       follow.Feed
+	onBound    func(*launcherSource)
+	source     *launcherSource
 	host       service
 	ws         *workspace
 	runStamp   time.Time
@@ -76,7 +79,12 @@ func (r *launcherReader) read(ctx context.Context) launcher.Project {
 	if err != nil || !guide.Mode().IsRegular() {
 		return r.offline("无法读取工作流")
 	}
-	entries, rows, err := r.feed.ReadLive(r.root, r.generation, r.sessions)
+	entries, rows, err := r.feed.ReadLiveContext(ctx, r.root, r.generation, r.sessions, func(e follow.Entry) {
+		if r.onBound != nil && (r.source == nil || r.source.ref != e.Ref || r.source.generation != e.Generation) {
+			r.source = r.monitorSource(e)
+			r.onBound(r.source)
+		}
+	})
 	if err != nil {
 		return r.offline("读取会话失败")
 	}
@@ -124,12 +132,17 @@ func (r *launcherReader) read(ctx context.Context) launcher.Project {
 		Method: "launcher", Root: r.root, Roots: []string{r.root}, Sessions: sessions, Args: args,
 	})
 	var graph struct {
-		Current       string
-		Updated       int64
-		Steps, Recent []launcher.Step
-		RecentAt      []int64
-		Edges         []launcher.Edge
-		Diagram       *launcher.Diagram
+		Current string
+		Updated int64
+		Steps   []launcher.Step
+		Recent  []struct {
+			launcher.Step
+			launcher.VisitMeta
+			Managed string
+		}
+		RecentAt []int64
+		Edges    []launcher.Edge
+		Diagram  *launcher.Diagram
 	}
 	if err != nil || json.Unmarshal(raw, &graph) != nil || graph.Steps == nil {
 		return r.offline("工作流服务不可用")
@@ -140,8 +153,33 @@ func (r *launcherReader) read(ctx context.Context) launcher.Project {
 	project := launcher.Project{
 		Root: r.root, Name: filepath.Base(r.root), Task: entry.Title, Ref: entry.Ref, Generation: entry.Generation,
 		Updated: max(entry.Updated, graph.Updated), Status: "active",
-		Current: graph.Current, Steps: graph.Steps, Edges: graph.Edges, Recent: graph.Recent, RecentAt: graph.RecentAt,
+		Current: graph.Current, Steps: graph.Steps, Edges: graph.Edges, RecentAt: graph.RecentAt,
 		Diagram: graph.Diagram,
+	}
+	// A relay's latest client is not proof of who ran earlier steps.
+	// Match the private receipt, including its exact execution time.
+	var receipts map[runner.Phase]string
+	for _, session := range sessions {
+		if session.ID == "managed:"+entry.Generation {
+			receipts = make(map[runner.Phase]string, len(session.Managed))
+			for _, phase := range session.Managed {
+				receipts[runner.Phase{ID: phase.ID, At: phase.At}] = phase.Host
+			}
+		}
+	}
+	for i, visit := range graph.Recent {
+		if visit.Managed != "" {
+			external := visit.Host
+			visit.Host = ""
+			if len(graph.RecentAt) == len(graph.Recent) {
+				client := receipts[runner.Phase{ID: visit.ID, At: graph.RecentAt[i]}]
+				if (client == "codex" || client == "dsh") && (visit.Managed == "only" || visit.Managed == "mixed" && client == external) {
+					visit.Host = client
+				}
+			}
+		}
+		project.Recent = append(project.Recent, visit.Step)
+		project.RecentMeta = append(project.RecentMeta, visit.VisitMeta)
 	}
 	r.entry, r.guideStamp, r.rows = entry, guide.ModTime(), sessions
 	r.refresh = time.Now().Add(30 * time.Second)

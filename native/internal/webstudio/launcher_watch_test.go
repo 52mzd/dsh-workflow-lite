@@ -117,7 +117,7 @@ func TestLauncherWatchIndependentRootsAndCancellation(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		watchLauncher(ctx, paths{data: filepath.Dir(second.path)}, host, changes, func(rows []launcher.Project) { updates <- rows })
+		watchLauncher(ctx, paths{data: filepath.Dir(second.path)}, host, changes, func(s launcherSnapshot) { updates <- s.rows })
 	}()
 	wait := func(ch <-chan struct{}) {
 		t.Helper()

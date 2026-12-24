@@ -49,7 +49,16 @@ type ProjectionHistory struct {
 	SavedAt int64
 }
 
+// LogVersion identifies the complete records used for one event projection.
+// A partial line or compressed frame may leave offset short of stamp.Size().
+type LogVersion struct {
+	stamp  os.FileInfo
+	offset int64
+	tail   [32]byte
+}
+
 type Evidence struct {
+	Version    LogVersion `json:"-"`
 	Projection *ProjectionHistory
 	Events     []Event
 	Steps      []Step

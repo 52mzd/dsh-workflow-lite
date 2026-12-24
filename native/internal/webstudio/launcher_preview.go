@@ -28,6 +28,7 @@ type monitorSession struct {
 	ringReader
 	task ring.StepRequest
 	slot chan struct{}
+	feed *ring.MonitorFeed
 }
 
 func monitorTask(p launcher.Project) ring.StepRequest {
@@ -38,11 +39,28 @@ func monitorTask(p launcher.Project) ring.StepRequest {
 }
 
 func (w *Window) newMonitorSession(task ring.StepRequest) *monitorSession {
+	var feed *ring.MonitorFeed
+	var discovery *evidence.ActivityReader
+	if w.monitor != nil {
+		discovery = w.monitor.activity
+	}
+	if l := w.monitor; l != nil && l.sources != nil {
+		if s := l.sources.GetUntracked()[task.Root]; s != nil && s.generation == task.Generation && s.ref == task.Ref {
+			feed = &s.feed
+		}
+	}
 	return &monitorSession{
-		ringReader: ringReader{service: ring.New(w.host, projects.New(w.data)), activity: evidence.NewActivityReader()},
+		ringReader: ringReader{service: ring.New(w.host, projects.New(w.data)), activity: discovery.Fork()},
 		task:       task,
 		slot:       make(chan struct{}, 1),
+		feed:       feed,
 	}
+}
+
+func (r *monitorSession) scope(ws *workspace, reg launcherRegistry, runs, host string) ring.Scope {
+	scope := r.ringReader.scope(ws, reg, runs, host)
+	scope.Monitor = r.feed
+	return scope
 }
 
 // The service serializes its caches. Let superseded selections leave
@@ -65,7 +83,7 @@ func (w *Window) previewSession(owner *core.Scope, task ring.StepRequest) *monit
 	owner.Run(func() {
 		session = previewKey.Use(owner)
 		if session == nil || session.task != task {
-			session = w.newMonitorSession(task)
+			session = w.monitorDialogueReader(task)
 			previewKey.Provide(owner, session)
 			l := w.monitor
 			l.preview = session
@@ -82,7 +100,7 @@ func (w *Window) previewSession(owner *core.Scope, task ring.StepRequest) *monit
 
 // A hover never selects a project, opens a workspace or replaces the user's
 // current dialogue. Each read lives only as long as the native pane showing it.
-func readPreview[T any](w *Window, owner *core.Scope, reader *monitorSession, initial T, timedOut *T, read func(context.Context, *ring.Service, ring.Scope, ring.StepRequest) T) func() T {
+func readPreview[T any](w *Window, owner *core.Scope, reader *monitorSession, interval time.Duration, initial T, timedOut *T, read func(context.Context, *ring.Service, ring.Scope, ring.StepRequest) T) func() T {
 	q := reader.task
 	if q.Root == "" {
 		return func() (empty T) { return }
@@ -131,7 +149,7 @@ func readPreview[T any](w *Window, owner *core.Scope, reader *monitorSession, in
 					value.Set(next)
 				}
 				// Never overlap reads or let a late result replace a timeout.
-				cx.AfterFunc(3*time.Second, poll)
+				cx.AfterFunc(interval, poll)
 			})
 		}()
 	}
@@ -155,7 +173,7 @@ func readPreview[T any](w *Window, owner *core.Scope, reader *monitorSession, in
 
 func (w *Window) monitorDocuments(cx *core.Scope, p launcher.Project) func() []launcher.TaskDocument {
 	reader := w.newMonitorSession(monitorTask(p))
-	return readPreview(w, cx, reader, []launcher.TaskDocument(nil), nil, func(ctx context.Context, db *ring.Service, scope ring.Scope, q ring.StepRequest) []launcher.TaskDocument {
+	return readPreview(w, cx, reader, 3*time.Second, []launcher.TaskDocument(nil), nil, func(ctx context.Context, db *ring.Service, scope ring.Scope, q ring.StepRequest) []launcher.TaskDocument {
 		docs, err := db.ReadMonitorDocs(ctx, scope, q)
 		if err != nil {
 			return nil
@@ -187,8 +205,8 @@ func (w *Window) previewVisit(cx *core.Scope, p launcher.Project, i int) func() 
 	var token string
 	reader := w.previewSession(cx, monitorTask(p))
 	timedOut := launcher.Dialogue{Issue: dialogueTimeoutIssue}
-	return readPreview(w, cx, reader, launcher.Dialogue{Loading: true}, &timedOut, func(ctx context.Context, db *ring.Service, scope ring.Scope, q ring.StepRequest) launcher.Dialogue {
-		q.StepID, q.At, q.Token = step, at, token
+	return readPreview(w, cx, reader, launcherInterval, launcher.Dialogue{Loading: true}, &timedOut, func(ctx context.Context, db *ring.Service, scope ring.Scope, q ring.StepRequest) launcher.Dialogue {
+		q.StepID, q.At, q.Token, q.Automatic = step, at, token, true
 		result, err := db.ReadStep(ctx, scope, q)
 		if err != nil {
 			return launcher.Dialogue{Issue: "暂时无法读取这轮对话，稍后自动重试。"}

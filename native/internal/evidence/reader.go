@@ -3,6 +3,7 @@
 package evidence
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -68,7 +69,14 @@ func home(env, dir string) string {
 var validSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$`)
 
 func (r *Reader) Read(q Query) Evidence {
+	return r.ReadContext(context.Background(), q)
+}
+
+func (r *Reader) ReadContext(ctx context.Context, q Query) Evidence {
 	var out Evidence
+	if ctx.Err() != nil {
+		return out
+	}
 	var base, label string
 	switch q.Host {
 	case "dsh":
@@ -121,9 +129,9 @@ func (r *Reader) Read(q Query) Evidence {
 		return out
 	}
 	if !unchanged(info, log.stamp) {
-		log.refresh(root, info, key)
+		log.refresh(ctx, root, info, key)
 	}
-	if !log.valid {
+	if !log.valid || ctx.Err() != nil {
 		return out
 	}
 	if log.last != q {
@@ -133,6 +141,7 @@ func (r *Reader) Read(q Query) Evidence {
 			log.latest = max(log.latest, e.At)
 		}
 	}
+	out.Version = LogVersion{log.stamp, log.offset, log.tail}
 	out.Events, out.Detached = log.scoped, log.detached
 	if out.Source == "" {
 		out.Source = label
@@ -149,6 +158,13 @@ func (r *Reader) Read(q Query) Evidence {
 
 func unchanged(info, stamp os.FileInfo) bool {
 	return stamp != nil && os.SameFile(info, stamp) && info.Size() == stamp.Size() && info.ModTime().Equal(stamp.ModTime())
+}
+
+// A busy client may append during projection. Keep the committed prefix,
+// but reject a different file, truncation or a rewrite across that boundary.
+func (v LogVersion) matches(f *os.File, current os.FileInfo) bool {
+	appended := os.SameFile(current, v.stamp) && current.Size() > v.stamp.Size()
+	return (appended || unchanged(current, v.stamp)) && v.tail != [32]byte{} && v.tail == tailAt(f, v.offset)
 }
 
 func canonical(path string) string {

@@ -3,6 +3,7 @@
 package follow
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,16 +33,31 @@ func (f *Feed) LiveBindings(root string, sessions []string) map[string]Entry {
 // ReadBound limits a temporary preview to the selected live clients. A
 // detached projection or an idle pointer cannot contribute another owner.
 func (f *Feed) ReadBound(root, generation string, sessions []string) ([]Entry, []upstream.Session, error) {
+	return f.ReadBoundContext(context.Background(), root, generation, sessions)
+}
+
+// ReadBoundContext lets a monitor release a cold event scan on revocation.
+func (f *Feed) ReadBoundContext(ctx context.Context, root, generation string, sessions []string) ([]Entry, []upstream.Session, error) {
 	if generation == "" || len(sessions) == 0 {
 		return nil, nil, nil
 	}
-	return f.readLive(root, generation, nil, sessions)
+	return f.ReadSnapshot(ctx, root, generation, sessions, nil)
+}
+
+// ReadSnapshot captures the exact event cursors alongside the host input,
+// without sending file metadata to the host or invalidating its graph cache.
+// Only a registered history read may pass a nil session filter.
+func (f *Feed) ReadSnapshot(ctx context.Context, root, generation string, only []string, versions map[string]evidence.LogVersion) ([]Entry, []upstream.Session, error) {
+	if generation == "" || only != nil && len(only) == 0 {
+		return nil, nil, nil
+	}
+	return f.readLive(ctx, root, generation, nil, only, nil, versions)
 }
 
 // RecordedSession recovers a detached client's observations only after the
 // reader confirms a matching task activation. A session record is an upper
 // bound, never permission to claim the remainder of that conversation.
-func RecordedSession(reader *evidence.Reader, root string, entry Entry, key string, until int64) (upstream.Session, bool) {
+func RecordedSession(ctx context.Context, reader *evidence.Reader, root string, entry Entry, key string, until int64, versions map[string]evidence.LogVersion) (upstream.Session, bool) {
 	host, id, _ := strings.Cut(key, "_")
 	normalized, err := SessionKey(host, id)
 	if err != nil || normalized != key || until <= 0 || entry.Recreated || until < entry.Created {
@@ -51,9 +67,12 @@ func RecordedSession(reader *evidence.Reader, root string, entry Entry, key stri
 		id = "session-" + id
 	}
 	name := filepath.Base(entry.ID)
-	input := reader.Read(evidence.Query{Root: root, Dir: filepath.Join(root, entry.Ref), Ref: entry.Ref, Host: host, Session: id, Created: entry.Created, ArchiveTitle: entry.Title})
+	input := reader.ReadContext(ctx, evidence.Query{Root: root, Dir: filepath.Join(root, entry.Ref), Ref: entry.Ref, Host: host, Session: id, Created: entry.Created, ArchiveTitle: entry.Title})
 	var scoped evidence.Evidence
 	for _, e := range input.Events {
+		if ctx.Err() != nil {
+			return upstream.Session{}, false
+		}
 		if e.At <= 0 || e.At > until {
 			continue
 		}
@@ -73,5 +92,6 @@ func RecordedSession(reader *evidence.Reader, root string, entry Entry, key stri
 	if err != nil || len(raw) == 0 {
 		return upstream.Session{}, false
 	}
+	versions[key] = input.Version
 	return upstream.Session{ID: "external:" + key, Cwd: root, Host: host, Task: name, Updated: scoped.Updated, External: raw}, true
 }

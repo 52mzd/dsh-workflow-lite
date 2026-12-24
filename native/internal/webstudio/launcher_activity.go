@@ -11,7 +11,6 @@ import (
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
-	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
 )
 
 const launcherInterval = 1200 * time.Millisecond
@@ -111,13 +110,12 @@ func activeTargets(reg launcherRegistry, activity []evidence.Activity) []launche
 	return out
 }
 
-func watchActiveLauncher(ctx context.Context, p paths, host service, changes <-chan launcherRegistry, publish func([]launcher.Project)) {
+func watchActiveLauncher(ctx context.Context, p paths, host service, changes <-chan launcherRegistry, reader *evidence.ActivityReader, publish func(launcherSnapshot)) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	targets := make(chan []launcherTarget)
 	go func() {
 		defer close(targets)
-		reader := evidence.NewActivityReader()
 		var reg launcherRegistry
 		select {
 		case <-ctx.Done():

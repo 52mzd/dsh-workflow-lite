@@ -43,12 +43,21 @@ function isolatedDispatches(rows: ObservedVisits[]) {
   return isolated
 }
 
-export function recentEvents(rows: ObservedVisits[]) {
+export function recentEvents(rows: ObservedVisits[], aggregate?: ExternalHistory) {
   const isolated = isolatedDispatches(rows)
-  type Group = { ids: string[]; visible: boolean; orderedBy?: ObservedVisits }
+  type Group = {
+    ids: string[]
+    visible: boolean
+    // Only real sessions can confirm a client here. The aggregate has
+    // one latest client for many completions. Go retains the receipts.
+    host?: ObservedVisits['host'] | null // null means conflicting real clients
+    managed: boolean
+    orderedBy?: ObservedVisits
+  }
   const byTime = new Map<number, Group | null>()
   for (const row of rows) {
     const batches = commandBatches(row.data)
+    const managed = row.data === aggregate
     for (const { id, at, kind } of row.visits) {
       // An isolated dispatch still makes a different simultaneous visit
       // ambiguous. Test for conflicts before hiding it from the trail.
@@ -56,26 +65,60 @@ export function recentEvents(rows: ObservedVisits[]) {
       const group = byTime.get(at)
       if (group === null) continue
       if (!group) {
-        byTime.set(at, { ids: [id], visible, orderedBy: batches.get(at) ? row : undefined })
+        byTime.set(at, {
+          ids: [id],
+          visible,
+          host: managed ? undefined : row.host,
+          managed,
+          orderedBy: batches.get(at) ? row : undefined,
+        })
       } else if (group.orderedBy === row) {
         if (group.ids.at(-1) !== id) group.ids.push(id)
       } else if (group.ids.length === 1 && group.ids[0] === id) {
         // Duplicate reports agree on one step but cannot order a later tie.
         group.orderedBy = undefined
+        if (managed) group.managed = true
+        else if (group.host === undefined) group.host = row.host
+        else if (group.host !== row.host) group.host = null
         group.visible ||= visible
       } else {
         byTime.set(at, null)
       }
     }
   }
-  const result: { id: string; at: number }[] = []
+  // Count before limiting the visible suffix. Never promote a clipped
+  // re-review to the first review or guess the order past a conflict.
+  let reviews = 0
+  let ordered = true
+  for (const group of byTime.values()) {
+    if (!group) ordered = false
+    else if (group.visible) {
+      for (const id of group.ids) if (id === '2.2') reviews++
+    }
+  }
+  const repeated = ordered && reviews > 1
+  const result: {
+    id: string
+    at: number
+    host?: ObservedVisits['host']
+    managed?: 'only' | 'mixed'
+    review?: number
+  }[] = []
   for (const at of [...byTime.keys()].sort((a, b) => b - a)) {
     const group = byTime.get(at)
     if (!group) break
     if (!group.visible) continue
-    const remaining = RECENT_LIMIT - result.length
-    result.unshift(...group.ids.slice(-remaining).map((id) => ({ id, at })))
+    for (let i = group.ids.length - 1; i >= 0 && result.length < RECENT_LIMIT; i--) {
+      const id = group.ids[i]
+      result.push({
+        id,
+        at,
+        host: group.host ?? undefined,
+        managed: group.managed ? (group.host === undefined ? 'only' : 'mixed') : undefined,
+        review: repeated && id === '2.2' ? reviews-- : undefined,
+      })
+    }
     if (result.length === RECENT_LIMIT) break
   }
-  return result
+  return result.reverse()
 }

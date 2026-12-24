@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"math"
 	"strconv"
 	"time"
 
@@ -93,50 +94,97 @@ func stepVisits(p Project, id string) []orbitVisit {
 	return out
 }
 
+func distinctRoundTimes(rounds []orbitVisit, layout string) bool {
+	seen := make(map[string]bool, len(rounds))
+	for _, v := range rounds {
+		text := time.UnixMilli(v.at).Format(layout)
+		if seen[text] {
+			return false
+		}
+		seen[text] = true
+	}
+	return true
+}
+
 func (o observatory) roundPicks(p Project, c flowCard, rounds []orbitVisit, selected int) core.Node {
 	font := min(12, max(10, c.w*.06))
-	// The filtered trail cannot tell us a visit's absolute round. Fit a pair
-	// beside the title by showing the first clock fields that distinguish it.
+	// Short trails can omit older rounds. Only label a review when the
+	// host could establish its order before clipping the trail.
 	layout, pickWidth := "15:04:05", font*5+6
-	if len(rounds) == 2 {
-		a, b := time.UnixMilli(rounds[0].at), time.UnixMilli(rounds[1].at)
-		for _, short := range []string{"15:04", "04:05", "05.000", "01/02"} {
-			if a.Format(short) != b.Format(short) {
+	reviews := c.ID == "2.2" && stepTitle(c.Step) == "审查"
+	previous := 0
+	for _, v := range rounds {
+		n := visitMeta(p, v.position).Review
+		reviews = reviews && n > previous
+		previous = n
+	}
+	if reviews {
+		pickWidth = font*2 + 7
+		if previous > 2 {
+			pickWidth = font*4 + 3
+		}
+	} else if distinctRoundTimes(rounds, "15:04") {
+		layout, pickWidth = "15:04", font*3+4
+	} else if len(rounds) == 2 {
+		for _, short := range []string{"04:05", "05.000", "01/02"} {
+			if distinctRoundTimes(rounds, short) {
 				layout, pickWidth = short, font*3+4
 				break
 			}
 		}
+	} else if !distinctRoundTimes(rounds, layout) {
+		layout, pickWidth = "15:04:05.000", font*7+6
 	}
-	row := core.Box("flex-row gap-[1px] items-center")
-	var total, center core.Points
+	// Use whole points so native pixel rounding cannot shift a later
+	// button relative to its scroll offset.
+	pickWidth = core.Points(math.Ceil(float64(pickWidth)))
+	row := core.Box("flex-row items-center")
+	row.Style.Gap = 1
+	selectedIndex := 0
 	for i, v := range rounds {
 		color := o.muted
 		if selected == v.position {
 			color = o.tint
 		}
 		at := time.UnixMilli(v.at)
-		label := o.lettering(at.Format(layout), font, ui.Semibold, color)
+		text := at.Format(layout)
+		if reviews {
+			text = reviewLabel(visitMeta(p, v.position).Review)
+		}
+		label := o.lettering(text, font, ui.Semibold, color)
+		label.TestID = "launcher-flow-round-label-" + strconv.Itoa(v.position)
 		label.AdjustsFontSizeToFit, label.MinimumFontScale = true, .85
 		title := c.ID + " · " + at.Format("2006-01-02 15:04:05.000") + " · 查看对话"
+		if reviews {
+			title = text + " · " + title
+		}
+		if host := visitClient(p, v.position); host != "" {
+			title = host + " · " + title
+		}
 		pick := o.button("flow-pick-"+strconv.Itoa(v.position), title, func() { o.inspectVisit(p, v) }, label)
 		pick.Hint = title
 		pick.Class = "h-[26px] rounded-[5px]"
 		pick.Style.Width = core.Pt(pickWidth)
 		if selected == v.position {
-			center = total + pickWidth/2
+			selectedIndex = i
 			pick.Style.Background = o.tint.Faded(.14)
 		}
-		total += pickWidth + 1
 		o.bindOrbitFocus(&pick, c.ID, len(rounds)-1-i)
 		row.Children = append(row.Children, pick)
 	}
-	width := c.w * .46
-	if total <= width {
+	// Reserve room for the step title, then fit only whole buttons.
+	// Gaps belong between buttons, never after the last one.
+	stride := pickWidth + row.Style.Gap
+	visible := max(1, int((c.w*.54+row.Style.Gap)/stride))
+	if visible >= len(rounds) {
 		return row
 	}
-	row.Style.Width = core.Pt(total)
+	first := min(max(0, selectedIndex-visible/2), len(rounds)-visible)
+	width := core.Points(visible)*stride - row.Style.Gap
+	row.Style.Width = core.Pt(core.Points(len(rounds))*stride - row.Style.Gap)
 	return core.Scroll{Horizontal: true, HideIndicator: true, Style: core.Style{Width: core.Pt(width), Height: core.Pt(26)},
-		ContentOffset: core.Point{X: max(0, min(total-width, center-width/2))}, Children: []core.Node{row}}
+		Behavior:      core.ScrollBehavior{SnapToInterval: stride},
+		ContentOffset: core.Point{X: core.Points(first) * stride}, Children: []core.Node{row}}
 }
 
 func flowGlyph(s Step, ink core.Color) core.View {

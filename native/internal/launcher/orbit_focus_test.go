@@ -32,11 +32,14 @@ func TestPeekTransientFocusIsIndependentOfSelection(t *testing.T) {
 	p.RecentAt = []int64{1, 2, 3, 4}
 	q := p
 	q.Root, q.Name = "/private/second", "Second"
-	state := State{CanDesktop: true, Page: preview, Skin: SkinDesktop, Projects: []Project{p, q}}
+	var enabled *core.Signal[bool]
 	var actions []string
 	read := -1
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		return View{State: func() State { return state }, Act: func(key, target string) { actions = append(actions, key) },
+		enabled = core.NewSignal(cx, true)
+		return View{State: func() State {
+			return State{CanDesktop: true, Page: preview, Skin: SkinDesktop, LivePreview: enabled.Get(), Projects: []Project{p, q}}
+		}, Act: func(key, target string) { actions = append(actions, key) },
 			Orbit: func(*core.Scope) core.WebView { return core.WebView{Source: core.WebHTML("<p>orbit</p>", "")} },
 			PreviewVisit: func(_ *core.Scope, project Project, i int) func() Dialogue {
 				if project.Root != q.Root {
@@ -79,6 +82,11 @@ func TestPeekTransientFocusIsIndependentOfSelection(t *testing.T) {
 	check(1, 0)
 	if read != 3 {
 		t.Fatalf("review round not updated: %d", read)
+	}
+	enabled.Set(false)
+	app.Settle()
+	if app.Find(surface).ID != frame.ID || app.Exists("id:launcher-peek-detail") || !app.Exists("id:launcher-peek-visit-3") {
+		t.Fatal("disabling preview kept dialogue details or replaced the orbit")
 	}
 	for _, cmd := range app.Find(surface).WebCommands {
 		if strings.Contains(cmd.Value, "private") || strings.Contains(cmd.Value, p.Generation) {
