@@ -18,7 +18,7 @@ function stub() {
 }
 
 it('maps every primary sector back to its displayed index, including steps 13 and 14', () => {
-  for (const mode of ['peek', 'atlas', 'ambient', 'replay']) {
+  for (const mode of ['peek', 'projects', 'replay']) {
     for (let count = 0; count <= 14; count++) {
       const { slots, map } = placements(mode, count)
       expect(slots).toHaveLength(count)
@@ -27,7 +27,7 @@ it('maps every primary sector back to its displayed index, including steps 13 an
     }
   }
   expect(placements('peek', 3).slots).toEqual([11, 5, 8])
-  expect(placements('atlas', 6).slots).toEqual([2, 3, 4, 8, 9, 10])
+  expect(placements('projects', 6).slots).toEqual([2, 3, 4, 8, 9, 10])
 })
 
 it('counts a step once across all related clusters and clears labels when a binding ends', () => {
@@ -63,29 +63,29 @@ it('sends a single pulse on an observed repair → review, even after refresh', 
 
 it('labels one project once and distinguishes multiple visits to review on its rim', () => {
   const o = stub()
-  const layout = placements('atlas', 1)
+  const layout = placements('projects', 1)
   const rows = [{ title: '工作台', detail: 'Codex · 2.2 审查', current: true }]
   const trail = [
     { index: 0, title: '2.2 审查', at: '22:09:00' },
     { index: 0, title: '2.3 修复', at: '22:08:00' },
     { index: 0, title: '2.2 审查', at: '22:07:00' },
   ]
-  paintRows(o, 'atlas', rows, layout, trail)
+  paintRows(o, 'projects', rows, layout, trail)
   expect(o.AG.filter((slot) => slot.zh === '工作台')).toHaveLength(1)
   expect(o.AG.filter((slot) => slot.zh === '2.2 审查').map((slot) => slot.label)).toEqual([
     '22:09:00',
     '22:07:00',
   ])
   expect(o.tape[1]).toBe('22:08:00 · 工作台 · 2.3 修复')
-  paintRows(o, 'atlas', [], placements('atlas', 0))
+  paintRows(o, 'projects', [], placements('projects', 0))
   expect(o.AG.some((slot) => slot.zh === '2.2 审查')).toBe(false)
 })
 
 it('projects the full rim even when one project owns all visit labels', () => {
-  const layout = placements('atlas', 1)
+  const layout = placements('projects', 1)
   const o = stub()
   const trail = Array.from({ length: 8 }, (_, i) => ({ index: 0, title: '记录' + i }))
-  paintRows(o, 'atlas', [{ title: '工作台', detail: 'Codex' }], layout, trail)
+  paintRows(o, 'projects', [{ title: '工作台', detail: 'Codex' }], layout, trail)
   const { points, hitPoints } = projectLabels(layout, (slot, radius) => [slot, radius])
   expect(points).toEqual([[3, 2.52]])
   expect(hitPoints).toHaveLength(13)

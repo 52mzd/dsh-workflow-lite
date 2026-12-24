@@ -154,10 +154,9 @@ func (o observatory) orbitGestures(cx *core.Scope, d core.Points, bounds func() 
 	return layer
 }
 
-func (o observatory) orbitControls(cx *core.Scope, mode func() string, size core.Size, paused *core.Signal[bool], hover func(bool), post func(orbitInput)) core.Node {
+func (o observatory) orbitControls(cx *core.Scope, size core.Size, paused *core.Signal[bool], post func(orbitInput)) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		o := o.materialInk(cx)
-		id := mode()
 		command := func(what string) func() {
 			return func() {
 				o.motion.zoom = orbitZoom{}
@@ -183,16 +182,15 @@ func (o observatory) orbitControls(cx *core.Scope, mode func() string, size core
 			children = append(children, pause)
 		}
 		dock := o.desktopGlass(22, core.Box("flex-1 flex-row items-center px-[4px]", children...))
-		dock.OnMouseEnter = func(core.MouseEvent) { hover(true) }
-		dock.OnMouseLeave = func(core.MouseEvent) { hover(false) }
-		if id == preview {
+		if o.motion.mode.Get() == preview {
+			o.hover.bind(&dock)
 			if o.motion.moving.Get() {
 				return nil
 			}
 			f := previewFrame(size, o.motion.origin.Get())
 			return place(dock, f.x-64, f.y-f.d/2-54, 128, 44)
 		}
-		margin := min(90, size.Width*.038)
+		margin := replayMargin(size.Width)
 		return place(dock, size.Width-margin-356, 20, 128, 44)
 	})
 }

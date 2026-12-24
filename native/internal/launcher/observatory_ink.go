@@ -3,8 +3,6 @@
 package launcher
 
 import (
-	"fmt"
-
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -49,41 +47,19 @@ func (o observatory) beacon(tone core.Color) core.View {
 
 // The replay breadcrumb belongs to the left folio, including when the
 // current conversation has not bound a task yet.
-func (o observatory) masthead(mode string, w core.Points) core.Node {
-	if mode == replay {
-		title := o.lettering("SPECRUNE RING", 12, ui.Semibold, o.ink)
-		title.Style.LetterSpacingEm = .13
-		note := o.lettering("", 12, ui.Medium, o.muted)
-		note.ContentFunc = func() string {
-			s := o.State()
-			if s.Notice != "" {
-				return s.Notice
-			}
-			if p := s.Current(); canPreview(p) && s.Page != "directory" {
-				return activityLabel(p, statusLabel(p), "")
-			}
-			return ""
-		}
-		return core.Box("h-[40px] flex-row items-center pl-[10px] gap-[10px]", glyph(lucide.Orbit, 17, o.ink), title, note)
-	}
-	meta := o.lettering("", 13, ui.Medium, o.muted)
-	meta.ContentFunc = func() string {
+func (o observatory) masthead() core.Node {
+	title := o.lettering("SPECRUNE RING", 12, ui.Semibold, o.ink)
+	title.Style.LetterSpacingEm = .13
+	note := o.lettering("", 12, ui.Medium, o.muted)
+	note.ContentFunc = func() string {
 		s := o.State()
 		if s.Notice != "" {
 			return s.Notice
 		}
-		return fmt.Sprintf("正在观测  %02d  个项目", len(s.Projects))
+		if p := s.Current(); canPreview(p) && s.Page != "directory" {
+			return activityLabel(p, statusLabel(p), "")
+		}
+		return ""
 	}
-	fs := min(33, w*.0205)
-	brand := o.lettering("SPECRUNE", fs, 300, o.ink)
-	brand.Style.LetterSpacingEm = .16
-	name := brand
-	name.Content = "RING"
-	zh := o.lettering("符文星环", fs*.64, ui.Medium, o.muted)
-	zh.Style.LetterSpacingEm = .19
-	column := core.Box("flex-1", brand, core.Box("flex-row items-center gap-[8px]", name, zh),
-		core.Box("flex-row items-center pt-[4px] gap-[9px]", o.beacon(o.live), meta, glyph(lucide.ChevronDown, 13, o.muted)))
-	b := o.button("directory", "所有项目", o.command("directory"), column)
-	b.Class = "flex-1 px-[9px] rounded-[14px]"
-	return b
+	return core.Box("h-[40px] flex-row items-center pl-[10px] gap-[10px]", glyph(lucide.Orbit, 17, o.ink), title, note)
 }

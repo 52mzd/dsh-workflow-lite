@@ -1,6 +1,14 @@
-// Keep the primary labels on the same sides as the native callouts.
+// The project index and unbound sessions use the same label positions.
 // Nearby clusters belong to the same row, even when only one project is live.
-const atlas = [[], [3], [3, 10], [2, 4, 10], [2, 4, 9, 11], [2, 3, 4, 9, 11], [2, 3, 4, 8, 9, 10]]
+const projectSlots = [
+  [],
+  [3],
+  [3, 10],
+  [2, 4, 10],
+  [2, 4, 9, 11],
+  [2, 3, 4, 9, 11],
+  [2, 3, 4, 8, 9, 10],
+]
 const peek = [11, 5, 8, 2]
 export function placements(mode, n) {
   const sectors = Math.max(13, n)
@@ -9,7 +17,7 @@ export function placements(mode, n) {
       ? Array.from({ length: n }, (_, i) => Math.round(1 + (12 * i) / Math.min(12, n)))
       : mode === 'peek'
         ? peek
-        : atlas[Math.min(6, n)]
+        : projectSlots[Math.min(6, n)]
   const order = [...preferred, ...Array.from({ length: 12 }, (_, i) => i + 1), 0, 13]
   const slots = [...new Set(order.filter((i) => i < sectors))].slice(0, n)
   const map = Array.from({ length: sectors }, (_, s) => {

@@ -319,15 +319,12 @@ func TestFolioAdjacentVisitsRequireConfirmedRound(t *testing.T) {
 	}
 }
 
-func TestFolioAdjacentVisitsAcrossModes(t *testing.T) {
-	for _, mode := range []string{atlas, ambient, string(SkinRing)} {
-		t.Run(mode, func(t *testing.T) {
+func TestFolioAdjacentVisitsAcrossSkins(t *testing.T) {
+	for _, skin := range []Skin{SkinDesktop, SkinRing} {
+		t.Run(string(skin), func(t *testing.T) {
 			p := filteredFolioProject()
-			start := State{Page: "dialogue", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p},
+			start := State{Page: "dialogue", Skin: skin, CanDesktop: true, Projects: []Project{p},
 				Dialogue: Dialogue{StepID: "2.1", Round: 1, Total: 3, At: 20}}
-			if mode == string(SkinRing) {
-				start.Skin = SkinRing
-			}
 			var state *core.Signal[*State]
 			var action string
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -337,15 +334,8 @@ func TestFolioAdjacentVisitsAcrossModes(t *testing.T) {
 				}}.Content(cx)
 			}, nsgotest.Size(1280, 720), nsgotest.ManualFrames())
 			app.Advance(time.Second)
-			if start.Skin == SkinDesktop {
-				if !app.Exists("id:launcher-dialogue-rounds") {
-					t.Fatal("expected to start in replay")
-				}
-				app.Press("id:launcher-mode-" + mode)
-				app.Advance(time.Second)
-				if app.Exists("id:launcher-dialogue-rounds") || !app.Find("id:launcher-round-1").Props.Selected {
-					t.Fatal("mode switch lost the open round")
-				}
+			if app.Exists("id:launcher-dialogue-rounds") != (skin == SkinDesktop) || !app.Find("id:launcher-round-1").Props.Selected {
+				t.Fatal("missing initial round in the expected reader")
 			}
 			app.Press("id:launcher-round-2")
 			if action != "round 2" {

@@ -37,10 +37,10 @@ function mount() {
         gl_FragColor = vec4(c, light) * smoothstep(0.014, 0.031, light);
       }`,
   })
-  const desktop = { fps: 45, sectorCount: 13, composite, onProjection }
+  const desktop = { fps: 50, sectorCount: 13, composite, onProjection }
   let positions = placements('peek', 0)
   let rev,
-    mode,
+    cameraPreset,
     rim,
     lastVisit,
     lastProjection = -Infinity
@@ -99,11 +99,14 @@ function mount() {
   }
 
   function update(scene) {
+    const mode = scene.mode
     const rows = scene.rows || []
-    if (scene.mode !== mode) {
-      mode = scene.mode
-      desktop.fps = mode === 'ambient' ? 30 : 50
-      o.chooseCamera(mode === 'replay' ? 2 : mode === 'peek' ? 0 : 1)
+    // Project and step labels share the full-size camera. Selecting a
+    // preset also resets the user's rotation and zoom.
+    const preset = mode === 'peek' ? 0 : 2
+    if (preset !== cameraPreset) {
+      cameraPreset = preset
+      o.chooseCamera(preset)
     }
     if (o.paused !== !!scene.paused) o.action('pause')
     rev = scene.rev
@@ -120,7 +123,7 @@ function mount() {
   function receive(message) {
     const { type, x, y, delta } = message
     if (type === 'scene') return update(message)
-    if (!mode || (message.rev != null && message.rev !== rev)) return
+    if (!rim || (message.rev != null && message.rev !== rev)) return
     if (type === 'focus' || type === 'hover') {
       if (message.rev === rev) rim.receive(message)
       return
@@ -175,7 +178,7 @@ function mount() {
     'visibilitychange',
     () => {
       if (document.hidden) rim?.receive({ type: 'focus', index: -1, rank: -1 })
-      o.play(!!mode && !document.hidden)
+      o.play(!!rim && !document.hidden)
     },
     { signal },
   )

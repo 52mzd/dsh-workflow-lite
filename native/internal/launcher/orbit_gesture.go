@@ -115,7 +115,7 @@ func (o observatory) expandPreview() {
 		o.enter(root)
 		return
 	}
-	if o.mode.GetUntracked() == replay && len(projects) > 0 {
+	if len(projects) > 0 {
 		o.Act("directory", "")
 		return
 	}

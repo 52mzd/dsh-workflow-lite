@@ -57,7 +57,7 @@ func TestOrbitSceneRoutesOnlyRenderedVisits(t *testing.T) {
 	p.Generation, p.Ref, p.Root, p.JobID = "private-session", "private-ref", "/private/root", "private-job"
 	p.RecentAt = []int64{1, 2, 3, 4}
 	s := State{Page: "list", CanDesktop: true, Skin: SkinDesktop, Projects: []Project{p}}
-	for _, mode := range []string{preview, atlas, ambient, replay} {
+	for _, mode := range []string{preview, projectScene, replay} {
 		scene := sceneFor(s, mode, false)
 		encoded, _ := json.Marshal(scene)
 		if strings.Contains(string(encoded), "private") {
@@ -115,12 +115,15 @@ func TestOrbitSceneRoutesOnlyRenderedVisits(t *testing.T) {
 	if target != "" {
 		t.Fatal("delayed pick opened another session")
 	}
-	for _, mode := range []string{atlas, ambient, replay} {
-		app.Press("id:launcher-mode-" + mode)
+	for _, pageName := range []string{"directory", "list", preview, "directory", "list"} {
+		next := *state.GetUntracked()
+		next.Page = pageName
+		state.Set(&next)
 		app.Advance(time.Second / 2)
 		if page.ID != app.Find(surface).ID {
-			t.Fatal("mode change remounted orbit")
+			t.Fatal("navigation remounted orbit")
 		}
+		requireReplayOnly(t, app)
 	}
 	app.Press("id:launcher-stellar-camera")
 	app.Press("id:launcher-stellar-reset")

@@ -4,24 +4,19 @@ package launcher
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
-
-const activityMinutes = 16
 
 type orbitVisit struct {
 	project, position int
 	at                int64
 }
 
-// Both readouts share the same time axis. Respect the host's observed
-// visits only, including returns, with no synthesized times for legacy data.
+// Only rank observed visits, including returns. Do not synthesize times for legacy data.
 func activityVisits(projects []Project) []orbitVisit {
 	var visits []orbitVisit
 	for i, p := range projects {
@@ -76,7 +71,7 @@ func (h hud) inspectVisit(p Project, v orbitVisit) {
 }
 
 // The renderer groups the newest observations under each primary label.
-// Atlas labels name projects, while replay labels name steps within one project.
+// The directory and preview group by project, the task reader by step.
 func visitRanks(visits []orbitVisit, projects []Project, byStep bool) map[orbitVisit]int {
 	ranks := make(map[orbitVisit]int, len(visits))
 	counts := make(map[string]int)
@@ -114,80 +109,4 @@ func (o observatory) caption(text, detail string) core.Node {
 	return core.Box("flex-row gap-[10px] items-center h-[23px]", label,
 		core.View{Class: "flex-1 h-[1px]", Style: core.Style{Background: o.muted.Faded(.28)}},
 		o.lettering(detail, 11, ui.Medium, o.muted))
-}
-
-func (o observatory) signals(size core.Size) core.Node {
-	return core.Dynamic(func(*core.Scope) core.Node {
-		projects := o.State().Projects
-		if len(projects) == 0 {
-			return nil
-		}
-		names := o.names.Get()
-		visits := activityVisits(projects)
-		ranks := visitRanks(visits, projects, false)
-		feed := core.Box("px-[5px]", o.caption("SIGNAL FEED", "最近执行"))
-		if len(visits) == 0 {
-			feed.Children = append(feed.Children, o.lettering("暂无执行记录", 12, ui.Medium, o.muted))
-		}
-		for i, v := range visits[:min(3, len(visits))] {
-			p := projects[v.project]
-			tone := o.projectInk(p)
-			step := p.Recent[v.position]
-			title := step.ID + " " + stepTitle(step)
-			name := names[p.Root]
-			at := visitTime(p, v.position)
-			b := o.button("signal-"+strconv.Itoa(i), name+" · "+title+" · "+at, func() { o.openVisit(p, v) },
-				core.Box("w-[62px]", o.lettering(at, 12, ui.Medium, o.muted)),
-				core.Box("w-[80px]", o.orbitText(p, p.Root, name, 12, ui.Semibold, tone)),
-				core.Box("flex-1 min-w-0", o.orbitText(p, p.Root, title, 12, ui.Medium, o.ink)))
-			o.bindOrbitFocus(&b, p.Root, ranks[v])
-			b.Class = "h-[22px] rounded-[6px]"
-			b.Hint = b.Label
-			feed.Children = append(feed.Children, b)
-		}
-		// The last column ends at the latest recorded visit. For a busy
-		// minute, expose its latest visit with the exact time in the hint.
-		grid := core.Box("", o.caption("ACTIVITY", "执行分布 · 16 分钟"))
-		for i, p := range projects[:min(len(projects), 6)] {
-			tone := o.projectInk(p)
-			name := names[p.Root]
-			project := o.button("activity-project-"+strconv.Itoa(i), name, func() { o.enter(p.Root) }, o.orbitText(p, p.Root, name, 11, ui.Medium, tone))
-			o.bindOrbitFocus(&project, p.Root, -1)
-			project.Class = "w-[79px] h-[15px] rounded-[5px]"
-			project.Style.JustifyContent = core.JustifyStart
-			row := core.Box("flex-row items-center", project)
-			var cells [activityMinutes]orbitVisit
-			for _, v := range visits {
-				bin := (visits[0].at - v.at) / time.Minute.Milliseconds()
-				if bin >= activityMinutes {
-					break
-				}
-				if v.project != i {
-					continue
-				}
-				cell := &cells[activityMinutes-bin-1]
-				if cell.at == 0 {
-					*cell = v
-				}
-			}
-			for j, v := range cells {
-				dot := core.View{Class: "w-[9px] h-[9px] rounded-[1px]", Style: core.Style{Background: o.muted.Faded(.24), BorderColor: o.sheet.Faded(.38), BorderWidth: .7, PointerEvents: core.PointerEventsNone}}
-				if v.at == 0 {
-					row.Children = append(row.Children, core.Box("w-[12px] h-[15px] items-center justify-center", dot))
-					continue
-				}
-				dot.Style.Background = tone
-				step := p.Recent[v.position]
-				label := name + " · " + step.ID + " " + stepTitle(step) + " · " + visitTime(p, v.position)
-				b := o.button(fmt.Sprintf("activity-%d-%d", i, j), label, func() { o.openVisit(p, v) }, dot)
-				o.bindOrbitFocus(&b, p.Root, ranks[v])
-				b.Class = "w-[12px] h-[15px]"
-				b.Hint = b.Label
-				row.Children = append(row.Children, b)
-			}
-			grid.Children = append(grid.Children, row)
-		}
-		return instrumentLayer(place(core.Box("flex-1 justify-end", feed), size.Width*.034, size.Height-120, min(330, size.Width*.25), 97),
-			place(core.Box("flex-1 justify-end", grid), size.Width*.966-271, size.Height-138, 271, 115))
-	})
 }

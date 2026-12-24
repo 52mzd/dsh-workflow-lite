@@ -67,7 +67,7 @@ func TestDirectoryProjectsAndTaskSubject(t *testing.T) {
 				return orbitScene{}
 			}
 			current := scene()
-			if current.Mode == replay || len(current.Rows) != 2 || current.Rows[1].Detail != "DSH · 对话中" || current.Rows[0].Title != codex.Name {
+			if current.Mode != projectScene || len(current.Rows) != 2 || current.Rows[1].Detail != "DSH · 对话中" || current.Rows[0].Title != codex.Name {
 				t.Fatalf("active conversations projected as empty workflow: %+v", current)
 			}
 			app.Press("id:launcher-directory")
@@ -115,7 +115,7 @@ func TestDirectoryProjectsAndTaskSubject(t *testing.T) {
 				t.Fatal("stuck highlight")
 			}
 			app.Press("id:launcher-project-0")
-			if state.Get().Current().Root != codex.Root || app.Exists("id:launcher-directory-index") || scene().Mode == replay {
+			if state.Get().Current().Root != codex.Root || app.Exists("id:launcher-directory-index") || scene().Mode != projectScene {
 				t.Fatal("unbound selection lost the active projects")
 			}
 			p := reviewProject()
@@ -129,7 +129,7 @@ func TestDirectoryProjectsAndTaskSubject(t *testing.T) {
 			}
 			app.Press("id:launcher-directory")
 			app.Advance(time.Second)
-			if scene().Mode == replay || len(scene().Rows) != 2 || app.Exists("id:launcher-flow-step-2.2") || !app.Exists("id:launcher-directory-open") {
+			if scene().Mode != projectScene || len(scene().Rows) != 2 || app.Exists("id:launcher-flow-step-2.2") || !app.Exists("id:launcher-directory-open") {
 				t.Fatal("index retained task contents")
 			}
 			app.Press(orbitField)
@@ -142,7 +142,7 @@ func TestDirectoryProjectsAndTaskSubject(t *testing.T) {
 	}
 }
 
-func TestDirectoryOverflowAndModes(t *testing.T) {
+func TestDirectoryOverflowAndReturnToReplay(t *testing.T) {
 	s := State{Page: "directory", Skin: SkinDesktop, CanDesktop: true}
 	for i := 0; i < 20; i++ {
 		s.Projects = append(s.Projects, Project{Root: fmt.Sprint("/", i), Name: fmt.Sprint("Project ", i), Status: "chat", Host: "codex"})
@@ -161,27 +161,17 @@ func TestDirectoryOverflowAndModes(t *testing.T) {
 	if app.Find(id).Offset.Y != 0 {
 		t.Fatal("live refresh scrolled away from first project")
 	}
-	app.Press("id:launcher-mode-ambient")
-	app.Advance(time.Second)
-	if state.Get().Page != "list" || !app.Exists("id:launcher-now") || app.Exists(id) {
-		t.Fatal("index trapped the mode switch")
-	}
-	app.Press("id:launcher-directory")
 	app.Press("id:launcher-list")
 	app.Advance(time.Second)
-	if !app.Exists("id:launcher-now") {
-		t.Fatal("exiting index lost companion layout")
+	requireReplayOnly(t, app)
+	if state.Get().Page != "list" || !app.Exists("id:launcher-directory") || app.Exists(id) || app.Find("id:launcher-name").Text != s.Current().Name {
+		t.Fatal("closing the index did not return to the selected conversation")
 	}
-}
-
-func TestDirectorySelectionDoesNotSaveMode(t *testing.T) {
-	flow := reviewProject()
-	app, _ := directoryApp(t, core.Size{Width: 1280, Height: 800}, State{Page: "list", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{flow}})
-	app.Press("id:launcher-mode-ambient")
 	app.Press("id:launcher-directory")
 	app.Press("id:launcher-project-0")
-	if mode, _ := app.Storage().GetItem(modeKey); mode != ambient || !app.Exists("id:launcher-flow-step-2.2") {
-		t.Fatalf("navigation replaced preferred layout with %q", mode)
+	app.Advance(time.Second)
+	if state.Get().Selected != 0 || app.Find("id:launcher-name").Text != s.Projects[0].Name {
+		t.Fatal("could not select a different project")
 	}
 }
 

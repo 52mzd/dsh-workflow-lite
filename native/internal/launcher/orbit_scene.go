@@ -10,6 +10,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// Project labels are content within replay, independent of window layout.
+const projectScene = "projects"
+
 // Keep the routing data native. Only the text engraved on the dial and its
 // state are sent to the renderer. In particular keys may be absolute paths.
 type orbitRow struct {
@@ -177,9 +180,8 @@ func (o observatory) orbitPoint(key string, f orbitFrame, x, y core.Points) (cor
 	return x, y
 }
 
-// One WebView remains mounted across preview, all three layouts and all
-// live observations. Only the enclosing transform moves during transitions.
-func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() orbitFrame, size core.Size, failed *core.Signal[bool], hover func(bool)) core.Node {
+// Retain one WebView as the preview expands and the replay subject changes.
+func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() orbitFrame, size core.Size, failed *core.Signal[bool]) core.Node {
 	var ref core.Ref
 	var last orbitScene
 	ready := core.NewSignal(cx, false)
@@ -281,7 +283,7 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 	})
 	// The chrome and native hit chords are siblings of the non-interactive
 	// web surface. A transparent WebView alone would still eat corner clicks.
-	frame := orbitAt(atlas, size, o.origin(size))
+	frame := orbitAt(replay, size, o.origin(size))
 	page := core.Dynamic(func(scope *core.Scope) core.Node {
 		v := o.Orbit(scope)
 		v.Ref = &ref
@@ -303,11 +305,8 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		send(input)
 	}
 	onHover := func(in bool) {
-		switch mode() {
-		case preview:
+		if o.motion.mode.GetUntracked() == preview {
 			o.peekHover(in)
-		case ambient:
-			hover(in)
 		}
 	}
 	bounds := func() orbitRegions {
@@ -319,7 +318,7 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		copy(regions[:], bands[:])
 		return regions
 	}
-	controls := o.revealControls(o.orbitControls(cx, mode, size, paused, onHover, post), nil)
+	controls := o.revealControls(o.orbitControls(cx, size, paused, post), nil)
 	sky := core.Box("flex-1", screen, o.orbitGestures(cx, frame.d, bounds, onHover, post))
 	sky.PointerEvents = core.PointerEventsBoxNone
 	return instrumentLayer(o.movingOrbit(sky, frame, now), controls)

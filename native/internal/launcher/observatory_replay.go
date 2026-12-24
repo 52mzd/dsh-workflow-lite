@@ -23,40 +23,6 @@ func visitTime(p Project, i int) string {
 	return ""
 }
 
-func (o observatory) headline(p Project, size core.Size) core.Node {
-	title := p.Task
-	if title == "" {
-		title = o.names.Get()[p.Root]
-	}
-	if title == "" {
-		title = "等待活跃会话"
-	}
-	step := stageLabel(p, true)
-	if step == "" {
-		step = hint(p)
-	}
-	if p.Root == "" {
-		step = "开始 Codex 或 DSH 对话后自动显示"
-	}
-	name := o.orbitText(p, p.Root, title, min(32, size.Width*.021), ui.Semibold, o.ink)
-	name.TestID = "launcher-name"
-	name.MaxLines = 2
-	name.AdjustsFontSizeToFit, name.MinimumFontScale = true, .75
-	b := o.button("now", "查看当前项目", func() {
-		if p.Root == "" {
-			o.Act("directory", "")
-			return
-		}
-		o.enter(p.Root)
-	}, name, glyph(lucide.ArrowUpRight, 17, o.tint))
-	b.Class = "h-[62px] rounded-[12px]"
-	b.Style.JustifyContent = core.JustifyStart
-	o.bindOrbitFocus(&b, p.Root, -1)
-	divider := core.View{Class: "flex-1 h-[1px]", Style: core.Style{Background: o.muted.Faded(.4)}}
-	label := core.Box("flex-row gap-[12px] items-center", o.lettering("NOW", 12, ui.Medium, o.muted), divider, o.orbitText(p, p.Root, o.names.Get()[p.Root], 13, ui.Medium, o.muted))
-	return core.Box("gap-[6px]", label, b, o.lettering(activityLabel(p, "", step), 15, ui.Medium, o.live))
-}
-
 type flowCursor struct{ from, to string }
 
 type flowSelection struct {
@@ -176,7 +142,7 @@ func (o observatory) replayPanels(size core.Size, f orbitFrame, margin core.Poin
 func (o observatory) mapHeight(size core.Size) core.Points {
 	margin := core.Points(67)
 	if o.onPanel {
-		margin = 84 // Leave the header and mode controls clear of the inset.
+		margin = 84 // Keep the glass inset clear of the header and camera controls.
 	}
 	return min(size.Height-2*margin, 820)
 }
@@ -220,22 +186,7 @@ func (o observatory) projectFolio(cx *core.Scope, p Project, size core.Size, f o
 	height := o.mapHeight(size)
 	title := o.folioTitle(p, size)
 	if motion == nil || !canPreview(p) {
-		status := o.lettering(activityLabel(p, statusLabel(p), ""), 12, ui.Medium, o.muted)
-		status.TestID = "launcher-status"
-		if p.Temporary {
-			status.Content += "  ·  临时项目 · 只读"
-		}
-		body := o.lettering(hint(p), 14, ui.Medium, o.muted)
-		if p.Root == "" {
-			body.Content = "开始 Codex 或 DSH 对话后自动显示"
-		}
-		body.TestID, body.MaxLines = "launcher-hint", 2
-		body.Style.LineHeight = 21
-		column := core.Box("gap-[14px]", title, status, body)
-		column.PointerEvents = core.PointerEventsBoxNone
-		if footer > 0 {
-			column.Children = append(column.Children, o.projectTools())
-		}
+		column := o.unboundProject(p, title)
 		return place(core.Box("flex-1 justify-center", o.folio(column, "flow")), x, size.Height/2-135, w, 270)
 	}
 	m := layoutFlow(p, w, size.Height)

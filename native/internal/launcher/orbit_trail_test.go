@@ -15,7 +15,7 @@ func TestVisitStampsPerProject(t *testing.T) {
 		return p
 	}
 	state := State{Projects: []Project{project("recent", 3000), project("earlier", 1000)}}
-	for _, mode := range []string{preview, atlas, ambient} {
+	for _, mode := range []string{preview, projectScene} {
 		scene := sceneFor(state, mode, false)
 		source, ok := scene.stamp(1, 11)
 		if !ok || source.root != "earlier" || source.at != 1000 || len(scene.Trail) != 24 {
@@ -29,7 +29,7 @@ func TestRimUsesVisitTimesAndOwnSector(t *testing.T) {
 	p.Generation = "one"
 	p.RecentAt = []int64{1000, 2000, 3000, 4000}
 	state := State{Projects: []Project{{Root: "/no-data"}, p}, Selected: 1}
-	for _, mode := range []string{atlas, replay, ambient, preview} {
+	for _, mode := range []string{projectScene, replay, preview} {
 		scene := sceneFor(state, mode, false)
 		if len(scene.Trail) != 4 || scene.Trail[0].Title != "2.2 审查" || scene.Trail[2].Title != scene.Trail[0].Title || scene.Trail[2].At == scene.Trail[0].At {
 			t.Fatalf("lost a visit in %v: %+v", mode, scene.Trail)
@@ -43,7 +43,7 @@ func TestRimUsesVisitTimesAndOwnSector(t *testing.T) {
 		}
 	}
 	state.Projects[1].Generation = ""
-	if len(sceneFor(state, atlas, false).Trail) != 0 {
+	if len(sceneFor(state, projectScene, false).Trail) != 0 {
 		t.Fatal("stale stamp after disconnect")
 	}
 }

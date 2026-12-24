@@ -16,7 +16,7 @@ func TestArcDesktopLayout(t *testing.T) {
 	for _, w := range []core.Points{1120, 1200, 1440, 2560, 3440} {
 		for _, h := range []core.Points{640, 800, 1100, 1500, 2160} {
 			size := core.Size{Width: w, Height: h}
-			for _, mode := range []string{preview, replay, atlas, ambient} {
+			for _, mode := range []string{preview, replay} {
 				for _, origin := range []orbitFrame{{32, 32, 60}, {w - 32, h - 32, 60}} {
 					f := orbitAt(mode, size, origin)
 					if f.x-f.d/2 < 0 || f.x+f.d/2 > w || f.y-f.d/2 < 0 || f.y+f.d/2 > h-58 {
@@ -25,6 +25,57 @@ func TestArcDesktopLayout(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func requireReplayOnly(t *testing.T, app *nsgotest.App) {
+	t.Helper()
+	for _, id := range []string{"mode-atlas", "mode-replay", "mode-ambient", "now", "near-all", "projected-tags"} {
+		if app.Exists("id:launcher-" + id) {
+			t.Fatalf("obsolete desktop control %s", id)
+		}
+	}
+}
+
+func TestDesktopReplayIgnoresLegacyLayout(t *testing.T) {
+	const legacyKey = "studio.launcher.observatory"
+	for _, saved := range []string{"", "atlas", "ambient", "replay"} {
+		t.Run("saved="+saved, func(t *testing.T) {
+			storage := map[string]string{panelMaterialKey: "clear"}
+			if saved != "" {
+				storage[legacyKey] = saved
+			}
+			p := reviewProject()
+			p.Generation = "live"
+			s := State{Page: "list", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p}}
+			app, state := directoryApp(t, core.Size{Width: 1440, Height: 900}, s, nsgotest.Storage(storage))
+			check := func() {
+				t.Helper()
+				requireReplayOnly(t, app)
+				if !app.Exists("id:launcher-flow-step-2.2") || !app.Exists("id:launcher-directory") || !app.Exists("id:launcher-history") {
+					t.Fatal("missing replay workflow, directory or reader")
+				}
+				if material, _ := app.Storage().GetItem(panelMaterialKey); material != "clear" {
+					t.Fatal("unrelated material preference changed")
+				}
+			}
+			check()
+			app.Press("id:launcher-compact")
+			app.Advance(time.Second)
+			if state.Get().Page != "compact" || !app.Exists("id:launcher-toggle") {
+				t.Fatal("collapse did not return to the moon")
+			}
+			app.Press("id:launcher-toggle")
+			// On reopen force the native fallback as well.
+			app.PostMessage(lunarSurface, `{"type":"error"}`)
+			app.Advance(time.Second)
+			if state.Get().Page != preview || !app.Exists("id:launcher-tag-0") {
+				t.Fatal("moon did not open project preview")
+			}
+			app.Press("id:launcher-tag-0")
+			app.Advance(time.Second)
+			check()
+		})
 	}
 }
 
@@ -110,7 +161,8 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 			}
 		}
 	}
-	require("desktop", "stellar-stars", "mode-atlas", "mode-replay", "mode-ambient", "directory", "graph", "compact", "settings", "home", "add", "hide", "visit-1", "visit-3")
+	requireReplayOnly(t, app)
+	require("desktop", "stellar-stars", "directory", "graph", "compact", "settings", "home", "add", "hide", "visit-1", "visit-3")
 	if app.Exists("id:launcher-observatory-dusk") {
 		t.Fatal("a desktop-wide background would obscure the wallpaper")
 	}
@@ -231,7 +283,7 @@ func TestArcDesktopEnvironmentAndFallback(t *testing.T) {
 	}
 }
 
-func TestMoonHoverModesAndDirectEscape(t *testing.T) {
+func TestMoonHoverReplayAndDirectEscape(t *testing.T) {
 	var state *core.Signal[*State]
 	flow := reviewProject()
 	flow.Name, flow.Generation = "Flow", "v1"
@@ -286,16 +338,9 @@ func TestMoonHoverModesAndDirectEscape(t *testing.T) {
 	page("list")
 	app.Press("id:launcher-conversation")
 	page("dialogue")
-	for _, mode := range []string{atlas, ambient, replay, ambient} {
-		app.Press("id:launcher-mode-" + mode)
-		app.Advance(time.Second)
-		page("dialogue")
-		if !app.Exists("id:launcher-dialogue") || state.Get().Dialogue.StepID != flow.Current {
-			t.Fatal("mode lost selection")
-		}
-		if raw, _ := app.Storage().GetItem(modeKey); raw != mode {
-			t.Fatal("mode was not saved")
-		}
+	requireReplayOnly(t, app)
+	if !app.Exists("id:launcher-dialogue") || state.Get().Dialogue.StepID != flow.Current {
+		t.Fatal("replay lost selection")
 	}
 	app.Key("escape")
 	app.Advance(menuClose + time.Millisecond)
@@ -307,13 +352,13 @@ func TestMoonHoverModesAndDirectEscape(t *testing.T) {
 	app.Advance(lunarOpen)
 	app.Press("id:launcher-anchor")
 	app.Advance(time.Second)
-	if !app.Exists("id:launcher-now") {
-		t.Fatal("ambient mode lost after collapse")
-	}
-	app.Hover("id:launcher-stellar-field")
+	page("directory")
+	requireReplayOnly(t, app)
+	app.Press("id:launcher-project-0")
 	app.Advance(time.Second)
-	if !app.Exists("id:launcher-near-0") {
-		t.Fatal("ambient mode did not reveal projects")
+	page("list")
+	if !app.Exists("id:launcher-flow-step-2.2") {
+		t.Fatal("returning from the directory lost the replay flow")
 	}
 }
 

@@ -14,6 +14,20 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+func (o observatory) peekHover(in bool) {
+	if in {
+		o.hover.enter(core.MouseEvent{})
+	} else {
+		o.hover.leave(core.MouseEvent{})
+	}
+}
+
+func (o observatory) pinPreview() {
+	o.hover.cancel()
+	o.hover.peek = false
+	o.pinned.Set(true)
+}
+
 func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Node {
 	if !o.contrast && !o.onPanel {
 		o.ink, o.muted, o.tint = core.RGB(0xf6f5f2), core.RGB(0xcedce8), core.RGB(0xffd49a)
@@ -85,10 +99,6 @@ func (o observatory) peekHeader(layout peekColumns, count int) core.View {
 		b.Hint = label
 		return b
 	}
-	expand := icon("anchor", "进入全桌面", lucide.Maximize2, "list")
-	if o.mode.Get() == replay {
-		expand = icon("anchor", "所有项目", lucide.Maximize2, "directory")
-	}
 	toggle := o.button("pin", "固定预览", func() {
 		if o.pinned.GetUntracked() {
 			o.pinned.Set(false)
@@ -112,7 +122,7 @@ func (o observatory) peekHeader(layout peekColumns, count int) core.View {
 	header := o.peekTitle(layout, "监控项目", o.tint, o.peekMeta(strconv.Itoa(count), 11), core.Box("flex-1"))
 	for _, b := range []core.View{
 		toggle,
-		expand,
+		icon("anchor", "所有项目", lucide.Maximize2, "directory"),
 		icon("settings", "监控设置", lucide.Settings2, "settings"),
 		icon("compact", "收起", lucide.X, "compact"),
 	} {

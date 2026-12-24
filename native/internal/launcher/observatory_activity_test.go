@@ -8,10 +8,9 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func TestOrbitSignalsReplayMatchingReview(t *testing.T) {
+func TestDirectoryOrbitReplaysMatchingReview(t *testing.T) {
 	a := reviewProject()
 	a.Name, a.Host, a.Generation = "Arc", "codex", "v1"
 	minute := time.Minute.Milliseconds()
@@ -19,28 +18,19 @@ func TestOrbitSignalsReplayMatchingReview(t *testing.T) {
 	b := a
 	b.Name, b.Host, b.Root, b.Temporary = "Lite", "dsh", "/lite", true
 	b.RecentAt = []int64{minute, minute*3 + 1, minute*4 + 1, minute*4 + 2}
-	var state *core.Signal[*State]
+	state := State{Skin: SkinDesktop, Page: "directory", CanDesktop: true, Projects: []Project{a, b}}
 	var opened []string
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		state = core.NewSignal(cx, &State{Skin: SkinDesktop, Page: "list", CanDesktop: true, Projects: []Project{a, b}})
-		return View{State: func() State { return *state.Get() }, Act: func(cmd, value string) {
-			s := *state.GetUntracked()
-			switch cmd {
-			case "select":
-				s.Selected = slices.IndexFunc(s.Projects, func(p Project) bool { return p.Root == value })
-			case "visit":
-				opened = append(opened, s.Current().Name+"/"+value)
-			}
-			state.Set(&s)
-		}}.Content(cx)
-	}, nsgotest.Size(1120, 640), nsgotest.ManualFrames())
-	for _, id := range []string{"signal-0", "activity-0-13", "activity-1-15"} {
-		app.Press("id:launcher-mode-atlas")
-		app.Advance(time.Second)
-		if app.Find("id:launcher-projected-tags").Props.PointerEvents != core.PointerEventsNone {
-			t.Fatal("decorative connector blocked the desktop")
+	o := observatory{hud: hud{View: View{State: func() State { return state }, Act: func(cmd, value string) {
+		switch cmd {
+		case "select":
+			state.Selected = slices.IndexFunc(state.Projects, func(p Project) bool { return p.Root == value })
+		case "visit":
+			opened = append(opened, state.Current().Name+"/"+value)
 		}
-		app.Press("id:launcher-" + id)
+	}}}}
+	for _, pick := range []struct{ index, rank int }{{1, 0}, {0, 2}, {1, 0}} {
+		scene := sceneFor(state, projectScene, false)
+		scene.pick(o, pick.index, &pick.rank, projectScene)
 	}
 	if !slices.Equal(opened, []string{"Lite/3", "Arc/1", "Lite/3"}) {
 		t.Fatalf("wrong project or review selected: %q", opened)
@@ -69,7 +59,7 @@ func TestOrbitSignalsRejectUncertainObservation(t *testing.T) {
 			case "stale":
 				q.RecentAt = []int64{1, 2, 3, 5}
 			}
-			o := observatory{switchTo: func(string, bool) {}, hud: hud{View: View{
+			o := observatory{hud: hud{View: View{
 				State: func() State { return State{Projects: []Project{q}} },
 				Act: func(command, value string) {
 					if command == "visit" {
@@ -92,11 +82,6 @@ func TestOrbitLabelsStayInWorkArea(t *testing.T) {
 		for _, origin := range []orbitFrame{{32, 32, 60}, {size.Width - 32, 68, 60}, {32, size.Height - 74, 60}, {size.Width / 2, size.Height / 2, 60}} {
 			peek := placePeek(size, previewFrame(size, origin), 6, 12, 11)
 			boxes := []core.Bounds{peek.list, peek.trail, peek.detail}
-			f := orbitAt(atlas, size, origin)
-			for i := range 6 {
-				_, b := tagPosition(size, f, i, 6)
-				boxes = append(boxes, b)
-			}
 			for _, b := range boxes {
 				if b.Origin.X < 0 || b.Origin.Y < 0 || b.Origin.X+b.Size.Width > size.Width || b.Origin.Y+b.Size.Height > size.Height || b.Size.Width <= 0 || b.Size.Height <= 0 {
 					t.Fatalf("off-screen label %+v on %v", b, size)

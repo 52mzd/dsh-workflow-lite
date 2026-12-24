@@ -167,7 +167,7 @@ func TestOrbitHoverBoundariesAndCancelGrip(t *testing.T) {
 		}
 		return got
 	}
-	// The WebView is transformed from a much larger atlas-sized square.
+	// The WebView is transformed from the larger replay-sized square.
 	// Its local position should still resolve to the projected coordinates.
 	center := core.Point{X: 1114, Y: 224}
 	app.HoverAt(root, core.Point{X: center.X + 82, Y: center.Y})

@@ -43,7 +43,7 @@ function fixture(mode, count = 3) {
   return { positions, scene, o, post, rim, focus, label }
 }
 
-it.each(['peek', 'atlas', 'ambient', 'replay'])(
+it.each(['peek', 'projects', 'replay'])(
   'only changes the outer material in %s, then restores the original labels',
   (mode) => {
     const { positions, scene, o, post, focus, label } = fixture(mode)
@@ -83,7 +83,7 @@ it('distinguishes rounds by time and tick when no secondary slot is available', 
   expect(label(slot).marks).toEqual([])
 })
 
-it.each(['peek', 'atlas', 'ambient', 'replay'])(
+it.each(['peek', 'projects', 'replay'])(
   'returns a local visit rank only for dated secondary inscriptions in %s',
   (mode) => {
     const { positions, scene, o, rim, focus } = fixture(mode)
@@ -136,7 +136,7 @@ it('tracks a moving rim under a stationary pointer and only posts row changes', 
 
 it('clears during drag and ignores the hub, blank sectors and unbound scenes', () => {
   for (const count of [0, 1]) {
-    const { o, positions, rim, post, label } = fixture('ambient', count)
+    const { o, positions, rim, post, label } = fixture('projects', count)
     const hover = { type: 'hover', x: 0.5, y: 0.5 }
     for (const slot of [0, -1, 12]) {
       o.sectorAt.mockReturnValue(slot)
@@ -212,6 +212,20 @@ it('rejects stale host previews without restarting the camera, replay or pick ro
     expect(sent.at(-1)).toEqual({ type: 'pick', rev: scene.rev, index: 0, rank: 1 })
     for (const fn of [o.play, o.chooseCamera, o.clearPulses, o.sendSignal])
       expect(fn).toHaveBeenCalledTimes(1)
+
+    // The project index and a task share the user's full-size camera.
+    // Only crossing the preview boundary should select a new preset.
+    let rev = scene.rev
+    const show = (mode) => send({ type: 'scene', ...scene, rev: ++rev, mode })
+    show('projects')
+    expect(o.AG[0].label).toBe('3 个项目')
+    show('replay')
+    expect(o.AG[0].label).toBe('3 个步骤')
+    expect(o.chooseCamera.mock.calls).toEqual([[2]])
+    show('peek')
+    show('projects')
+    show('replay')
+    expect(o.chooseCamera.mock.calls).toEqual([[2], [0], [2]])
   } finally {
     vi.doUnmock('./orbit.js')
     vi.unstubAllGlobals()

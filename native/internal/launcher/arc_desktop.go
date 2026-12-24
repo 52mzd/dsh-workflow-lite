@@ -7,15 +7,11 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
-	"github.com/nsgo-dev/nsgo/ui"
 )
 
 const (
 	moonFrame core.Points = 64
-	modeKey               = "studio.launcher.observatory"
-	atlas                 = "atlas"
 	replay                = "replay"
-	ambient               = "ambient"
 	preview               = "peek"
 )
 
@@ -32,8 +28,6 @@ type observatory struct {
 	hud
 	orbitFocus
 	motion      *orbitMotion
-	mode        *core.Signal[string]
-	switchTo    func(mode string, remember bool)
 	pinned      *core.Signal[bool]
 	livePreview *core.Memo[bool]
 	onPanel     bool
@@ -45,25 +39,10 @@ func (o observatory) canPreviewVisit() bool {
 }
 
 func (h hud) observatory(cx *core.Scope) core.Node {
-	saved := core.Untracked(cx, func() string { value, _ := cx.Storage().GetItem(modeKey); return value })
-	if saved != atlas && saved != ambient {
-		saved = replay
-	}
-	o := observatory{hud: h, mode: core.NewSignal(cx, saved), pinned: core.NewSignal(cx, false)}
-	o.switchTo = func(mode string, remember bool) {
-		o.mode.Set(mode)
-		if remember {
-			saved = mode
-			_ = cx.Storage().SetItem(modeKey, mode)
-		}
-	}
+	o := observatory{hud: h, pinned: core.NewSignal(cx, false)}
 	cx.Effect(func() {
-		page := h.menu.shown.Get()
-		if page != preview {
+		if h.menu.shown.Get() != preview {
 			o.pinned.Set(false)
-		}
-		if page == "compact" {
-			o.mode.Set(saved)
 		}
 	})
 	expanded := core.NewMemo(cx, func() bool { return h.menu.shown.Get() != "compact" })
@@ -139,20 +118,13 @@ func previewFrame(size core.Size, origin orbitFrame) orbitFrame {
 }
 
 func orbitAt(mode string, size core.Size, origin orbitFrame) orbitFrame {
-	w, h := size.Width, size.Height
-	switch mode {
-	case preview:
+	if mode == preview {
 		return previewFrame(size, origin)
-	case atlas:
-		return orbitFrame{w * .5, h * .455, min(w*.57, h-118, 1090)}
-	case ambient:
-		return orbitFrame{w * .7, h * .443, min(w*.49, h-168, 904)}
-	default:
-		// Frame the two folios around one fixed, centred scene. A change
-		// of project, visit or open tab must not move the camera.
-		side := replayMargin(w) + min(328, max(218, w*.181)) + 44
-		return orbitFrame{w / 2, h / 2, min(w-2*side, h-116, 1210)}
 	}
+	// Centre both the directory and the task reader on one fixed scene.
+	w, h := size.Width, size.Height
+	side := replayMargin(w) + min(328, max(218, w*.181)) + 44
+	return orbitFrame{w / 2, h / 2, min(w-2*side, h-116, 1210)}
 }
 
 // Overlay stacks only position their contents. The desktop must still
@@ -173,27 +145,22 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 	// leave the mounted renderer, camera and window placement alone.
 	o.livePreview = core.NewMemo(cx, func() bool { return o.State().LivePreviewEnabled() })
 	view := core.NewMemo(cx, func() string {
-		switch o.menu.shown.Get() {
-		case preview:
+		if o.menu.shown.Get() == preview {
 			return preview
-		case "directory":
-			// Use the same framing as the two-column task reader.
-			return replay
 		}
-		return o.mode.Get()
+		return replay
 	})
-	// Framing and the subject of the dial are independent. An active chat
-	// without a task still belongs on the project ring. As soon as it binds,
-	// the same reader can follow its steps without remounting the camera.
+	// The directory and an unbound conversation need project labels.
+	// Changing the engraving must not reframe or remount the replay ring.
 	subject := core.NewMemo(cx, func() string {
-		id := view.Get()
-		if id == replay {
-			s := o.State()
-			if o.menu.shown.Get() == "directory" || len(s.Projects) != 0 && !hasStepSectors(s.Current()) {
-				return atlas
-			}
+		if view.Get() == preview {
+			return preview
 		}
-		return id
+		s := o.State()
+		if o.menu.shown.Get() == "directory" || len(s.Projects) != 0 && !hasStepSectors(s.Current()) {
+			return projectScene
+		}
+		return replay
 	})
 	o.orbitFocus = newOrbitFocus(cx, o.State)
 	o.motion = &orbitMotion{
@@ -220,36 +187,12 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 			cx.OnKey("escape", func() { m.moving.Set(false) })
 		}
 	})
-	near := core.NewSignal(cx, false)
-	var leave func() bool
-	hover := func(in bool) {
-		if leave != nil {
-			leave()
-			leave = nil
-		}
-		if in {
-			near.Set(true)
-		} else {
-			leave = cx.AfterFunc(470*time.Millisecond, func() { near.Set(false) })
-		}
-	}
-	cx.Cleanup(func() {
-		if leave != nil {
-			leave()
-		}
-	})
 	cx.Effect(func() {
 		id := view.Get()
 		if id == preview && m.moving.Get() {
 			return
 		}
 		next := orbitAt(id, size, m.origin.Get())
-		if id != ambient {
-			near.Set(false)
-		}
-		if id == ambient && !near.Get() {
-			next.d *= .61
-		}
 		start := m.pose.GetUntracked()
 		if cx.Env().ReduceMotion() || next == start {
 			m.pose.Set(next)
@@ -263,7 +206,7 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 	failed := core.NewSignal(cx, false)
 	var scene core.Node
 	if o.Orbit != nil {
-		scene = o.orbitLayer(cx, subject.Get, frameNow, size, failed, hover)
+		scene = o.orbitLayer(cx, subject.Get, frameNow, size, failed)
 	}
 	if scene == nil {
 		o.menu.previewReady.Set(true)
@@ -278,15 +221,9 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 		body := instrumentLayer()
 		if scene == nil || failed.Get() {
 			var pointer func(bool)
-			if id == ambient {
-				pointer = hover
-			}
-			if id == preview {
-				pointer = o.peekHover
-			}
 			enter := o.enter
 			if id == preview {
-				enter = o.choosePeek
+				pointer, enter = o.peekHover, o.choosePeek
 			}
 			sky := o.nativeOrbit(frame.d, id == replay, func() bool { return subject.Get() != replay }, enter, pointer)
 			body.Children = append(body.Children, o.movingOrbit(sky, frame, frameNow))
@@ -304,7 +241,7 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 				return o.panelInk(cx).peek(cx, size, previewFrame(size, at))
 			})
 		} else {
-			layer = o.workspace(cx, size, id, frame, near, hover)
+			layer = o.workspace(cx, size, frame)
 		}
 		body.Children = append(body.Children, o.revealControls(layer, transition))
 		return body
@@ -388,7 +325,6 @@ func intro(cx *core.Scope, duration time.Duration) func() float64 {
 func (o observatory) enter(root string) {
 	if root != "" {
 		o.Act("select", root)
-		o.switchTo(replay, false)
 	}
 	o.Act("list", "")
 }
@@ -399,23 +335,6 @@ func (o observatory) desktopGlass(radius core.Points, children ...core.Node) cor
 	}
 	return core.View{Class: "flex-1 min-h-0 overflow-hidden", Style: o.surface(radius), OnFileDrop: o.Drop,
 		Children: append([]core.Node{o.legibility(radius, .38, .40)}, children...)}
-}
-
-func (o observatory) modes() core.Node {
-	row := core.Box("flex-1 flex-row items-center p-[4px]")
-	for _, v := range []struct{ id, label string }{{atlas, "01 · 星图"}, {replay, "02 · 回溯"}, {ambient, "03 · 伴随"}} {
-		b := o.button("mode-"+v.id, v.label, func() {
-			o.switchTo(v.id, true)
-			if o.menu.shown.GetUntracked() == "directory" {
-				o.Act("list", "")
-			}
-		}, hudLabel(v.label, 12, ui.Semibold, o.ink))
-		b.Class = "flex-1 h-[34px] rounded-full"
-		b.Selected = func() bool { return o.mode.Get() == v.id }
-		b.Style.Selected = &core.Style{Background: o.selection}
-		row.Children = append(row.Children, b)
-	}
-	return o.desktopGlass(22, row)
 }
 
 func (o observatory) dock() core.Node {
