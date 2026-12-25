@@ -73,11 +73,11 @@ const holidays = join(stage, 'holidays')
 const pending = join(stage, '.holidays-tmp')
 rmSync(pending, { force: true, recursive: true })
 try {
-  for (const holiday of ['christmas', 'new-year']) {
-    mkdirSync(join(pending, holiday), { recursive: true })
-    for (const name of ['film.mp4', 'poster.jpg'])
-      cpSync(join(root, '../native/media/holidays', holiday, name), join(pending, holiday, name))
-  }
+  // Both launch periods use the same film. Keep the retired cut out of the app.
+  const greeting = join(pending, 'new-year')
+  mkdirSync(greeting, { recursive: true })
+  for (const name of ['film.mp4', 'poster.jpg'])
+    cpSync(join(root, '../native/media/holidays/new-year', name), join(greeting, name))
   rmSync(join(stage, 'spring'), { force: true, recursive: true })
   rmSync(holidays, { force: true, recursive: true })
   renameSync(pending, holidays)

@@ -80,7 +80,7 @@ func (m stellarMotion) animate(cx *core.Scope) {
 }
 
 func (m stellarMotion) field(h hud, sky *stellarSky) core.Node {
-	v := m.gestures(h, sky, core.Point{})
+	v := m.gestures(h, func() *stellarSky { return sky }, core.Point{})
 	v.Class, v.TestID = "flex-1 min-h-0", "launcher-stellar-field"
 	v.Children = []core.Node{m.stars(sky)}
 	return v
@@ -100,7 +100,7 @@ func (m stellarMotion) stars(sky *stellarSky) core.Canvas {
 	}
 }
 
-func (m stellarMotion) gestures(h hud, sky *stellarSky, origin core.Point) core.View {
+func (m stellarMotion) gestures(h hud, current func() *stellarSky, origin core.Point) core.View {
 	var start stellarCamera
 	var moved bool
 	v := core.View{
@@ -115,7 +115,7 @@ func (m stellarMotion) gestures(h hud, sky *stellarSky, origin core.Point) core.
 			m.camera.Set(start.drag(e.Translation))
 		},
 	}
-	if m.enter != nil || sky.interactive {
+	if m.enter != nil || current().interactive {
 		if m.enter != nil {
 			v.Hint += "，点击星团进入项目"
 		} else {
@@ -125,6 +125,7 @@ func (m stellarMotion) gestures(h hud, sky *stellarSky, origin core.Point) core.
 			if moved {
 				return
 			}
+			sky := current()
 			at := core.Point{X: e.Position.X + origin.X, Y: e.Position.Y + origin.Y}
 			if sky.desktop {
 				at = sky.localPoint(at, m.drift())
@@ -159,7 +160,11 @@ func (m stellarMotion) controls(h hud, diameter core.Points) core.Node {
 		}
 		b := h.button("stellar-pause", label, func() { m.paused.Set(!m.paused.GetUntracked()) }, glyph(icon, 15, h.tint))
 		if diameter > 0 {
-			m.bindHover(&b)
+			if h.hover != nil && m.hover != nil {
+				h.hover.bindPreview(cx, &b)
+			} else {
+				m.bindHover(&b)
+			}
 			return h.skyControl(b, diameter, false)
 		}
 		b.Class = "absolute right-[14px] bottom-[4px] w-[32px] h-[32px]"

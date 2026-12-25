@@ -24,6 +24,11 @@ type anchor struct {
 	Display       string
 	Right, Bottom bool
 	X, Y          core.Points
+	automatic     bool // only before the user chooses a position
+}
+
+func initialAnchor() anchor {
+	return anchor{Right: true, X: 20, Y: 36, automatic: true}
 }
 
 func savedAnchor(cx *core.Scope) anchor {
@@ -33,7 +38,7 @@ func savedAnchor(cx *core.Scope) anchor {
 		if ok && json.Unmarshal([]byte(raw), &a) == nil && a != nil && a.X >= 0 && a.Y >= 0 {
 			return *a
 		}
-		return anchor{Right: true, X: 20, Y: 36}
+		return initialAnchor()
 	})
 }
 
@@ -95,6 +100,11 @@ func (a anchor) frameIn(b core.Bounds, size core.Size) desktop.WindowFrame {
 	f.Move = true
 	f.Width = min(f.Width, b.Size.Width)
 	f.Height = min(f.Height, b.Size.Height)
+	// Keep the first moon below the notification corner and level with
+	// the preview, so a stationary pointer stays inside the opening ring.
+	if a.automatic && size.Width == moonFrame && size.Height == moonFrame && fitsDesktop(b.Size) {
+		a.Y = previewFrame(b.Size, orbitFrame{}).y - moonFrame/2
+	}
 	xMax, yMax := b.Size.Width-f.Width, b.Size.Height-f.Height
 	x, y := min(a.X, xMax), min(a.Y, yMax)
 	if a.Right {
@@ -275,11 +285,11 @@ func (p *placement) observe(actual desktop.WindowFrame, displays []core.DisplayI
 		p.cancelSnap()
 		p.drag = nil
 		p.save()
+		hadTarget := p.target != (desktop.WindowFrame{})
 		p.target = target
-		// A quick fold can precede the first desktop frame notification.
-		// Supersede the outstanding resize even if the reported frame still
-		// looks like the small window.
-		if p.awaitRestore || !sameFrame(actual, target) {
+		// A new layout supersedes any queued resize. At startup the native
+		// frame can still report the moon while a fallback bar is in flight.
+		if hadTarget || !sameFrame(actual, target) {
 			desktop.SetWindowFrame(p.cx, target)
 		}
 		if fill {

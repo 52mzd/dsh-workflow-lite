@@ -252,3 +252,88 @@ func TestPeekStackCanScrollToTheConversation(t *testing.T) {
 		t.Fatal("the stacked action did not open its own visit")
 	}
 }
+
+func TestPeekHoverAcrossRefresh(t *testing.T) {
+	const retained, removed = "id:launcher-tag-0", "id:launcher-tag-1"
+	for _, tc := range []struct {
+		name, target       string
+		leaveFirst, pinned bool
+	}{
+		{"retained row", retained, false, false},
+		{"removed row", removed, false, false},
+		{"list after exit", removed, true, false},
+		{"ring", orbitField, false, false},
+		{"ring after exit", orbitField, true, false},
+		{"pinned", removed, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := reviewProject()
+			p.Generation = "v1"
+			q := p
+			q.Root, q.Temporary = "/temporary", true
+			var state *core.Signal[*State]
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				state = core.NewSignal(cx, &State{Skin: SkinDesktop, CanDesktop: true, Page: preview,
+					PreviewPinned: tc.pinned, Projects: []Project{p, q}})
+				return View{State: func() State { return *state.Get() }, Act: func(cmd, _ string) {
+					s := *state.GetUntracked()
+					s.Page = cmd
+					state.Set(&s)
+				}}.Content(cx)
+			}, nsgotest.Size(1440, 900), nsgotest.ManualFrames())
+			app.Hover(tc.target)
+			remaining := hoverClose
+			if tc.leaveFirst {
+				app.HoverOut()
+				app.Advance(hoverClose / 4)
+				remaining -= hoverClose / 4
+			}
+			next := *state.GetUntracked()
+			p.Name = "Renamed"
+			next.Projects = []Project{p}
+			state.Set(&next)
+			app.Settle()
+			if app.Exists(removed) {
+				t.Fatal("temporary project still visible")
+			}
+			if !tc.leaveFirst && tc.target != removed {
+				app.Advance(time.Second)
+				if state.GetUntracked().Page != preview {
+					t.Fatal("content refresh lost hover")
+				}
+			}
+			if !tc.leaveFirst {
+				app.HoverOut()
+			}
+			app.Advance(remaining)
+			if s := state.GetUntracked(); s.Page != s.RestingPage() {
+				t.Fatalf("wrong page after refresh and exit: %s", s.Page)
+			}
+		})
+	}
+}
+
+func TestPeekRendererUnmountReleasesHover(t *testing.T) {
+	const camera = "id:launcher-stellar-camera"
+	for _, tc := range []struct{ target, next string }{
+		{orbitField, ""}, {camera, ""}, {orbitField, "id:launcher-pin"}, {camera, orbitField},
+	} {
+		t.Run(tc.target+" to "+tc.next, func(t *testing.T) {
+			app, page := orbitPreviewApp(t, true)
+			app.Hover(tc.target)
+			app.PostMessage(lunarSurface, `{"type":"error"}`)
+			if tc.next != "" {
+				app.Hover(tc.next)
+				app.Advance(time.Second)
+				if page() != preview {
+					t.Fatal("removed WebView control closed the new hover target")
+				}
+				app.HoverOut()
+			}
+			app.Advance(hoverClose)
+			if page() != "compact" {
+				t.Fatal("removed WebView control retained hover")
+			}
+		})
+	}
+}

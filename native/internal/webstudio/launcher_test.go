@@ -34,9 +34,9 @@ func TestLauncherSkinReadsLegacyAndMalformedPreferences(t *testing.T) {
 		{`,"skin":"arc"`, launcher.SkinRing},
 		{`,"skin":"arc-desktop"`, launcher.SkinDesktop},
 	} {
-		raw := `{"roots":["project"],"selected":"project","desktop":true,"hidden":true,"registeredOnly":true,"manualExpand":true` + tc.field + `}`
+		raw := `{"roots":["project"],"selected":"project","desktop":true,"hidden":true,"registeredOnly":true,"manualExpand":true,"previewPinned":"true"` + tc.field + `}`
 		prefs := parseLauncherPrefs(raw)
-		if prefs.LivePreview || prefs.Skin != tc.want || prefs.Selected != "project" || !slices.Equal(prefs.Roots, []string{"project"}) ||
+		if prefs.PreviewPinned || prefs.LivePreview || prefs.Skin != tc.want || prefs.Selected != "project" || !slices.Equal(prefs.Roots, []string{"project"}) ||
 			!prefs.RegisteredOnly || !prefs.Hidden || !prefs.Desktop || !prefs.ManualExpand {
 			t.Fatalf("lost launcher preferences reading %s: %+v", raw, prefs)
 		}
@@ -70,10 +70,12 @@ func TestLauncherSkinSelectionAndWindowCapabilities(t *testing.T) {
 	if s := l.state.GetUntracked(); s.Page != "compact" || s.Skin != launcher.SkinDesktop || !s.CanDesktop {
 		t.Fatalf("monitor did not start folded with the saved skin: %+v", s)
 	}
-	widget.Press("id:launcher-toggle")
 	selectSkin := func(next launcher.Skin, accepted bool) {
 		t.Helper()
 		before := l.prefs.Skin
+		if l.state.GetUntracked().Page == "compact" {
+			widget.Press("id:launcher-toggle")
+		}
 		// Headless windows record resize requests without applying them.
 		if before == launcher.SkinDesktop && l.state.GetUntracked().CanDesktop {
 			widget.Resize(1440, 900)
@@ -99,6 +101,8 @@ func TestLauncherSkinSelectionAndWindowCapabilities(t *testing.T) {
 		wantSkin, wantPage := next, "list"
 		if !accepted {
 			wantSkin, wantPage = before, "settings"
+		} else if next == launcher.SkinDesktop {
+			wantPage = "compact"
 		}
 		raw, _ := w.cx.Storage().GetItem(launcherKey)
 		saved := parseLauncherPrefs(raw)

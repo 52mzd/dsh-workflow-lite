@@ -294,6 +294,8 @@ func TestMoonHoverReplayAndDirectEscape(t *testing.T) {
 			switch cmd {
 			case "select":
 				return
+			case "pin-preview":
+				next.PreviewPinned = !next.PreviewPinned
 			case "step":
 				next.Page = "dialogue"
 				next.Dialogue = Dialogue{StepID: arg}
@@ -374,7 +376,7 @@ func TestMoonSnapsBeforeHoverAndReturnsToEdge(t *testing.T) {
 			s.Page = cmd
 			state.Set(s)
 		}}.WindowContent(cx)
-	}, nsgotest.Environment(env), nsgotest.Size(moonFrame, moonFrame), nsgotest.ManualFrames())
+	}, nsgotest.Environment(env), nsgotest.Storage(map[string]string{positionKey: `{"Right":true,"X":20,"Y":36}`}), nsgotest.Size(moonFrame, moonFrame), nsgotest.ManualFrames())
 	const button = "id:launcher-toggle"
 	app.Hover(button)
 	app.Drag(button, core.Point{X: 10, Y: 76})

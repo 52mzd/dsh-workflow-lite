@@ -183,10 +183,10 @@ func (o observatory) orbitControls(cx *core.Scope, size core.Size, paused *core.
 		}
 		dock := o.desktopGlass(22, core.Box("flex-1 flex-row items-center px-[4px]", children...))
 		if o.motion.mode.Get() == preview {
-			o.hover.bind(&dock)
 			if o.motion.moving.Get() {
 				return nil
 			}
+			o.hover.bindPreview(cx, &dock)
 			f := previewFrame(size, o.motion.origin.Get())
 			return place(dock, f.x-64, f.y-f.d/2-54, 128, 44)
 		}

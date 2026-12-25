@@ -60,6 +60,7 @@ type State struct {
 	Selected       int
 	Page           string // compact, peek, list, directory, graph, settings, orbit, dialogue
 	ManualExpand   bool
+	PreviewPinned  bool // desktop ring only, independent of the window level
 	LivePreview    bool
 	Dialogue       Dialogue // ephemeral, only while inspecting one step
 	Desktop        bool     // user prefers the desktop layer
@@ -82,6 +83,14 @@ func (s State) displaySkin() Skin {
 // user's saved desktop choice when the display becomes available again.
 func (s State) FloatingRing() bool {
 	return s.displaySkin() == SkinRing
+}
+
+// RestingPage applies the saved pin only when the desktop ring is available.
+func (s State) RestingPage() string {
+	if s.displaySkin() == SkinDesktop && s.PreviewPinned {
+		return preview
+	}
+	return "compact"
 }
 
 // Keep the preference when the desktop skin falls back to a floating ring.

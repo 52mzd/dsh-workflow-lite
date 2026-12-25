@@ -29,6 +29,14 @@ func (w *Window) launcherAction(command, target string) {
 		}
 	case "compact", "list", "graph", "settings":
 		l.setPage(command)
+	case "pin-preview":
+		if state.Skin != launcher.SkinDesktop || !state.CanDesktop || state.Page != "peek" {
+			return
+		}
+		state.PreviewPinned = !state.PreviewPinned
+		l.prefs.PreviewPinned = state.PreviewPinned
+		l.state.Set(state)
+		l.save(w.cx)
 	case "live-preview":
 		if state.Skin != launcher.SkinDesktop || !state.CanDesktop {
 			return
@@ -69,6 +77,9 @@ func (w *Window) launcherAction(command, target string) {
 			return
 		}
 		state.Skin, state.Page, state.Dialogue = skin, "list", launcher.Dialogue{}
+		if skin == launcher.SkinDesktop {
+			state.Page = state.RestingPage()
+		}
 		l.prefs.Skin = skin
 		l.state.Set(state)
 		l.save(w.cx)

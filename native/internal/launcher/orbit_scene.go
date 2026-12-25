@@ -304,11 +304,6 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		}
 		send(input)
 	}
-	onHover := func(in bool) {
-		if o.motion.mode.GetUntracked() == preview {
-			o.peekHover(in)
-		}
-	}
 	bounds := func() orbitRegions {
 		if p := o.projection.Get(); p != nil {
 			return p.bands
@@ -319,7 +314,9 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		return regions
 	}
 	controls := o.revealControls(o.orbitControls(cx, size, paused, post), nil)
-	sky := core.Box("flex-1", screen, o.orbitGestures(cx, frame.d, bounds, onHover, post))
+	sky := core.Box("flex-1", screen, core.Dynamic(func(cx *core.Scope) core.Node {
+		return o.orbitGestures(cx, frame.d, bounds, o.hover.target(cx), post)
+	}))
 	sky.PointerEvents = core.PointerEventsBoxNone
 	return instrumentLayer(o.movingOrbit(sky, frame, now), controls)
 }

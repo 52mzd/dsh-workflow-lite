@@ -44,11 +44,16 @@ func (o observatory) nativeOrbit(diameter core.Points, perspective bool, overvie
 		if perspective {
 			frame = obliqueFrame()
 		}
-		render := func(target hud, sky *stellarSky) core.Node {
-			sky.frame = frame
-			v := core.Box("flex-1", m.desktopMesh(sky))
+		render := func(target hud, current func() *stellarSky) core.Node {
+			// A snapshot changes the drawing and the pick targets, but the
+			// input bands must survive the refresh under a stationary pointer.
+			v := core.Box("flex-1", core.Dynamic(func(*core.Scope) core.Node {
+				sky := current()
+				sky.frame = frame
+				return m.desktopMesh(sky)
+			}))
 			for i, band := range frame.bands(diameter) {
-				hit := m.gestures(target, sky, band.Origin)
+				hit := m.gestures(target, current, band.Origin)
 				gesture.bind(&hit, func(delta float64) {
 					setZoom(zoom.GetUntracked() * float32(math.Exp(-delta*orbitZoomRate)))
 				})
@@ -83,10 +88,12 @@ func (o observatory) nativeOrbit(diameter core.Points, perspective bool, overvie
 					}
 				}
 				sectors := core.NewMemoFunc(cx, func() []stellarSector { return projectSectors(h.State()) }, slices.Equal[[]stellarSector])
-				return core.Dynamic(func(*core.Scope) core.Node { return render(h, desktopField(sectors.Get(), false)) })
+				sky := core.NewMemo(cx, func() *stellarSky { return desktopField(sectors.Get(), false) })
+				return render(h, sky.Get)
 			}
 			return workflowView(func() Project { return h.State().Current() }, func(p Project) core.Node {
-				return render(o.nativeStepTarget(p), newDesktopSky(p))
+				sky := newDesktopSky(p)
+				return render(o.nativeStepTarget(p), func() *stellarSky { return sky })
 			})
 		})
 		reset := h.button("stellar-reset", "复位星环视角", func() {

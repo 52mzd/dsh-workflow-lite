@@ -22,12 +22,6 @@ func (o observatory) peekHover(in bool) {
 	}
 }
 
-func (o observatory) pinPreview() {
-	o.hover.cancel()
-	o.hover.peek = false
-	o.pinned.Set(true)
-}
-
 func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Node {
 	if !o.contrast && !o.onPanel {
 		o.ink, o.muted, o.tint = core.RGB(0xf6f5f2), core.RGB(0xcedce8), core.RGB(0xffd49a)
@@ -41,11 +35,11 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 			return reflect.DeepEqual(a, b)
 		})
 	})
-	menu := core.Dynamic(func(cx *core.Scope) core.Node {
+	// Keep the panel under the pointer while the rows inside it change.
+	listLayout := func() peekColumns { return placePeek(size, f, len(rows.Get()), 0, 0) }
+	list := core.Box("flex-1 min-h-0", core.Dynamic(func(cx *core.Scope) core.Node {
 		projects := rows.Get()
-		layout := placePeek(size, f, len(projects), 0, 0)
-		list := core.Box("flex-1 min-h-0", o.peekHeader(layout, len(projects)))
-		o.hover.bind(&list)
+		layout := listLayout()
 		body := core.Scroll{Style: ui.FillRest, TestID: "launcher-peek-projects"}
 		for i, p := range projects {
 			body.Children = append(body.Children, o.peekProject(cx, layout, p, i))
@@ -55,9 +49,9 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 			button.Style.Height = core.Pt(layout.list.Size.Height - layout.head())
 			body.Children = append(body.Children, button)
 		}
-		list.Children = append(list.Children, body)
-		return o.peekPanel("projects", list, layout, layout.list)
-	})
+		return core.Group{o.peekHeader(layout, len(projects)), body}
+	}))
+	menu := o.peekColumn(cx, "projects", list, core.Untracked(cx, listLayout), func() core.Bounds { return listLayout().list })
 	// A new choice reveals the trail. A monitor refresh may update its
 	// rows, but must not replay the animation or discard manual scrolling.
 	trail := core.Dynamic(func(cx *core.Scope) core.Node {
@@ -67,19 +61,42 @@ func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Nod
 		}
 		position := &peekTrailPosition{offset: offset}
 		reveal := peekReveal(cx, f.x > size.Width/2)
-		return core.Dynamic(func(cx *core.Scope) core.Node {
+		current := core.NewMemo(cx, func() *peekTrailRows {
 			projects := rows.Get()
 			i := slices.IndexFunc(projects, func(p Project) bool { return p.Root == key })
 			if i < 0 {
 				return nil
 			}
-			return o.peekTrail(cx, size, f, len(projects), projects[i], position, reveal)
+			p := projects[i]
+			visits := activityVisits([]Project{p})
+			ranks := visitRanks(visits, []Project{p}, false)
+			slices.SortStableFunc(visits, func(a, b orbitVisit) int { return a.position - b.position })
+			return &peekTrailRows{p, visits, ranks, placePeek(size, f, len(projects), len(visits), 0)}
 		})
+		return core.Show{When: func() bool { return current.Get() != nil }, Then: func(cx *core.Scope) core.Node {
+			column := core.Box("flex-1 min-h-0", core.Dynamic(func(cx *core.Scope) core.Node {
+				return o.peekTrail(cx, current.Get(), position)
+			}))
+			column.TestID, column.StyleFunc = "launcher-peek-trail-column", reveal
+			return o.peekColumn(cx, "trail", column, current.GetUntracked().layout, func() core.Bounds { return current.Get().layout.trail })
+		}}
 	})
 	if !o.canPreviewVisit() {
 		return instrumentLayer(menu, trail)
 	}
 	return instrumentLayer(menu, trail, o.peekDetail(cx, size, f, offset))
+}
+
+// The orbit fixes each column's width and horizontal position. Live data
+// can move or resize it vertically without replacing its hover surface.
+func (o observatory) peekColumn(cx *core.Scope, id string, column core.View, layout peekColumns, bounds func() core.Bounds) core.View {
+	o.hover.bindPreview(cx, &column)
+	pane := o.peekPanel(id, column, layout, core.Untracked(cx, bounds))
+	pane.StyleFunc = func() core.Style {
+		box := bounds()
+		return core.Style{Top: core.Pt(box.Origin.Y), Height: core.Pt(box.Size.Height)}
+	}
+	return pane
 }
 
 func (o observatory) peekGlyph(image symbol, size core.Points, tone core.Color) core.Icon {
@@ -99,22 +116,14 @@ func (o observatory) peekHeader(layout peekColumns, count int) core.View {
 		b.Hint = label
 		return b
 	}
-	toggle := o.button("pin", "固定预览", func() {
-		if o.pinned.GetUntracked() {
-			o.pinned.Set(false)
-			o.hover.peek = true
-			return
-		}
-		o.pinPreview()
-	}, core.Dynamic(func(*core.Scope) core.Node {
-		if o.pinned.Get() {
+	toggle := o.button("pin", "", o.command("pin-preview"), core.Dynamic(func(*core.Scope) core.Node {
+		if o.State().PreviewPinned {
 			return o.peekGlyph(lucide.PinOff, 14, o.tint)
 		}
 		return o.peekGlyph(lucide.Pin, 14, o.muted)
 	}))
-	toggle.Label = ""
 	toggle.LabelFunc = func() string {
-		if o.pinned.Get() {
+		if o.State().PreviewPinned {
 			return "取消固定"
 		}
 		return "固定预览"
@@ -187,23 +196,22 @@ func (s *peekTrailPosition) scroll(p Project, end core.Points) core.Scroll {
 		OnScroll: func(e core.ScrollEvent) { s.offset.Set(e.Offset.Y) }}
 }
 
-func (o observatory) peekTrail(cx *core.Scope, size core.Size, f orbitFrame, count int, p Project, position *peekTrailPosition, reveal func() core.Style) core.Node {
-	visits := activityVisits([]Project{p})
-	ranks := visitRanks(visits, []Project{p}, false)
-	slices.SortStableFunc(visits, func(a, b orbitVisit) int { return a.position - b.position })
-	n := len(visits)
-	layout := placePeek(size, f, count, n, 0)
-	trail := core.Box("flex-1 min-h-0", o.peekTitle(layout, "执行轨迹", o.projectInk(p), o.peekMeta(fmt.Sprintf("%d 条", n), 11)))
-	trail.TestID, trail.StyleFunc = "launcher-peek-trail-column", reveal
-	o.hover.bind(&trail)
+type peekTrailRows struct {
+	project Project
+	visits  []orbitVisit
+	ranks   map[orbitVisit]int
+	layout  peekColumns
+}
+
+func (o observatory) peekTrail(cx *core.Scope, rows *peekTrailRows, position *peekTrailPosition) core.Node {
+	p, layout, n := rows.project, rows.layout, len(rows.visits)
+	header := o.peekTitle(layout, "执行轨迹", o.projectInk(p), o.peekMeta(fmt.Sprintf("%d 条", n), 11))
 	if n == 0 {
-		trail.Children = append(trail.Children, core.Box("flex-1 justify-center", o.lettering(hint(p), 12, ui.Medium, o.muted)))
-		return o.peekPanel("trail", trail, layout, layout.trail)
+		return core.Group{header, core.Box("flex-1 justify-center", o.lettering(hint(p), 12, ui.Medium, o.muted))}
 	}
 	scroll := position.scroll(p, max(0, core.Points(n*peekVisitRow)+layout.head()-layout.trail.Size.Height))
-	for _, v := range visits {
-		scroll.Children = append(scroll.Children, o.peekVisitRow(cx, layout, p, v, ranks[v]))
+	for _, v := range rows.visits {
+		scroll.Children = append(scroll.Children, o.peekVisitRow(cx, layout, p, v, rows.ranks[v]))
 	}
-	trail.Children = append(trail.Children, scroll)
-	return o.peekPanel("trail", trail, layout, layout.trail)
+	return core.Group{header, scroll}
 }

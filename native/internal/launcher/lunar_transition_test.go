@@ -97,16 +97,23 @@ func TestMoonColdCancelFailureAndReducedMotion(t *testing.T) {
 			t.Fatal("leaving during load did not cancel preview")
 		}
 	})
-	t.Run("pin while loading", func(t *testing.T) {
+	t.Run("click while loading", func(t *testing.T) {
 		app := coldPreview(t, false)
+		app.Hover("id:launcher-lunar-hold")
 		app.Press("id:launcher-lunar-hold")
-		app.HoverOut()
 		app.Advance(hoverClose + time.Second)
 		app.PostMessage(lunarSurface, `{"type":"ready"}`)
 		app.PostMessage(lunarSurface, firstProjection(1))
 		app.Advance(time.Second)
-		if !app.Exists("id:launcher-pin") || app.Exists(lunarImage) {
-			t.Fatal("cold pin did not keep preview open")
+		if app.Find("id:launcher-pin").Props.Label != "固定预览" || app.Exists(lunarImage) {
+			t.Fatal("clicking the loading moon pinned the preview")
+		}
+		app.Hover("id:launcher-pin")
+		app.HoverOut()
+		app.Advance(hoverClose)
+		app.Advance(lunarClose + time.Millisecond)
+		if !app.Exists(lunarButton) {
+			t.Fatal("cold click prevented hover collapse")
 		}
 	})
 	t.Run("cancel", func(t *testing.T) {
@@ -121,6 +128,8 @@ func TestMoonColdCancelFailureAndReducedMotion(t *testing.T) {
 	t.Run("fallback", func(t *testing.T) {
 		app := coldPreview(t, false)
 		app.PostMessage(lunarSurface, `{"type":"error"}`)
+		app.Advance(lunarOpen)
+		app.Hover("id:launcher-pin")
 		app.Advance(time.Second)
 		if !app.Exists("id:launcher-stellar-stars") || app.Exists(lunarImage) {
 			t.Fatal("fallback stayed folded")
@@ -171,6 +180,8 @@ func TestMoonPreviewHeaderClearOfOrbit(t *testing.T) {
 	app := coldPreview(t, true)
 	app.PostMessage(lunarSurface, `{"type":"ready"}`)
 	app.PostMessage(lunarSurface, firstProjection(1))
+	app.Advance(40 * time.Millisecond)
+	app.Hover("id:launcher-anchor")
 	app.Advance(time.Second)
 	size := core.Size{Width: 1440, Height: 900}
 	frame := previewFrame(size, observatory{}.origin(size))

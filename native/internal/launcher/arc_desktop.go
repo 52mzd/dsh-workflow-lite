@@ -28,7 +28,6 @@ type observatory struct {
 	hud
 	orbitFocus
 	motion      *orbitMotion
-	pinned      *core.Signal[bool]
 	livePreview *core.Memo[bool]
 	onPanel     bool
 	nativeBlur  bool
@@ -39,12 +38,7 @@ func (o observatory) canPreviewVisit() bool {
 }
 
 func (h hud) observatory(cx *core.Scope) core.Node {
-	o := observatory{hud: h, pinned: core.NewSignal(cx, false)}
-	cx.Effect(func() {
-		if h.menu.shown.Get() != preview {
-			o.pinned.Set(false)
-		}
-	})
+	o := observatory{hud: h}
 	expanded := core.NewMemo(cx, func() bool { return h.menu.shown.Get() != "compact" })
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		if size := cx.Env().Window(); expanded.Get() && fitsDesktop(size) {
@@ -55,7 +49,7 @@ func (h hud) observatory(cx *core.Scope) core.Node {
 }
 
 func (o observatory) moon(cx *core.Scope) core.Node {
-	b := o.button("toggle", "", func() { o.Act(preview, ""); o.pinned.Set(true) }, core.Box("w-[60px] h-[60px]", lunarDial(cx)))
+	b := o.button("toggle", "", o.command(preview), core.Box("w-[60px] h-[60px]", lunarDial(cx)))
 	b.Class = "w-[64px] h-[64px] rounded-full"
 	b.Style.Hover = nil
 	b.OnFileDrop = o.Drop
@@ -63,7 +57,7 @@ func (o observatory) moon(cx *core.Scope) core.Node {
 		name, detail := o.summary(o.State())
 		return name + "，" + detail + "，移入预览或按住拖动"
 	}
-	o.hover.bind(&b)
+	o.hover.bindMoon(&b)
 	if o.placement.canDrag() {
 		o.placement.bindDrag(&b)
 		start := b.OnPressDown
@@ -96,7 +90,7 @@ func (f orbitFrame) between(to orbitFrame, t float64) orbitFrame {
 }
 
 func (o observatory) origin(size core.Size) orbitFrame {
-	a := anchor{X: 20, Y: 36, Right: true}
+	a := initialAnchor()
 	if o.placement != nil {
 		a = o.placement.anchor
 	}
@@ -223,7 +217,7 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 			var pointer func(bool)
 			enter := o.enter
 			if id == preview {
-				pointer, enter = o.peekHover, o.choosePeek
+				pointer, enter = o.hover.target(cx), o.choosePeek
 			}
 			sky := o.nativeOrbit(frame.d, id == replay, func() bool { return subject.Get() != replay }, enter, pointer)
 			body.Children = append(body.Children, o.movingOrbit(sky, frame, frameNow))
@@ -282,9 +276,9 @@ func (o observatory) lunarHandoff(now func() orbitFrame) core.Node {
 			if !cx.Env().ReduceMotion() {
 				lift = intro(cx, 260*time.Millisecond)
 			}
-			b := o.button("lunar-hold", "固定预览", o.pinPreview, content)
+			b := o.button("lunar-hold", "展开预览", o.command(preview), content)
 			b.Class, b.Style.Hover = "flex-1 rounded-full", nil
-			o.hover.bind(&b)
+			o.hover.bindMoon(&b)
 			content = b
 		}
 		dial := place(content, origin.x-origin.d/2, origin.y-origin.d/2, origin.d, origin.d)
@@ -296,6 +290,13 @@ func (o observatory) lunarHandoff(now func() orbitFrame) core.Node {
 			}}
 		}
 		return dial
+	}, Else: func(*core.Scope) core.Node {
+		// A removed dial cannot deliver MouseLeave. Start the normal grace
+		// period only after handoff, unless the pointer already found a panel.
+		if o.hover.overMoon {
+			o.hover.leave(core.MouseEvent{})
+		}
+		return nil
 	}}
 }
 

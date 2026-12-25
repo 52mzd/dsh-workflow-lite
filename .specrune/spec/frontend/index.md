@@ -98,6 +98,10 @@ file that no row links is reported as an `index-orphan`.
 
 来源：specrune-macos-icon（2026-12-22）。取代：req:frontend/index#monitor-surfaces 中关于主窗口外观独立保存的约定。
 
+全桌面星环只在用户操作图钉时保存固定偏好。悬停展开、收起和切换窗口层级都不能改变该偏好，否则重新打开监控时会误将临时展开恢复为固定预览。恢复规则见 `native/internal/webstudio/launcher_pin_test.go`。
+
+来源：holiday-turn-and-monitor-pin（2026-12-25）。补充 req:frontend/index#studio-appearance，独立于窗口层级。
+
 ## 经典与符文星环功能同步 {#studio-mode-parity}
 
 **Trigger** 修改桌面工作区的导航、项目管理、工具栏动作、执行与权限，或增加用户功能。
@@ -113,6 +117,10 @@ file that no row links is reported as an `index-orphan`.
 **Constraint** 仅在有实际内容的顶栏、面板和按钮上监听进出，在窗口作用域共享延迟状态。NSGo 会将监听进出的视图判为可接收指针事件，透明根容器上的监听会阻断用户操作背后的桌面。用 TestRingHoverPreviewAndPin 验证间隙和展开行为。
 
 来源：arc-ring-monitor（2026-12-22）。补充 req:frontend/index#monitor-surfaces，不取代原有约束。
+
+切换星环或刷新项目时，卸载的视图可能收不到移出事件。未固定的预览由菜单维护收起计时，保留的面板应继续响应悬停。当前目标消失时开始计时，进入新目标时取消。回归用例见 `native/internal/launcher/peek_menu_test.go` 和 `native/internal/launcher/orbit_gesture_test.go`。
+
+来源：holiday-turn-and-monitor-pin（2026-12-25）。补充 req:frontend/index#monitor-hover，沿用原有悬停边界。
 
 月相展开时，窗口扩展和网页初始化会消耗整段过渡时间。保留可交互的月相，等当前场景首次有效投影或原生降级就绪再启动星环缩放。等待时避免挂载透明的工具按钮，单设透明度仍可能拦截桌面点击。参见 `native/internal/launcher/lunar_transition_test.go`。
 

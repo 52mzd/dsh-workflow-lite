@@ -92,12 +92,17 @@ func (o observatory) peekDetail(cx *core.Scope, size core.Size, f orbitFrame, of
 			} else if o.PreviewVisit != nil {
 				read = o.PreviewVisit(owner, d.project, d.visit.position)
 			}
-			return core.Dynamic(func(cx *core.Scope) core.Node {
+			height := core.NewSignal(cx, d.layout.head())
+			column := core.Box("flex-1 min-h-0", core.Dynamic(func(cx *core.Scope) core.Node {
 				d := current.Get()
 				if d.peekSelection != key {
 					return nil
 				}
-				return o.peekDialogue(cx, d, read, offset, reveal)
+				return o.peekDialogue(d, read, height)
+			}))
+			column.TestID, column.StyleFunc = "launcher-peek-detail", reveal
+			return o.peekColumn(cx, "detail", column, d.layout, func() core.Bounds {
+				return current.Get().layout.dialogue(height.Get(), offset.Get())
 			})
 		})
 	})
@@ -105,7 +110,7 @@ func (o observatory) peekDetail(cx *core.Scope, size core.Size, f orbitFrame, of
 
 // Measure the text and button together. Only the scrollport's frame follows
 // the row, so scrolling a long trail never remounts the reader or the button.
-func (o observatory) peekDialogue(cx *core.Scope, match peekMatch, read func() Dialogue, offset *core.Signal[core.Points], reveal func() core.Style) core.View {
+func (o observatory) peekDialogue(match peekMatch, read func() Dialogue, height *core.Signal[core.Points]) core.Scroll {
 	p, v, layout := match.project, match.visit, match.layout
 	tone := o.projectInk(p)
 	title := strings.TrimSpace(match.source.step + " " + match.title)
@@ -142,18 +147,8 @@ func (o observatory) peekDialogue(cx *core.Scope, match peekMatch, read func() D
 		o.lettering("查看对话", 12, ui.Regular, tone), o.peekGlyph(lucide.ArrowUpRight, 14, tone))
 	open.Class, open.Style.Hover = "self-start h-[26px]", nil
 	content.Children = append(content.Children, messages, open)
-	height := core.NewSignal(cx, layout.head())
 	content.OnLayout = func(b core.Bounds) { height.Set(b.Size.Height) }
-	scroll := core.Scroll{Style: ui.FillRest, Children: []core.Node{content}, TestID: "launcher-peek-dialogue"}
-	column := core.Box("flex-1 min-h-0", scroll)
-	column.TestID, column.StyleFunc = "launcher-peek-detail", reveal
-	o.hover.bind(&column)
-	pane := o.peekPanel("detail", column, layout, layout.detail)
-	pane.StyleFunc = func() core.Style {
-		box := layout.dialogue(height.Get(), offset.Get())
-		return core.Style{Top: core.Pt(box.Origin.Y), Height: core.Pt(box.Size.Height)}
-	}
-	return pane
+	return core.Scroll{Style: ui.FillRest, Children: []core.Node{content}, TestID: "launcher-peek-dialogue"}
 }
 
 // Show the latest exchange. Multiple progress messages can follow one

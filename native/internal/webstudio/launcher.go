@@ -47,6 +47,7 @@ type launcherPrefs struct {
 	Desktop        bool          `json:"desktop"`
 	Hidden         bool          `json:"hidden"`
 	ManualExpand   bool          `json:"manualExpand,omitempty"`
+	PreviewPinned  bool          `json:"previewPinned,omitempty"`
 	LivePreview    bool          `json:"livePreview,omitempty"`
 	RegisteredOnly bool          `json:"registeredOnly,omitempty"`
 	Skin           launcher.Skin `json:"skin,omitempty"`
@@ -54,16 +55,18 @@ type launcherPrefs struct {
 
 const launcherKey = "studio.launcher"
 
-// Decode the optional skin separately so even a malformed value leaves the
+// Decode optional appearance settings separately so a malformed value leaves the
 // user's project shortcuts, selection and monitoring scope intact.
 func parseLauncherPrefs(raw string) launcherPrefs {
 	var saved struct {
 		launcherPrefs
-		Skin json.RawMessage `json:"skin"`
+		Skin          json.RawMessage `json:"skin"`
+		PreviewPinned json.RawMessage `json:"previewPinned"`
 	}
 	if json.Unmarshal([]byte(raw), &saved) != nil {
 		return launcherPrefs{}
 	}
+	saved.launcherPrefs.PreviewPinned = string(saved.PreviewPinned) == "true"
 	var skin launcher.Skin
 	if json.Unmarshal(saved.Skin, &skin) != nil {
 		return saved.launcherPrefs
@@ -91,7 +94,7 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 	}
 	initial := launcher.State{
 		Page: "compact", Skin: l.prefs.Skin, RegisteredOnly: l.prefs.RegisteredOnly,
-		ManualExpand: l.prefs.ManualExpand, LivePreview: l.prefs.LivePreview,
+		ManualExpand: l.prefs.ManualExpand, PreviewPinned: l.prefs.PreviewPinned, LivePreview: l.prefs.LivePreview,
 		Desktop: l.prefs.Desktop, CanLevel: desktop.Capabilities(cx).Level,
 	}
 	l.state = core.NewSignalFunc(cx, initial, func(a, b launcher.State) bool { return reflect.DeepEqual(a, b) })
@@ -108,6 +111,11 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 			s := l.state.GetUntracked()
 			if available := launcher.CanDesktop(child); available != s.CanDesktop {
 				s.CanDesktop = available
+				// The child first learns its display capabilities after creation.
+				// A display change must not replace an explicit destination.
+				if s.Skin == launcher.SkinDesktop && !l.prefs.Hidden && (s.Page == "compact" || s.Page == "peek") {
+					s.Page = s.RestingPage()
+				}
 				l.state.Set(s)
 			}
 		})
@@ -348,6 +356,18 @@ func (w *Window) launcherExpanded() bool {
 	return s.Page != "compact" && !s.Desktop && !desktop.Minimized(l.cx) && l.cx.Env().Lifecycle() != core.LifecycleBackground
 }
 
+// Restore ordinary visibility without changing the saved window layer.
+func (l *monitorWindow) restore(cx *core.Scope) {
+	if s := l.state.GetUntracked(); s.Skin == launcher.SkinDesktop && s.CanDesktop {
+		l.setPage(s.RestingPage())
+	}
+	if l.prefs.Hidden {
+		l.prefs.Hidden = false
+		l.save(cx)
+	}
+	l.window.Focus()
+}
+
 func (w *Window) showLauncher() {
 	l := w.monitor
 	unavailable := func() {
@@ -362,6 +382,10 @@ func (w *Window) showLauncher() {
 		return
 	}
 	state := l.state.GetUntracked()
+	if state.Skin == launcher.SkinDesktop && state.CanDesktop {
+		l.restore(w.cx)
+		return
+	}
 	state.Page, state.Desktop, state.Dialogue = "list", false, launcher.Dialogue{}
 	l.state.Set(state)
 	if l.prefs.Hidden || l.prefs.Desktop {

@@ -191,7 +191,7 @@ func TestOrbitHoverBoundariesAndCancelGrip(t *testing.T) {
 		t.Fatal("cancel folded the preview")
 	}
 	app.Key("escape")
-	if got := lastFrame(t, app); got.X != 1196 || got.Y != 66 {
+	if got := lastFrame(t, app); got.X != 1196 || got.Y != 222 {
 		t.Fatalf("cancel saved a partial drag: %+v", got)
 	}
 }
@@ -219,5 +219,56 @@ func TestOrbitDoubleTapCancelsPendingPick(t *testing.T) {
 	app.Advance(time.Second)
 	if !slices.Equal(events, []string{preview}) {
 		t.Fatalf("double tap also navigated: %v", events)
+	}
+	app.Hover("id:launcher-pin")
+	app.HoverOut()
+	app.Advance(hoverClose + lunarClose)
+	if page.GetUntracked() != "compact" {
+		t.Fatal("double tap pinned a temporary preview")
+	}
+}
+
+func TestOrbitNativeReturnHover(t *testing.T) {
+	for _, tc := range []struct {
+		name, enter string
+		pinned      bool
+	}{
+		{"leave directly", "", false},
+		{"enter ring", orbitField, false},
+		{"enter panel", "id:launcher-pin", false},
+		{"pinned", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var page *core.Signal[string]
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				page = core.NewSignal(cx, "list")
+				return View{
+					State: func() State {
+						return State{Page: page.Get(), CanDesktop: true, Skin: SkinDesktop, PreviewPinned: tc.pinned}
+					},
+					Act:   func(cmd, _ string) { page.Set(cmd) },
+					Orbit: func(*core.Scope) core.WebView { return core.WebView{Source: core.WebHTML("<p>ring</p>", "")} },
+				}.Content(cx)
+			}, nsgotest.Size(1280, 770), nsgotest.ManualFrames())
+			app.PostMessage(lunarSurface, `{"type":"error"}`)
+			app.Hover(orbitField)
+			app.DoublePress(orbitField)
+			app.Advance(orbitDoubleDelay)
+			if page.GetUntracked() != preview {
+				t.Fatal("missing preview after double click")
+			}
+			app.HoverOut()
+			if tc.enter != "" {
+				app.Hover(tc.enter)
+			}
+			app.Advance(hoverClose)
+			want := "compact"
+			if tc.pinned || tc.enter != "" {
+				want = preview
+			}
+			if got := page.GetUntracked(); got != want {
+				t.Fatalf("after leaving the native replay got %s, want %s", got, want)
+			}
+		})
 	}
 }

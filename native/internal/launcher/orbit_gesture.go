@@ -74,8 +74,8 @@ func (o observatory) deferOrbitPick(pick func()) {
 	}
 }
 
-func (o observatory) tapOrbit(e core.PressEvent) bool {
-	m := o.motion
+func (g *orbitGesture) tapOrbit(e core.PressEvent) bool {
+	o, m := g.o, g.o.motion
 	if m == nil {
 		return false
 	}
@@ -87,7 +87,11 @@ func (o observatory) tapOrbit(e core.PressEvent) bool {
 			o.expandPreview()
 		} else {
 			o.Act(preview, "")
-			o.pinPreview()
+			// Native replay bands disappear before MouseLeave. Let the
+			// retained stage own the grace period while the ring moves.
+			if g.inside && g.hover == nil {
+				m.cx.Run(func() { o.peekHover(false) })
+			}
 		}
 		return true
 	}
@@ -203,7 +207,7 @@ func (g *orbitGesture) bind(hit *core.View, wheel func(float64)) {
 		}
 	}
 	hit.OnPress = func(e core.PressEvent) {
-		if g.moved && !e.Keyboard || o.tapOrbit(e) {
+		if g.moved && !e.Keyboard || g.tapOrbit(e) {
 			return
 		}
 		if press != nil {

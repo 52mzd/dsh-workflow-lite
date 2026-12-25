@@ -14,19 +14,20 @@ import (
 )
 
 type springHoliday struct {
-	year        int
-	name, label string
+	year   int
+	period string
 }
 
 // Use the date in the wall clock's location once, even if playback or
-// a later tray reopen crosses midnight. Both Christmas days share a key.
+// a later tray reopen crosses midnight. Keep the original counting periods
+// even while both holidays show the New Year film.
 func holidayAt(now time.Time) springHoliday {
 	year, month, day := now.Date()
 	switch {
 	case month == time.December && (day == 25 || day == 26):
-		return springHoliday{year, "christmas", "小砚圣诞 · 星光邮差"}
+		return springHoliday{year, "christmas"}
 	case month == time.January && day == 1:
-		return springHoliday{year, "new-year", "小砚元旦 · 恭贺新年"}
+		return springHoliday{year, "new-year"}
 	}
 	return springHoliday{}
 }
@@ -34,10 +35,10 @@ func holidayAt(now time.Time) springHoliday {
 // An empty file is the entire record. Exclusive creation commits one start
 // even if the process exits mid-film, without reading or rewriting a counter.
 func (h springHoliday) claimStart(data string) bool {
-	if data == "" || h.name == "" {
+	if data == "" || h.period == "" {
 		return false
 	}
-	dir := filepath.Join(data, "holidays", strconv.Itoa(h.year), h.name)
+	dir := filepath.Join(data, "holidays", strconv.Itoa(h.year), h.period)
 	if _, err := os.Lstat(filepath.Join(dir, "3")); !errors.Is(err, os.ErrNotExist) || os.MkdirAll(dir, 0700) != nil {
 		return false
 	}
@@ -60,11 +61,11 @@ func (w *Window) springSplash(cx *core.Scope, p paths) core.Node {
 	}
 	w.didSpring = true
 	holiday := holidayAt(cx.WallTime())
-	if holiday.name == "" {
+	if holiday.period == "" {
 		return nil
 	}
 	asset := func(name string) string {
-		path := filepath.Join(filepath.Dir(p.ui), "holidays", holiday.name, name)
+		path := filepath.Join(filepath.Dir(p.ui), "holidays", "new-year", name)
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 			return path
 		}
@@ -86,7 +87,7 @@ func (w *Window) springSplash(cx *core.Scope, p paths) core.Node {
 		}
 		w.spring = s
 		cx.Cleanup(func() { w.spring = nil })
-		return s.view(holiday.label, film, poster)
+		return s.view(film, poster)
 	}}
 }
 
@@ -202,7 +203,7 @@ func (s *springScreen) reveal(deadline time.Time) {
 	s.cx.Animate(560*time.Millisecond, core.Linear, step)
 }
 
-func (s *springScreen) view(label, film, poster string) core.Node {
+func (s *springScreen) view(film, poster string) core.Node {
 	cx := s.cx
 	play := core.NewSignal(cx, false)
 	still := func() {
@@ -274,7 +275,7 @@ func (s *springScreen) view(label, film, poster string) core.Node {
 		}
 	}}
 	return core.Modal{
-		Label: label, Animation: core.ModalNone,
+		Label: "小砚元旦 · 恭贺新年", Animation: core.ModalNone,
 		OnShown: s.focus.Focus, OnRequestClose: func(string) { s.enter() },
 		Children: []core.Node{core.View{
 			TestID: "spring-splash", Ref: &s.focus, Class: "absolute inset-0",
