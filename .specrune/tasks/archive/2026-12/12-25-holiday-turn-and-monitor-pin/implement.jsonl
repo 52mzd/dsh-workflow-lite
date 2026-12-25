@@ -1,0 +1,3 @@
+{"file":".specrune/spec/frontend/index.md","reason":"桌面偏好、输入区域与悬停边界"}
+{"file":".specrune/spec/backend/index.md","reason":"保持单一偏好来源，验证缺省、存储和回归"}
+{"file":".specrune/tasks/archive/2026-12/12-25-holiday-turn-and-monitor-pin/research/pin-preference.md","reason":"全桌面监控的进入、离开和偏好写入路径"}
