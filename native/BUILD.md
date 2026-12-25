@@ -29,13 +29,15 @@ make run
 
 没有 Make 时可在 `desktop/` 运行 `npm run package:go-studio -- macos_arm64`，多个目标用逗号分隔。请随程序一起分发整个目录。单独运行 NSGo 的裸构建命令不会装配前端和服务。macOS 使用临时签名，未做公证。Windows 需要 WebView2，Linux 需要 NSGo 桌面依赖和 WebKitGTK 6.0。
 
-## 贺岁开屏
+## 节日开屏
 
-正式桌面程序为同一用户的前三次主窗口启动播放《一笔生春》。播放中可以按键或点击进入，播完停在贺图。系统开启减少动态效果或视频无法解码时显示静态贺图。第四次直接恢复工作区。唤回已隐藏的窗口、切换外观和项目都不占用次数。
+正式桌面程序按本机日期选择开屏。每年 12 月 25、26 日合计前三次冷启动播放《小砚圣诞 · 星光邮差》，1 月 1 日独立前三次播放《小砚元旦 · 恭贺新年》。其余日期和各节日第四次起直接进入工作区。唤回已隐藏的窗口、切换外观和项目都不占用次数。
 
-构建时将 `media/spring/` 下的影片和贺图放进 `.studio/spring/`，由原生播放器读取。正式包中的目录和 `ui/` 平级。更新片源时同步替换对应的收尾画面，保留 16:9 比例和内嵌音轨。
+按任意普通键或点击即可进入，播完停在贺图。系统开启减少动态效果或视频无法解码时显示当期静态贺图。没有可用媒体时直接进入。次数按用户记录在配置目录的 `app.workflowlite.studio/holidays/<年份>/<节日>/`，保留旧版 `spring/` 记录，独立计数。
 
-`make run` 是开发模式，跳过开屏。运行 `go test -count=1 -run '^TestSpring' ./internal/webstudio` 可以在临时目录检查次数、按键、转场和降级行为。验收实际播放器时使用 `make packages` 生成的程序，在独立测试账户中连续启动四次，每次用「退出」完全关闭。保留个人配置目录中的 `app.workflowlite.studio/spring/`。
+构建时从 `media/holidays/` 的 `christmas/` 和 `new-year/` 各复制 `film.mp4` 与 `poster.jpg` 到 `.studio/holidays/` 下的同名子目录。正式包的 `holidays/` 与 `ui/` 平级，供原生播放器离线读取。更新片源时同步替换对应的末帧贺图，保留 16:9 比例和内嵌音轨。
+
+`make run` 是开发模式，跳过开屏。运行 `go test -count=1 -run '^TestSpring' ./internal/webstudio` 可以用模拟日期和临时目录检查次数、按键、转场和降级行为。验收实际播放器时使用 `make packages` 生成的程序，在对应节日用独立测试账户连续启动四次，每次用「退出」完全关闭。
 
 ## 同步 SpecRune 服务
 

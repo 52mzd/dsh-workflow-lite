@@ -6,19 +6,38 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 )
 
+type springHoliday struct {
+	year        int
+	name, label string
+}
+
+// Use the date in the wall clock's location once, even if playback or
+// a later tray reopen crosses midnight. Both Christmas days share a key.
+func holidayAt(now time.Time) springHoliday {
+	year, month, day := now.Date()
+	switch {
+	case month == time.December && (day == 25 || day == 26):
+		return springHoliday{year, "christmas", "小砚圣诞 · 星光邮差"}
+	case month == time.January && day == 1:
+		return springHoliday{year, "new-year", "小砚元旦 · 恭贺新年"}
+	}
+	return springHoliday{}
+}
+
 // An empty file is the entire record. Exclusive creation commits one start
 // even if the process exits mid-film, without reading or rewriting a counter.
-func claimSpringStart(data string) bool {
-	dir := filepath.Join(data, "spring")
-	if data == "" {
+func (h springHoliday) claimStart(data string) bool {
+	if data == "" || h.name == "" {
 		return false
 	}
+	dir := filepath.Join(data, "holidays", strconv.Itoa(h.year), h.name)
 	if _, err := os.Lstat(filepath.Join(dir, "3")); !errors.Is(err, os.ErrNotExist) || os.MkdirAll(dir, 0700) != nil {
 		return false
 	}
@@ -40,11 +59,12 @@ func (w *Window) springSplash(cx *core.Scope, p paths) core.Node {
 		return nil
 	}
 	w.didSpring = true
-	if !claimSpringStart(p.data) {
+	holiday := holidayAt(cx.WallTime())
+	if holiday.name == "" {
 		return nil
 	}
 	asset := func(name string) string {
-		path := filepath.Join(filepath.Dir(p.ui), "spring", name)
+		path := filepath.Join(filepath.Dir(p.ui), "holidays", holiday.name, name)
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 			return path
 		}
@@ -52,6 +72,9 @@ func (w *Window) springSplash(cx *core.Scope, p paths) core.Node {
 	}
 	film, poster := asset("film.mp4"), asset("poster.jpg")
 	if poster == "" && (film == "" || cx.Env().ReduceMotion()) {
+		return nil
+	}
+	if !holiday.claimStart(p.data) {
 		return nil
 	}
 	w.splashOpen.Set(true)
@@ -63,7 +86,7 @@ func (w *Window) springSplash(cx *core.Scope, p paths) core.Node {
 		}
 		w.spring = s
 		cx.Cleanup(func() { w.spring = nil })
-		return s.view(film, poster)
+		return s.view(holiday.label, film, poster)
 	}}
 }
 
@@ -179,7 +202,7 @@ func (s *springScreen) reveal(deadline time.Time) {
 	s.cx.Animate(560*time.Millisecond, core.Linear, step)
 }
 
-func (s *springScreen) view(film, poster string) core.Node {
+func (s *springScreen) view(label, film, poster string) core.Node {
 	cx := s.cx
 	play := core.NewSignal(cx, false)
 	still := func() {
@@ -251,7 +274,7 @@ func (s *springScreen) view(film, poster string) core.Node {
 		}
 	}}
 	return core.Modal{
-		Label: "小砚贺岁 · 一笔生春", Animation: core.ModalNone,
+		Label: label, Animation: core.ModalNone,
 		OnShown: s.focus.Focus, OnRequestClose: func(string) { s.enter() },
 		Children: []core.Node{core.View{
 			TestID: "spring-splash", Ref: &s.focus, Class: "absolute inset-0",

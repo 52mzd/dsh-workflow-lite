@@ -69,10 +69,21 @@ renameSync(join(monitor, 'monitor.html'), join(monitor, 'index.html'))
 
 // The native player covers both layouts. Keep its media outside the two
 // WebView roots so neither the editor nor the monitor can serve it.
-const spring = join(stage, 'spring')
-mkdirSync(spring, { recursive: true })
-for (const name of ['film.mp4', 'poster.jpg'])
-  cpSync(join(root, '../native/media/spring', name), join(spring, name))
+const holidays = join(stage, 'holidays')
+const pending = join(stage, '.holidays-tmp')
+rmSync(pending, { force: true, recursive: true })
+try {
+  for (const holiday of ['christmas', 'new-year']) {
+    mkdirSync(join(pending, holiday), { recursive: true })
+    for (const name of ['film.mp4', 'poster.jpg'])
+      cpSync(join(root, '../native/media/holidays', holiday, name), join(pending, holiday, name))
+  }
+  rmSync(join(stage, 'spring'), { force: true, recursive: true })
+  rmSync(holidays, { force: true, recursive: true })
+  renameSync(pending, holidays)
+} finally {
+  rmSync(pending, { force: true, recursive: true })
+}
 
 const runtime = join(stage, 'runtime')
 rmSync(runtime, { force: true, recursive: true })

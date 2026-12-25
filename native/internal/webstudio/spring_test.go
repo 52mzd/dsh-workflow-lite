@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,19 +27,27 @@ const (
 func springFiles(t *testing.T) paths {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "spring"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"film.mp4", "poster.jpg"} {
-		if err := os.WriteFile(filepath.Join(dir, "spring", name), []byte("test"), 0600); err != nil {
+	for _, holiday := range []string{"christmas", "new-year"} {
+		media := filepath.Join(dir, "holidays", holiday)
+		if err := os.MkdirAll(media, 0700); err != nil {
 			t.Fatal(err)
+		}
+		for _, name := range []string{"film.mp4", "poster.jpg"} {
+			if err := os.WriteFile(filepath.Join(media, name), []byte("test"), 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	return paths{ui: filepath.Join(dir, "ui"), data: filepath.Join(dir, "data")}
 }
 
-// Model the production scopes without opening a WebView or playing audio.
 func springApp(t *testing.T, p paths, env core.Environment) (*nsgotest.App, *Window) {
+	t.Helper()
+	return springAppAt(t, p, env, time.Date(2026, time.December, 25, 10, 0, 0, 0, time.UTC))
+}
+
+// Model the production scopes without opening a WebView or playing audio.
+func springAppAt(t *testing.T, p paths, env core.Environment, now time.Time) (*nsgotest.App, *Window) {
 	t.Helper()
 	w := &Window{ws: &workspace{}}
 	app := nsgotest.StartApp(t, func(app *core.Scope) {
@@ -58,8 +67,50 @@ func springApp(t *testing.T, p paths, env core.Environment) (*nsgotest.App, *Win
 			})
 			return core.Group{editor, core.Func(func(cx *core.Scope) core.Node { return w.springSplash(cx, p) })}
 		})
-	}, nsgotest.Environment(env), nsgotest.Size(1400, 860), nsgotest.ManualFrames())
+	}, nsgotest.WallTime(now), nsgotest.Environment(env), nsgotest.Size(1400, 860), nsgotest.ManualFrames())
 	return app, w
+}
+
+func TestSpringLocalCalendar(t *testing.T) {
+	east := time.FixedZone("east", 8*60*60)
+	west := time.FixedZone("west", -8*60*60)
+	christmas := time.Date(2026, time.December, 25, 0, 0, 0, 0, east)
+	afterChristmas := christmas.AddDate(0, 0, 2)
+	newYear := time.Date(2027, time.January, 1, 0, 0, 0, 0, east)
+	for _, tc := range []struct {
+		now         time.Time
+		name, label string
+	}{
+		{christmas.In(west), "", ""},
+		{christmas, "christmas", "小砚圣诞 · 星光邮差"},
+		{afterChristmas.In(west), "christmas", "小砚圣诞 · 星光邮差"},
+		{afterChristmas, "", ""},
+		{newYear.In(west), "", ""},
+		{newYear, "new-year", "小砚元旦 · 恭贺新年"},
+		{newYear.AddDate(0, 0, 1), "", ""},
+	} {
+		t.Run(tc.now.Format(time.RFC3339), func(t *testing.T) {
+			p := springFiles(t)
+			env := dragEnvironment()
+			env.ReduceMotion = false
+			app, _ := springAppAt(t, p, env, tc.now)
+			if tc.name == "" {
+				if _, err := os.Stat(p.data); !os.IsNotExist(err) || app.Exists(splashID) || !app.Exists("id:editor") {
+					t.Fatalf("ordinary day mounted a splash or reserved a start: %v", err)
+				}
+				return
+			}
+			dir := filepath.Join(filepath.Dir(p.ui), "holidays", tc.name)
+			if app.Find(filmID).Video.Source != filepath.Join(dir, "film.mp4") ||
+				app.Find(posterID).Image.Source.URI != filepath.Join(dir, "poster.jpg") ||
+				app.Find("role:dialog").Props.Label != tc.label || app.Find(splashID).Props.Label != springHint {
+				t.Fatalf("wrong holiday media or greeting\n%s", app.Dump())
+			}
+			if _, err := os.Stat(filepath.Join(p.data, "holidays", strconv.Itoa(tc.now.Year()), tc.name, "1")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func TestSpringStartLimit(t *testing.T) {
@@ -68,47 +119,114 @@ func TestSpringStartLimit(t *testing.T) {
 	if (&Window{}).springSplash(nil, p) != nil {
 		t.Fatal("splash appeared over a load error")
 	}
+	old := filepath.Join(p.data, "spring")
+	if err := os.MkdirAll(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []string{"1", "2", "3"} {
+		if err := os.WriteFile(filepath.Join(old, slot), []byte("legacy"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	env := dragEnvironment()
 	env.ReduceMotion = false
-	for i := 1; i <= 4; i++ {
-		app, w := springApp(t, p, env)
-		want := i <= 3
-		if app.Exists(splashID) != want || app.Exists(filmID) != want || app.Exists(posterID) != want {
-			t.Fatalf("unexpected media at start %d\n%s", i, app.Dump())
-		}
-		app.Navigate("id:editor", core.WebNavigation{URL: web.StartPage})
-		app.Post(func() {
-			if w.springSplash(w.cx, p) != nil {
-				t.Fatal("same window presented the splash twice")
+	for _, tc := range []struct {
+		year  int
+		month time.Month
+		name  string
+		days  []int
+	}{
+		{2026, time.December, "christmas", []int{25, 25, 26, 26}},
+		{2027, time.January, "new-year", []int{1, 1, 1, 1}},
+		{2027, time.December, "christmas", []int{25, 26, 26, 26}},
+		{2028, time.January, "new-year", []int{1}},
+	} {
+		for i, day := range tc.days {
+			now := time.Date(tc.year, tc.month, day, 12, 0, 0, 0, time.UTC)
+			app, _ := springAppAt(t, p, env, now)
+			want := i < 3
+			if app.Exists(splashID) != want || app.Exists(filmID) != want || app.Exists(posterID) != want {
+				t.Fatalf("%s start %d: unexpected media\n%s", now, i+1, app.Dump())
 			}
-		})
-		app.Settle()
-		app.CloseWindow()
-		app.Launch(nsgotest.Launch{})
-		if app.Exists(filmID) || app.Exists(splashID) != want {
-			t.Fatalf("reopen restarted the movie at start %d", i)
+			entries, err := os.ReadDir(filepath.Join(p.data, "holidays", strconv.Itoa(tc.year), tc.name))
+			if err != nil || len(entries) != min(i+1, 3) {
+				t.Fatalf("%s start %d recorded %d markers: %v", now, i+1, len(entries), err)
+			}
 		}
-		entries, err := os.ReadDir(filepath.Join(p.data, "spring"))
-		if err != nil || len(entries) != min(i, 3) {
-			t.Fatalf("start %d recorded %d markers: %v", i, len(entries), err)
+	}
+	for _, slot := range []string{"1", "2", "3"} {
+		if data, err := os.ReadFile(filepath.Join(old, slot)); err != nil || string(data) != "legacy" {
+			t.Fatalf("changed legacy slot %s: %v", slot, err)
 		}
 	}
 }
 
 func TestSpringConcurrentStarts(t *testing.T) {
 	dir := t.TempDir()
+	groups := []springHoliday{
+		holidayAt(time.Date(2026, time.December, 25, 0, 0, 0, 0, time.UTC)),
+		holidayAt(time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)),
+		holidayAt(time.Date(2027, time.December, 26, 0, 0, 0, 0, time.UTC)),
+	}
+	shown := make([]atomic.Int32, len(groups))
 	var wg sync.WaitGroup
-	var shown atomic.Int32
 	for range 25 {
-		wg.Go(func() {
-			if claimSpringStart(dir) {
-				shown.Add(1)
-			}
-		})
+		for i, holiday := range groups {
+			wg.Go(func() {
+				if holiday.claimStart(dir) {
+					shown[i].Add(1)
+				}
+			})
+		}
 	}
 	wg.Wait()
-	if shown.Load() != 3 || claimSpringStart(dir) {
-		t.Fatalf("claimed %d slots", shown.Load())
+	for i, holiday := range groups {
+		if shown[i].Load() != 3 || holiday.claimStart(dir) {
+			t.Fatalf("%+v claimed %d slots", holiday, shown[i].Load())
+		}
+	}
+}
+
+func TestSpringReopenAcrossMidnight(t *testing.T) {
+	for _, day := range []int{25, 26, 31} {
+		now := time.Date(2026, time.December, day, 23, 59, 59, 0, time.UTC)
+		t.Run(now.Format(time.DateOnly), func(t *testing.T) {
+			christmas := day == 25 || day == 26
+			p := springFiles(t)
+			env := dragEnvironment()
+			env.ReduceMotion = false
+			app, w := springAppAt(t, p, env, now)
+			editor := app.FindMounted("id:editor").ID
+			if christmas {
+				app.FirstFrame(filmID)
+			}
+			app.Advance(2 * time.Second)
+			app.Navigate("id:editor", core.WebNavigation{URL: web.StartPage})
+			app.Post(func() {
+				if w.springSplash(w.cx, p) != nil {
+					t.Fatal("same window presented a second splash")
+				}
+			})
+			app.Settle()
+			if app.Exists(filmID) != christmas {
+				t.Fatal("midnight changed playback")
+			}
+			app.CloseWindow()
+			if len(app.QueryMounted(filmID)) != 0 {
+				t.Fatal("hidden window retained the player")
+			}
+			app.Launch(nsgotest.Launch{})
+			if app.Exists(filmID) || app.Exists(posterID) != christmas || app.FindMounted("id:editor").ID != editor {
+				t.Fatal("reopen restarted playback or replaced the editor")
+			}
+			if christmas {
+				if slots, err := os.ReadDir(filepath.Join(p.data, "holidays", "2026", "christmas")); err != nil || len(slots) != 1 {
+					t.Fatalf("reopen changed the Christmas count: %v, %v", slots, err)
+				}
+			} else if _, err := os.Stat(p.data); !os.IsNotExist(err) {
+				t.Fatalf("reopen reserved a New Year start: %v", err)
+			}
+		})
 	}
 }
 
@@ -273,7 +391,7 @@ func TestSpringPointerAndAccessibility(t *testing.T) {
 func TestSpringEarlyRingEntry(t *testing.T) {
 	env := dragEnvironment()
 	env.OS, env.ReduceMotion, env.Dark = core.OSWindows, false, true
-	app, w := springApp(t, springFiles(t), env)
+	app, w := springAppAt(t, springFiles(t), env, time.Date(2027, time.January, 1, 9, 0, 0, 0, time.UTC))
 	editor := app.FindMounted("id:editor").ID
 	for _, size := range []core.Size{{Width: 1400, Height: 860}, {Width: 850, Height: 570}, {Width: 850, Height: 1100}, {Width: 2200, Height: 570}} {
 		app.Resize(size.Width, size.Height)
@@ -307,30 +425,70 @@ func TestSpringEarlyRingEntry(t *testing.T) {
 	}
 }
 
-func TestSpringFallbacks(t *testing.T) {
-	for _, scenario := range []string{"missing", "denied", "poster-only", "decode", "no-frame", "stalled", "audio", "reduced", "minimized"} {
+func TestSpringUnavailable(t *testing.T) {
+	for _, scenario := range []string{"missing", "empty", "reduced-no-poster", "denied", "no-data"} {
 		t.Run(scenario, func(t *testing.T) {
 			p := springFiles(t)
+			dir := filepath.Join(filepath.Dir(p.ui), "holidays", "christmas")
+			env := dragEnvironment()
+			env.ReduceMotion = scenario == "reduced-no-poster"
+			switch scenario {
+			case "missing":
+				// The other holiday's complete media must not be used.
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+			case "empty":
+				if err := os.Truncate(filepath.Join(dir, "film.mp4"), 0); err != nil {
+					t.Fatal(err)
+				}
+				fallthrough
+			case "reduced-no-poster":
+				if err := os.Remove(filepath.Join(dir, "poster.jpg")); err != nil {
+					t.Fatal(err)
+				}
+			case "denied":
+				p.data = filepath.Join(dir, "poster.jpg")
+			case "no-data":
+				p.data = ""
+			}
+			app, _ := springApp(t, p, env)
+			if app.Exists(splashID) || !app.Exists("id:editor") {
+				t.Fatal("could not skip unusable splash")
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(p.ui), "data")); !os.IsNotExist(err) {
+				t.Fatalf("unavailable media reserved a start: %v", err)
+			}
+		})
+	}
+}
+
+func TestSpringFallbacks(t *testing.T) {
+	for _, scenario := range []string{"poster-only", "poster-error", "film-only", "film-error", "decode", "no-frame", "stalled", "audio", "reduced", "minimized"} {
+		t.Run(scenario, func(t *testing.T) {
+			p := springFiles(t)
+			dir := filepath.Join(filepath.Dir(p.ui), "holidays", "christmas")
 			env := dragEnvironment()
 			env.ReduceMotion = scenario == "reduced"
 			switch scenario {
-			case "missing":
-				p.ui = filepath.Join(t.TempDir(), "ui")
-			case "denied":
-				p.data = filepath.Join(filepath.Dir(p.ui), "spring", "poster.jpg")
-			case "poster-only":
-				if err := os.Remove(filepath.Join(filepath.Dir(p.ui), "spring", "film.mp4")); err != nil {
+			case "poster-only", "poster-error":
+				if err := os.Remove(filepath.Join(dir, "film.mp4")); err != nil {
+					t.Fatal(err)
+				}
+			case "film-only", "film-error":
+				if err := os.Remove(filepath.Join(dir, "poster.jpg")); err != nil {
 					t.Fatal(err)
 				}
 			}
 			app, w := springApp(t, p, env)
 			switch scenario {
-			case "missing", "denied":
-				if app.Exists(splashID) || !app.Exists("id:editor") {
-					t.Fatal("could not skip unusable splash")
-				}
-				return
-			case "decode":
+			case "poster-error":
+				app.Report(nsgotest.Event{ID: app.Find(posterID).ID, Kind: nsgotest.EventError, Text: "decode"})
+			case "film-only":
+				app.FirstFrame(filmID)
+				app.Progress(filmID, 8*time.Second, 8*time.Second)
+				app.Advance(time.Minute)
+			case "decode", "film-error":
 				app.VideoError(filmID, "no decoder", core.MediaErrorNoPlayer)
 			case "no-frame":
 				app.Advance(4 * time.Second)
@@ -343,8 +501,15 @@ func TestSpringFallbacks(t *testing.T) {
 				app.Key("meta+m")
 				app.SetEnvironment(env)
 			}
-			if !app.Exists(posterID) || app.Exists(filmID) || !app.Find(splashID).Focused {
-				t.Fatal("expected a silent greeting")
+			if scenario == "poster-error" || scenario == "film-error" {
+				if app.Exists(splashID) || !app.Exists("id:editor") {
+					t.Fatal("unusable media blocked entry")
+				}
+				return
+			}
+			filmOnly := scenario == "film-only"
+			if app.Exists(posterID) == filmOnly || app.Exists(filmID) != filmOnly || !app.Find(splashID).Focused {
+				t.Fatal("expected a greeting on the poster or last frame")
 			}
 			shellCommand(t, app, w, "studio_chrome", `{"page":"home"}`)
 			app.Press(splashID)
