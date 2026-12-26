@@ -19,7 +19,7 @@ const { test } = process.env.VITEST ? await import('vitest') : await import('nod
 const real = process.env.WF_CODEX
 
 function fixture(run) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-codex-plugin-')))
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'workflow-codex-plugin-')))
   const root = join(dir, 'Codex 家目录 & spaces')
   const config = join(root, 'config.toml')
   const source = join(root, 'workflow-lite-marketplace')

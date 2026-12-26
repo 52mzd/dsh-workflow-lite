@@ -13,7 +13,7 @@ const desktop = fileURLToPath(new URL('../', import.meta.url))
 // Exercise the actual bundled JSONL program with no global packages, system
 // profiles, remote model, inherited credentials or server port.
 export async function fixture(run, deliver = () => undefined) {
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'workflow desktop ')))
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'workflow desktop ')))
   const dir = (name) => {
     const path = join(tmp, name)
     mkdirSync(path, { recursive: true })
