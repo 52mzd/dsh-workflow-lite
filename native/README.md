@@ -61,11 +61,11 @@
 
 #### Codex 全局安装与迁移
 
-在「项目管理 → 宿主安装 → 全局」管理 Codex。需要支持本地插件的 Codex CLI、SpecRune CLI 和 npx。插件 `specrune@workflow-lite-local` 只提供 `SessionStart`、`UserPromptSubmit`、`SubagentStart` 三个 Hooks。Skills 由当前用户的项目共享，三个子代理仍在 `~/.codex/agents/`。设置了 `CODEX_HOME` 时使用该目录。任务和工作流保存在各项目的 `.specrune/` 中。
+在「项目管理 → 宿主安装 → 全局」管理 Codex。需要支持本地插件的 Codex CLI、SpecRune CLI 和 npx。插件 `specrune@specrune` 只提供 `SessionStart`、`UserPromptSubmit`、`SubagentStart` 三个 Hooks。Skills 由当前用户的项目共享，三个子代理仍在 `~/.codex/agents/`。设置了 `CODEX_HOME` 时使用该目录。任务和工作流保存在各项目的 `.specrune/` 中。
 
 1. 先备份 Codex 配置。如果有项目单独安装过 SpecRune Hooks，在「项目」页卸载该副本。安装器会检查已登记项目，其他项目需自行检查。
 2. 在「全局」页找到 Codex。首次使用点「安装」，已有旧版全局 Hooks 点「迁移插件」。核对预览后确认。迁移只移除受管理的旧条目，保留其他 Hooks。如果插件文件缺失或在 Codex 中被禁用，确认希望启用后再点「修复」。
-3. 在 Codex 中核对三个插件 Hooks 的命令和信任状态，再新开会话。「原生插件已安装」只表示安装文件和注册状态完整。未初始化 SpecRune 或用 `.specrune-disabled` 禁用的项目不会注入工作流。
+3. 安装或修复会自动迁移旧版受管市场，不会沿用旧市场的 Hook 信任。请在 Codex 的 `/hooks` 中核对命令并信任所需的 Hooks，再新开会话。「原生插件已安装」只表示安装文件和注册状态完整。未初始化 SpecRune 或用 `.specrune-disabled` 禁用的项目不会注入工作流。
 
 ## 多端接力与审批
 

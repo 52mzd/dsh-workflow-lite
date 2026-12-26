@@ -158,7 +158,7 @@ func Confirmation(u *url.URL) (title, message string) {
 			}
 			dest += fmt.Sprintf("\nHooks 文件 %s\n子代理目录 %s", filepath.Join(home, "hooks.json"), filepath.Join(home, "agents"))
 			if install {
-				dest += "\n项目中已有相同 Hooks 时可能重复执行。安装后请在 Codex 中核对信任状态。"
+				dest += "\n项目中已有相同 Hooks 时可能重复执行。受管的旧版插件市场将自动迁移。安装后请在 Codex /hooks 中核对信任状态。"
 			}
 		}
 		verb := "安装"
