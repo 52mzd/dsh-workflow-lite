@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -134,6 +135,28 @@ test('Codex plugin guards foreign config, symlinks and unmanaged directories', (
   }))
 
 const userConfig = '[plugins."personal@elsewhere"]\nenabled = true\n'
+function checkMarketUpgrade(source, plugin) {
+  const file = '.agents/plugins/marketplace.json'
+  const path = join(source, file)
+  const market = JSON.parse(readFileSync(path))
+  assert.equal(market.name, 'workflow-lite-local')
+  assert.equal(market.interface.displayName, 'SpecRune')
+
+  // Recreate a managed install with only the previous label, at the same version.
+  const ownerPath = join(source, '.workflow-lite.json')
+  const owner = JSON.parse(readFileSync(ownerPath))
+  market.interface.displayName = 'Workflow Lite'
+  const legacy = JSON.stringify(market, null, 2) + '\n'
+  write(path, legacy)
+  owner.hashes[file] = createHash('sha256').update(legacy).digest('hex')
+  write(ownerPath, JSON.stringify(owner, null, 2) + '\n')
+
+  assert.equal(plugin().incomplete, true)
+  plugin().install()
+  assert.equal(plugin().incomplete, false)
+  assert.equal(JSON.parse(readFileSync(path)).interface.displayName, 'SpecRune')
+}
+
 function lifecycle({ get, root, config, cache, source, hooks, script }, codex) {
   if (!codex) write(script, shim)
   const options = codex ? { codex } : {}
@@ -147,6 +170,8 @@ function lifecycle({ get, root, config, cache, source, hooks, script }, codex) {
   assert.deepEqual(readdirSync(join(source, 'plugins/specrune')).sort(), ['.codex-plugin', 'hooks'])
   const text = readFileSync(config, 'utf8')
   assert.doesNotMatch(text, /trusted_hash/)
+  checkMarketUpgrade(source, plugin)
+  assert.equal(readFileSync(config, 'utf8'), text)
   original.install()
   assert.equal(readFileSync(config, 'utf8'), text)
   const file = join(cache, 'hooks/hooks.json')

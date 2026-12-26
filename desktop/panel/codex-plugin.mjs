@@ -47,7 +47,7 @@ function bundle(version, hooks, cli) {
   const files = {
     [marketplaceFile]: json({
       name: market,
-      interface: { displayName: 'Workflow Lite' },
+      interface: { displayName: 'SpecRune' },
       plugins: [
         {
           name: 'specrune',
