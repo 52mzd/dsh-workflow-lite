@@ -247,9 +247,10 @@ export async function codexChange(loaded, home, request, execute) {
     throw Error('找不到支持插件的 Codex CLI，请安装或更新 Codex。')
   if (!removing && /\bcodex-hook\b/.test(scrub?.content ?? ''))
     throw Error('存在无法确认来源的 codex-hook，请先检查 ' + hooksPath)
-  const plan = [`${verb} Codex 原生插件 specrune@workflow-lite-local`, native.path]
+  const plan = [`${verb} Codex 原生插件 SpecRune`, native.path]
   if (hooked) plan.push('移除全局旧版 SpecRune Hooks · ' + hooksPath)
-  if (!removing) plan.push('首次启用需在 Codex 中检查并信任三个插件 Hooks，再新开会话。')
+  if (!removing)
+    plan.push('首次安装或迁移后，请在 Codex /hooks 中审阅并信任三个插件 Hooks，再新开会话。')
   const onlyHooks = !removing && migrationOnly
   if (onlyHooks) plan.push('保留当前全局 Skills、三个子代理和安装清单。')
   if (dry) {

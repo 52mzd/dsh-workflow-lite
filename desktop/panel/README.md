@@ -10,7 +10,7 @@
 
 上游 `specrune-codex@0.14.0` 会把全局安装转为项目安装。NSGo 在查询时用 `codex=1` 请求额外的用户级状态，增删全局宿主时显式传入 `skills=global` 或 `skills=none`，省略项目目录和项目标记。面板从本机 CLI 确定安装器版本，沿用对应 npm 包的模板、Hooks 定义和文件校验。在上游原生支持全局范围前，使用桌面安装器管理这份配置。
 
-桌面适配器在 `$CODEX_HOME`（默认 `~/.codex`）维护 `workflow-lite-marketplace/`、`agents/specrune-*.toml` 和 `specrune-install.json`。插件 `specrune@workflow-lite-local` 仅包含三个 Hooks。通过 Codex CLI 管理个人市场和插件，安装器不授予信任。检查返回的 `hookPlugin` 表示旧版全局条目、插件完整、需要修复或未安装，实际是否允许执行以 Codex 为准。
+桌面适配器在 `$CODEX_HOME`（默认 `~/.codex`）维护 `specrune-desktop-marketplace/`、`agents/specrune-*.toml` 和 `specrune-install.json`。插件 `specrune@specrune` 仅包含三个 Hooks。通过 Codex CLI 管理个人市场和插件，安装或修复会将旧版受管市场迁移到 `specrune`。安装器不复制旧版 Hook 的信任设置，迁移后请在 Codex 的 `/hooks` 中核对命令。检查返回的 `hookPlugin` 表示旧版全局条目、插件完整、需要修复或未安装，实际是否允许执行以 Codex 为准。
 
 迁移前备份用户配置，先卸载各项目的副本。全局安装和预览会检查已登记项目。适配器通过安装清单核对旧版 `hooks.json`，只移除可识别的 SpecRune 条目，再注册插件。已有全局宿主时仍允许卸载项目副本。部署面板时必须一并分发 `installer.mjs`、`codex-host.mjs` 和 `codex-plugin.mjs`。
 

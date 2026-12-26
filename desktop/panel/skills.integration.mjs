@@ -134,7 +134,7 @@ test(
 )
 
 const pluginHooks = (codex) =>
-  join(codex, 'workflow-lite-marketplace/plugins/specrune/hooks/hooks.json')
+  join(codex, 'specrune-desktop-marketplace/plugins/specrune/hooks/hooks.json')
 
 for (const custom of [false, true]) {
   test(
@@ -153,7 +153,10 @@ for (const custom of [false, true]) {
       writeFileSync(join(agents, 'mine.toml'), 'mine')
       const install = { host: 'codex', verb: 'install', skills: 'global' }
       const preview = post('host', { ...install, dry: 1 })
+      assert.match(preview.out, /Codex 原生插件 SpecRune$/m)
+      assert.doesNotMatch(preview.out, /workflow-lite-local/)
       assert.match(preview.out, /hooks\.json/)
+      assert.match(preview.out, /Codex \/hooks/)
       assert.ok(!preview.err.includes('npx specrune-codex'))
       apply('host', install)
       assert.equal(JSON.parse(readFileSync(state)).host, 'codex')

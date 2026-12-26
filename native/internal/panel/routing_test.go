@@ -74,7 +74,7 @@ func TestInstallRoutes(t *testing.T) {
 	}{
 		{skills, true, []string{"安装全局共享技能", "codex", "当前用户", "不改动宿主配置"}},
 		{project + "&skills=global", true, []string{"安装项目", "Other", "全局共享技能", "~/.agents/skills"}},
-		{global + "&skills=global", true, []string{"安装全局", filepath.Join("~", ".codex", "hooks.json"), filepath.Join("~", ".codex", "agents"), "全局共享技能", "信任状态", "重复执行"}},
+		{global + "&skills=global", true, []string{"安装全局", filepath.Join("~", ".codex", "hooks.json"), filepath.Join("~", ".codex", "agents"), "全局共享技能", "旧版插件市场", "Codex /hooks", "信任状态", "重复执行"}},
 		{"host?host=codex&verb=uninstall&skills=none&force=1", true, []string{"卸载全局", "hooks.json", "强制删除", "保留项目和全局技能"}},
 		{"host?host=claude&verb=install&skills=global", true, []string{"安装全局", "~/.claude/skills"}},
 		{"host?host=claude&verb=install&dir=Other&pscope=1", true, []string{"安装项目", "Other", "~/.agents/skills", "~/.claude/skills"}},

@@ -1,0 +1,30 @@
+{
+  "id": "codex-market-name",
+  "name": "codex-market-name",
+  "title": "Codex 本地插件市场使用 SpecRune 显示名",
+  "description": "将桌面安装器生成的 Codex 本地市场显示名修正为 SpecRune，保留现有插件 ID、用户配置和 Hook，验证新装、升级和重复安装。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-26",
+  "completedAt": "2026-12-26",
+  "branch": "fix/codex-specrune-market-name",
+  "base_branch": "codex/nsgo-desktop-experiment",
+  "worktree_path": null,
+  "commit": "f66e70eb50cd62d38a8ed7cf8144339d3b22277f",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "decompose_reason": "单一显示名修正及其安装回归，按同一项交付。",
+  "relatedFiles": [
+    "desktop/panel/codex-plugin.mjs",
+    "desktop/panel/codex-plugin.test.mjs"
+  ],
+  "notes": "",
+  "meta": {}
+}

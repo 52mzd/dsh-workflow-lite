@@ -21,7 +21,7 @@ const { test } = process.env.VITEST ? await import('vitest') : await import('nod
 const entry = fileURLToPath(new URL('./host.mjs', import.meta.url))
 const realCli = process.env.WF_SPECRUNE
 const setup = async (run, { real = false } = {}) => {
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'panel-test-')))
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'panel-test-')))
   const dir = (name) => {
     const path = join(tmp, name)
     mkdirSync(path, { recursive: true })

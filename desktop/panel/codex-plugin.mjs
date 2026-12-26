@@ -13,12 +13,19 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve, toNamespacedPath } from 'node:path'
 
-const market = 'workflow-lite-local'
-const id = 'specrune@' + market
+const currentMarket = {
+  market: 'specrune',
+  directory: 'specrune-desktop-marketplace',
+  ownerFile: '.specrune.json',
+}
+const legacyMarket = {
+  market: 'workflow-lite-local',
+  directory: 'workflow-lite-marketplace',
+  ownerFile: '.workflow-lite.json',
+}
 const marketplaceFile = '.agents/plugins/marketplace.json'
-const ownerFile = '.workflow-lite.json'
 const pluginDir = 'plugins/specrune/'
 const manifestFile = '.codex-plugin/plugin.json'
 const hooksFile = 'hooks/hooks.json'
@@ -27,7 +34,7 @@ const json = (value) => JSON.stringify(value, null, 2) + '\n'
 const hash = (value) => createHash('sha256').update(value).digest('hex')
 const localPath = (path) => typeof path === 'string' && isAbsolute(path) && !/^[/\\]{2}/.test(path)
 
-function bundle(version, hooks, cli) {
+function bundle(version, hooks, cli, market, id, ownerFile) {
   const events = hooks?.hooks ?? {}
   if (!validVersion.test(version) || !localPath(cli) || Object.keys(events).length !== 3)
     throw Error('Codex 插件模板或版本无效')
@@ -47,7 +54,7 @@ function bundle(version, hooks, cli) {
   const files = {
     [marketplaceFile]: json({
       name: market,
-      interface: { displayName: 'Workflow Lite' },
+      interface: { displayName: 'SpecRune' },
       plugins: [
         {
           name: 'specrune',
@@ -61,6 +68,7 @@ function bundle(version, hooks, cli) {
       name: 'specrune',
       version,
       description: 'SpecRune 会话上下文与工作流 Hooks',
+      interface: { displayName: 'SpecRune' },
     }),
     [pluginDir + hooksFile]: json(hooks),
   }
@@ -107,46 +115,102 @@ function writeTree(dir, files) {
   }
 }
 
-// Read only the tables emitted by Codex. All TOML changes are made via the CLI.
-function table(text, section, key) {
-  const header = new RegExp(
-    String.raw`^[ \t]*\[[ \t]*${section}[ \t]*\.[ \t]*["']?${key}["']?[ \t]*\][ \t]*(?:#.*)?$`,
-    'm',
-  )
-  const match = text.match(header)
-  // Decline inline and dotted-key overrides we can't verify. Treating those
-  // as an unused name could replace a manually configured plugin source.
-  if (!match && new RegExp(String.raw`(?:^|[\s.{"',])${key}["']?[ \t]*[.=]`, 'm').test(text))
-    throw Error('无法核对 Codex 配置，请检查 ' + key)
-  return match && text.slice(match.index + match[0].length).split(/^\s*\[/m, 1)[0]
+// Read only the registrations Codex writes. Check the namespace before the
+// key so an unrelated table such as [mcp_servers.specrune.env] stays valid.
+const enabledLine = /^(\s*enabled\s*=\s*)(true|false)(\s*(?:#.*)?)$/
+function registrations(text, market, id) {
+  const markets = new Map()
+  const plugins = new Map()
+  const invalid = () => {
+    throw Error('无法核对 Codex 配置，请检查 SpecRune 的插件和市场登记')
+  }
+  let body = null
+  let section = ''
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    // Decode escapes only to detect a conflict, never to establish ownership.
+    const candidate = line.replace(/\\(?:x|u00|U000000)([\da-fA-F]{2})/g, (_, hex) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    )
+    if (line.startsWith('[')) {
+      body = null
+      const parent = candidate.match(/^\[\s*["']?(marketplaces|plugins)["']?\s*\]/)
+      section = parent?.[1] ?? ''
+      const entry = candidate.match(
+        /^\[+\s*["']?(marketplaces|plugins)["']?\s*\.\s*["']?([^"'\s.\]]+)/,
+      )
+      if (!entry) continue
+      const plugin = entry[1] === 'plugins'
+      if (plugin ? !entry[2].startsWith('specrune@') : entry[2] !== market) continue
+      // Nested, duplicate, escaped and non-standard tables cannot be safely removed.
+      const header = plugin
+        ? line.match(/^\[\s*plugins\s*\.\s*(["'])(specrune@[^"']+)\1\s*\]\s*(?:#.*)?$/)
+        : line.match(/^\[\s*marketplaces\s*\.\s*(["']?)([\w-]+)\1\s*\]\s*(?:#.*)?$/)
+      const tables = plugin ? plugins : markets
+      if (!header || header[2] !== entry[2] || tables.has(header[2])) invalid()
+      body = []
+      tables.set(header[2], body)
+    } else {
+      // Reject dotted keys and inline replacements, including within a parent table.
+      const namespace = candidate.match(/^["']?(marketplaces|plugins)["']?\s*[.=]/)?.[1] ?? section
+      if (namespace === 'plugins' && candidate.includes('specrune@')) invalid()
+      if (
+        namespace === 'marketplaces' &&
+        /(?:^|[\s.{"',])(?:specrune|workflow-lite-local)["']?\s*[.=]/.test(candidate)
+      )
+        invalid()
+      if (body) body.push(line)
+    }
+  }
+
+  let enabled = null
+  for (const [key, lines] of plugins) {
+    const flag = lines.length === 1 && lines[0].match(enabledLine)
+    if (!flag) invalid()
+    const active = flag[2] === 'true'
+    if (key === id) enabled = active
+    if (active && key !== 'specrune@specrune' && key !== 'specrune@workflow-lite-local')
+      throw Error('已启用其他来源的 SpecRune 插件，请先核对 Codex 配置')
+  }
+  return { listed: markets.get(market) ?? null, enabled }
 }
 
 // Codex canonicalizes local sources (notably /var -> /private/var on macOS).
-function sourcePath(root) {
-  return join(realpathSync.native(root), 'workflow-lite-marketplace')
+function sourcePath(root, directory) {
+  return join(realpathSync.native(root), directory)
 }
 
-function localMarket(listed, root) {
-  const path = sourcePath(root)
+// Windows Codex can write a namespaced path in TOML and a DOS path in JSON.
+function sameSource(value, path) {
+  return [path, toNamespacedPath(path)].some(
+    (expected) => value === JSON.stringify(expected) || value === "'" + expected + "'",
+  )
+}
+
+function localMarket(listed, root, directory) {
+  const path = sourcePath(root, directory)
   return (
-    /^\s*source_type\s*=\s*(?:"local"|'local')\s*(?:#.*)?$/m.test(listed) &&
-    listed.split('\n').some((line) => {
-      const value = line.trim().replace(/^source\s*=\s*/, '')
-      return value === JSON.stringify(path) || value === `'${path}'`
+    listed.length === 2 &&
+    listed.some((line) => /^source_type\s*=\s*(?:"local"|'local')\s*(?:#.*)?$/.test(line)) &&
+    listed.some((line) => {
+      const match = line.trim().match(/^source\s*=\s*(.+)$/)
+      return match && sameSource(match[1], path)
     })
   )
 }
 
 // Only ignore the exact registrations emitted by Codex. An extra key, comment
 // or nested table (even in our own section) must survive a failed command.
-function outsideRegistrations(text, path) {
+function outsideRegistrations(text, path, market, id) {
   const lines = text.replaceAll('\r\n', '\n').split('\n')
   const rest = []
   for (let i = 0; i < lines.length; i++) {
     if (
       lines[i] === `[marketplaces.${market}]` &&
       lines[i + 1] === 'source_type = "local"' &&
-      (lines[i + 2] === 'source = ' + JSON.stringify(path) || lines[i + 2] === `source = '${path}'`)
+      lines[i + 2]?.startsWith('source = ') &&
+      sameSource(lines[i + 2].slice(9), path)
     )
       i += 2
     else if (lines[i] === `[plugins."${id}"]` && /^enabled = (true|false)$/.test(lines[i + 1])) i++
@@ -184,13 +248,21 @@ function cliCommand(codex, root, ...args) {
   return JSON.parse(result.stdout)
 }
 
-export function codexPlugin({ root, cli, version, hooks, codex }) {
-  if (!localPath(root) || dirname(root) === root || root !== resolve(root))
-    throw Error('CODEX_HOME 必须是本机用户目录')
-  const source = join(root, 'workflow-lite-marketplace')
+function registration({ root, cli, version, hooks, codex }, { market, directory, ownerFile }) {
+  const id = 'specrune@' + market
+  const source = join(root, directory)
   const cache = join(root, 'plugins', 'cache', market, 'specrune')
   const config = join(root, 'config.toml')
-  const expected = bundle(version, hooks, cli)
+  const expected = bundle(version, hooks, cli, market, id, ownerFile)
+
+  function validOwner(owner) {
+    if (owner?.id !== id || !validVersion.test(owner.version) || !owner.hashes) return false
+    const files = Object.keys(expected).filter((name) => name !== ownerFile)
+    return (
+      Object.keys(owner.hashes).length === files.length &&
+      files.every((name) => /^[0-9a-f]{64}$/.test(owner.hashes[name]))
+    )
+  }
 
   function checkPaths() {
     for (const dir of [
@@ -207,16 +279,13 @@ export function codexPlugin({ root, cli, version, hooks, codex }) {
     checkPaths()
     const configStat = check(config, false)
     const text = configStat ? readFileSync(config, 'utf8') : ''
-    const listed = table(text, 'marketplaces', market)
-    const registered = table(text, 'plugins', id)
-    if (listed !== null && !localMarket(listed, root))
+    const { listed, enabled } = registrations(text, market, id)
+    if (listed !== null && !localMarket(listed, root, directory))
       throw Error('Codex 已配置其他同名插件市场，请核对 ' + config)
     const files = readTree(source, Object.keys(expected))
     const owner = files[ownerFile] && JSON.parse(files[ownerFile])
-    if (
-      (check(source, true) && !owner) ||
-      (owner && (owner.id !== id || !validVersion.test(owner.version)))
-    )
+    const needsOwner = check(source, true) || (market === legacyMarket.market && listed !== null)
+    if (files[ownerFile] !== undefined ? !validOwner(owner) : needsOwner)
       throw Error('已有未受管理的 SpecRune 插件目录，请先核对 ' + source)
     for (const [name, data] of Object.entries(files)) {
       if (name !== ownerFile && owner.hashes?.[name] !== hash(data))
@@ -229,11 +298,12 @@ export function codexPlugin({ root, cli, version, hooks, codex }) {
       if (hash(data) !== (owner ? owner.hashes?.[rel] : hash(expected[rel])))
         throw Error('Codex 插件缓存已修改，请先核对 ' + join(cache, name))
     }
-    if (!owner && listed === null && (registered !== null || Object.keys(cached).length))
+    // Codex can leave a disabled entry and its hook preferences after removal.
+    if (!owner && listed === null && (enabled || Object.keys(cached).length))
       throw Error('已存在其他来源的 Codex 插件，请核对 ' + id)
     const installed = !!owner || listed !== null
     const ready =
-      !!(owner && listed && registered && /^\s*enabled\s*=\s*true\s*(?:#.*)?$/m.test(registered)) &&
+      !!(owner && listed && enabled) &&
       Object.keys(expected).every((name) => files[name] === expected[name]) &&
       Object.keys(cached).length === 2
     return {
@@ -246,12 +316,11 @@ export function codexPlugin({ root, cli, version, hooks, codex }) {
     }
   }
 
-  function apply(install) {
-    const before = inspect()
+  function apply(install, before, replacement) {
     if (before.installed === install && (!install || !before.incomplete)) return
     if (!localPath(codex)) throw Error('未找到支持原生插件的 Codex CLI')
     mkdirSync(root, { recursive: true, mode: 0o700 })
-    const stage = mkdtempSync(join(root, '.workflow-lite-install-'))
+    const stage = mkdtempSync(join(root, '.specrune-install-'))
     const previous = join(stage, 'previous')
     const command = (...args) => cliCommand(codex, root, ...args)
     let changed = false
@@ -264,7 +333,10 @@ export function codexPlugin({ root, cli, version, hooks, codex }) {
         renameSync(next, source)
         changed = true
         const result = command('marketplace', 'add', source)
-        if (result.marketplaceName !== market || resolve(result.installedRoot) !== sourcePath(root))
+        if (
+          result.marketplaceName !== market ||
+          resolve(result.installedRoot) !== sourcePath(root, directory)
+        )
           throw Error('Codex 市场安装目录不匹配')
         const added = command('add', id)
         const after = inspect()
@@ -282,6 +354,9 @@ export function codexPlugin({ root, cli, version, hooks, codex }) {
           throw Error('Codex 插件市场未移除')
         if (check(source, true)) renameSync(source, previous)
         if (inspect().installed) throw Error('Codex 插件仍已登记')
+        // Keep the old files and registration snapshot until the replacement
+        // passes its own checks. A failed add unwinds both transactions.
+        if (replacement) replacement()
       }
       cleaned = true
     } catch (error) {
@@ -308,12 +383,12 @@ export function codexPlugin({ root, cli, version, hooks, codex }) {
     const saved = join(stage, 'config.toml')
     if (before.configStat)
       writeFileSync(saved, before.text, { mode: before.configStat.mode & 0o777 })
-    const path = sourcePath(root)
-    const previous = outsideRegistrations(before.text, path)
+    const path = sourcePath(root, directory)
+    const previous = outsideRegistrations(before.text, path, market, id)
     const current = check(config, false)
     const text = current ? readFileSync(config, 'utf8') : ''
     if (!!current === !!before.configStat && text === before.text) return
-    if (outsideRegistrations(text, path) !== previous)
+    if (outsideRegistrations(text, path, market, id) !== previous)
       throw Error('Codex 配置同时被修改，已保留现场，请核对 ' + config)
     if (before.configStat) renameSync(saved, config)
     else rmSync(config, { force: true })
@@ -341,12 +416,42 @@ export function codexPlugin({ root, cli, version, hooks, codex }) {
     writeTree(cache, before.cached)
   }
 
-  const { installed, incomplete } = inspect()
+  return { inspect, apply, path: join(source, pluginDir, hooksFile) }
+}
+
+export function codexPlugin(options) {
+  const { root } = options
+  if (!localPath(root) || dirname(root) === root || root !== resolve(root))
+    throw Error('CODEX_HOME 必须是本机用户目录')
+  const current = registration(options, currentMarket)
+  const legacy = registration(options, legacyMarket)
+
+  // Recheck both names at execution time, including after a dry run. Never
+  // register a second set of hooks alongside an independent CLI installation.
+  function state() {
+    const active = current.inspect()
+    const old = legacy.inspect()
+    if (old.installed && active.installed)
+      throw Error('同时存在新旧 SpecRune 市场，请先核对 Codex 配置')
+    return old.installed ? { selected: legacy, info: old } : { selected: current, info: active }
+  }
+
+  function change(install) {
+    const { selected, info } = state()
+    if (!install || selected === current) return selected.apply(install, info)
+    legacy.apply(false, info, () => {
+      const next = state()
+      if (next.info.installed) throw Error('Codex 配置同时被修改，请核对 SpecRune 插件')
+      current.apply(true, next.info)
+    })
+  }
+
+  const { selected, info } = state()
   return {
-    installed,
-    incomplete,
-    path: join(source, pluginDir, hooksFile),
-    install: () => apply(true),
-    uninstall: () => apply(false),
+    installed: info.installed,
+    incomplete: selected === legacy || info.incomplete,
+    path: current.path,
+    install: () => change(true),
+    uninstall: () => change(false),
   }
 }
