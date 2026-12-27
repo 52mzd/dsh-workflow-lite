@@ -1,0 +1,30 @@
+{
+  "id": "app-host-evidence",
+  "name": "app-host-evidence",
+  "title": "发现活跃会话并核对任务绑定与执行回执",
+  "description": "在 Go 层发现活动、核验工作区与任务身份、读取标准回执，提供可撤销的只读数据，并兼容未升级宿主。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-26",
+  "completedAt": "2026-12-27",
+  "branch": "codex/nsgo-desktop-experiment",
+  "base_branch": "codex/nsgo-desktop-experiment",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "depends_on": [
+    "12-26-app-readonly-sessions"
+  ],
+  "decompose_reason": "发现、绑定和读取回执必须按同一个会话身份校验，独立交付任何一段都会让错误任务具备被跟随的机会。",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
