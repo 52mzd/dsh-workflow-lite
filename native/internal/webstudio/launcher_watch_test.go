@@ -10,14 +10,62 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/receipts"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 )
 
 const launcherGuide = "#### 2.1 Implement\n#### 2.2 Review\n#### 2.3 Fix\n"
+
+type launcherCacheProbe struct {
+	*receiptStub
+	check func()
+}
+
+func (p launcherCacheProbe) Cached() receipts.Cached {
+	p.check()
+	return receipts.Cached{}
+}
+
+func TestLauncherWatchBindingBeforeReread(t *testing.T) {
+	ws, window := receiptProject(t, "pi")
+	now := time.Now()
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(now)) // Align the virtual clock with the on-disk pointer.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		reads, checked := 0, false
+		source := launcherCacheProbe{
+			receiptStub: &receiptStub{read: func(context.Context, string) (receipts.Window, error) {
+				reads++
+				return window, nil
+			}},
+			check: func() {
+				// Give the worker every chance to race the nonblocking cache check.
+				synctest.Wait()
+				checked = true
+				if reads != 1 {
+					t.Errorf("worker made %d reads before the binding check finished", reads)
+				}
+				cancel()
+			},
+		}
+		changes := make(chan []launcherTarget, 1)
+		changes <- []launcherTarget{{root: ws.path, host: "pi", sessions: []string{"pi_session-private"}, receipts: source}}
+		watchLauncher(ctx, paths{data: t.TempDir()}, &capture{}, changes, func(s launcherSnapshot) {
+			if s.sources[ws.path] != nil {
+				t.Error("published an unverified binding")
+			}
+		})
+		if !checked {
+			t.Fatal("missing binding check")
+		}
+	})
+}
 
 func TestLauncherWatchProjectionLifetime(t *testing.T) {
 	ws, entry := bindingProject(t)

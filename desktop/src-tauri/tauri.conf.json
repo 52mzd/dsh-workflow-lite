@@ -39,6 +39,10 @@
     ],
     "resources": {
       "../panel/host.mjs": "panel/host.mjs",
+      "../panel/installer.mjs": "panel/installer.mjs",
+      "../panel/codex-host.mjs": "panel/codex-host.mjs",
+      "../panel/codex-plugin.mjs": "panel/codex-plugin.mjs",
+      "../panel/host-ownership.mjs": "panel/host-ownership.mjs",
       "../panel/subprocess.mjs": "panel/subprocess.mjs",
       "../panel/vendor/": "panel/vendor/",
       "../runtime/": "runtime/"

@@ -57,7 +57,7 @@ function fixture() {
     dir: root,
     title: 'Orbital',
     hasSpecrune: true,
-    platforms: { claude: true },
+    platforms: { pi: true },
     version: 'v0.18.0',
   }
   const calls = (window.panelCalls = [])
@@ -115,11 +115,11 @@ function fixture() {
       case 'GET /specrune/hosts':
         if (q.get('dir') !== root) return reject(path)
         return {
-          hosts: ['pi', 'opencode', 'claude', 'codex'].map((host) => ({
+          hosts: ['pi', 'opencode', 'codex'].map((host) => ({
             host,
             manageable: true,
             dir: host === 'codex' ? root : '',
-            installed: host === 'claude',
+            installed: host === 'pi',
           })),
         }
       case 'POST /specrune/host':
@@ -154,6 +154,9 @@ function fixture() {
         case 'open_project':
           return args.root === root ? root : reject(name)
         case 'live_runs':
+          return [0, []]
+        case 'workflow_clients':
+          return
         case 'run_history':
           return []
         case 'dsh_plugin_status':
@@ -241,6 +244,10 @@ try {
   await click('.sp-wizModal .srp-segments button', '本地目录')
   await click('.sp-wizModal .sp-fieldBrowse')
   await until('document.querySelector(".sp-wizModal input")?.value==="/sample/Atlas"')
+  assert.equal(
+    await evaluate('document.querySelector(".sp-wizModal").innerText.includes("Claude Code")'),
+    false,
+  )
   await click('.sp-wizModal .srp-pill', 'Codex')
   await until(
     'document.querySelector(".sp-wizModal .srp-pill[aria-pressed=true]")?.innerText==="Codex"',
@@ -260,7 +267,7 @@ try {
   await click('.nav button', '项目管理')
   await click('.toolbar button', '宿主安装')
   await click('.wl-hosts button', '检查适配')
-  await until('document.querySelectorAll(".wl-host").length===4')
+  await until('document.querySelectorAll(".wl-host").length===3')
   await shot('hosts')
   const install = '.wl-hosts .wl-host:last-of-type button'
   assert.equal(

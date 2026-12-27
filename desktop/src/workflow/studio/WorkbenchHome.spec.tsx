@@ -70,7 +70,7 @@ it('keeps the original three shortcut cards in order with their descriptions', (
   )
   expect(cards).toEqual([
     '工作流画布 编辑步骤与连线',
-    '多端接力 编排 DSH 与 Codex',
+    '多端接力 安排跨客户端协作',
     'SpecRune 任务 跟随项目进度',
   ])
 })

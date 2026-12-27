@@ -1,5 +1,6 @@
 // WL_REAL_SPECRUNE=1 node --test panel/skills.integration.mjs
-// Uses the installed CLI (or WF_SPECRUNE) and downloads its pinned host installers.
+// Uses the installed CLI (or WF_SPECRUNE). Codex uses the bundled installer
+// offline. Tests for other hosts download their pinned installers.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
@@ -76,7 +77,7 @@ function panel(t, customHome = false) {
     assert.equal(result.ok, expected, route + ' ' + JSON.stringify(result))
     return result
   }
-  const projectHosts = () => request('GET', 'hosts', { dir, pscope: 1, codex: 1 }).hosts
+  const projectHosts = (codex = 1) => request('GET', 'hosts', { dir, pscope: 1, codex }).hosts
   const skills = () => [
     snapshot(join(home, '.agents')),
     snapshot(join(home, '.claude/skills')),
@@ -95,12 +96,20 @@ function panel(t, customHome = false) {
     const before = files()
     post(route, { ...query, dry: 1 })
     assert.deepEqual(files(), before, 'preview changed the host or skills')
-    post(route, query)
+    const result = post(route, query)
     if (customHome || route !== 'host' || query.host !== 'codex' || query.dir)
       assert.equal(existsSync(join(home, '.codex')), false)
+    return result
   }
   const conflict = (query) => request('POST', 'host', query, true)
   return { home, dir, codex, post, apply, skills, projectHosts, conflict }
+}
+
+function codexPanel(t, customHome) {
+  const context = panel(t, customHome)
+  // Even an accidental fallback to npm cannot fetch the unreleased package.
+  writeFileSync(join(context.home, '.npmrc'), 'offline=true\n')
+  return { ...context, projectHosts: () => context.projectHosts('local') }
 }
 
 function checkSkills(root, scope, installed = true, adapter = 'codex') {
@@ -123,7 +132,7 @@ test(
   'standalone global Codex skills preserve a user skill without an open project',
   { skip },
   (t) => {
-    const { home, apply } = panel(t)
+    const { home, apply } = codexPanel(t)
     const custom = join(home, '.agents/skills/specrune-before-dev')
     mkdirSync(custom, { recursive: true })
     writeFileSync(join(custom, 'SKILL.md'), 'mine')
@@ -133,15 +142,80 @@ test(
   },
 )
 
-const pluginHooks = (codex) =>
-  join(codex, 'workflow-lite-marketplace/plugins/specrune/hooks/hooks.json')
+const version = '0.14.0-goal.1'
+const supportsGoal =
+  ['darwin', 'linux'].includes(process.platform) && ['arm64', 'x64'].includes(process.arch)
+const pluginSource = (codex) => join(codex, 'specrune-desktop-marketplace/plugins/specrune')
+const pluginCache = (codex) => join(codex, 'plugins/cache/specrune/specrune', version)
+const pluginHooks = (codex) => join(pluginSource(codex), 'hooks/hooks.json')
+const skill = 'skills/specrune-goal'
+
+function checkStatus(status, installed = true) {
+  assert.equal(status.localVersion, version)
+  assert.equal(status.installed, installed)
+  assert.equal(status.goal.error, undefined)
+  assert.equal(status.goal.supported, supportsGoal)
+  assert.equal(status.goal.installed, supportsGoal && installed)
+  assert.equal(status.goal.hook, supportsGoal && installed)
+}
+
+// The lifecycle hooks are the same in either scope. The Goal command is
+// relocatable in a plugin but points at the project itself in a checkout.
+function checkHooks(root, plugin = false) {
+  const path = join(root, plugin ? 'hooks/hooks.json' : 'hooks.json')
+  const { PreToolUse, ...events } = JSON.parse(readFileSync(path)).hooks
+  assert.deepEqual(Object.keys(events).sort(), [
+    'SessionStart',
+    'SubagentStart',
+    'UserPromptSubmit',
+  ])
+  for (const groups of Object.values(events)) {
+    const entries = groups.flatMap((group) => group.hooks)
+    assert.equal(entries.length, 1)
+    assert.match(entries[0].command, / codex-hook$/)
+  }
+  assert.equal(existsSync(join(root, skill)), supportsGoal)
+  if (!supportsGoal) {
+    assert.equal(PreToolUse, undefined)
+    return events
+  }
+  for (const name of ['SKILL.md', 'agents/openai.yaml'])
+    assert.ok(statSync(join(root, skill, name)).size > 0)
+  const script = skill + '/scripts/specrune-goal'
+  assert.ok(statSync(join(root, script)).mode & 0o111)
+  const command = plugin
+    ? '"${PLUGIN_ROOT}/' + script + '" hook'
+    : "'" + join(root, script).replaceAll("'", "'\"'\"'") + "' hook"
+  assert.deepEqual(PreToolUse, [
+    { matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 5 }] },
+  ])
+  return events
+}
+
+function checkPlugin(codex) {
+  const icon = readFileSync(new URL('../icon.svg', import.meta.url))
+  const source = pluginSource(codex)
+  const cache = pluginCache(codex)
+  for (const root of [source, cache]) {
+    const manifest = JSON.parse(readFileSync(join(root, '.codex-plugin/plugin.json')))
+    assert.equal(manifest.version, version)
+    assert.equal(manifest.skills, supportsGoal ? './skills/' : undefined)
+    for (const field of ['composerIcon', 'composerIconDark', 'logo', 'logoDark'])
+      assert.equal(manifest.interface[field], './assets/specrune.svg')
+    assert.deepEqual(readFileSync(join(root, 'assets/specrune.svg')), icon)
+    assert.equal(existsSync(join(root, 'assets/moon-phase.svg')), false)
+  }
+  const hooks = checkHooks(source, true)
+  assert.deepEqual(checkHooks(cache, true), hooks)
+  return hooks
+}
 
 for (const custom of [false, true]) {
   test(
     `global Codex host installs global Skills with ${custom ? 'custom' : 'default'} CODEX_HOME`,
     { skip },
     (t) => {
-      const { home, dir, codex, apply, skills, post } = panel(t, custom)
+      const { home, dir, codex, apply, skills, post } = codexPanel(t, custom)
       const agents = join(codex, 'agents')
       const hooks = join(codex, 'hooks.json')
       const state = join(codex, 'specrune-install.json')
@@ -153,17 +227,17 @@ for (const custom of [false, true]) {
       writeFileSync(join(agents, 'mine.toml'), 'mine')
       const install = { host: 'codex', verb: 'install', skills: 'global' }
       const preview = post('host', { ...install, dry: 1 })
+      assert.match(preview.out, /Codex 原生插件 SpecRune$/m)
+      assert.doesNotMatch(preview.out, /workflow-lite-local/)
       assert.match(preview.out, /hooks\.json/)
+      assert.match(preview.out, /Codex \/hooks/)
+      assert.equal(preview.out.includes('PreToolUse'), supportsGoal)
       assert.ok(!preview.err.includes('npx specrune-codex'))
-      apply('host', install)
+      checkStatus(apply('host', install).status)
       assert.equal(JSON.parse(readFileSync(state)).host, 'codex')
-      const events = JSON.parse(readFileSync(pluginHooks(codex))).hooks
+      checkPlugin(codex)
+      assert.equal(existsSync(join(codex, skill)), false)
       assert.deepEqual(JSON.parse(readFileSync(hooks)), original)
-      assert.equal(Object.keys(events).length, 3)
-      for (const key of ['SessionStart', 'UserPromptSubmit', 'SubagentStart']) {
-        const commands = events[key].flatMap((group) => group.hooks)
-        assert.equal(commands.filter((entry) => entry.command.endsWith(' codex-hook')).length, 1)
-      }
       assert.equal(readdirSync(agents).length, 4)
       assert.deepEqual(snapshot(dir), {})
       assert.equal(existsSync(join(home, '.specrune')), false)
@@ -175,7 +249,10 @@ for (const custom of [false, true]) {
       assert.equal(existsSync(join(dir, '.codex')), false)
       const before = skills()
       writeFileSync(join(agents, 'specrune-check.toml'), 'edited')
-      apply('host', { host: 'codex', verb: 'uninstall', skills: 'none' })
+      const removal = apply('host', { host: 'codex', verb: 'uninstall', skills: 'none' })
+      checkStatus(removal.status, false)
+      assert.equal(existsSync(pluginSource(codex)), false)
+      assert.equal(existsSync(pluginCache(codex)), false)
       assert.deepEqual(snapshot(agents), {
         'mine.toml': Buffer.from('mine'),
         'specrune-check.toml': Buffer.from('edited'),
@@ -189,27 +266,32 @@ for (const custom of [false, true]) {
 }
 
 test('Codex project hooks must be retired before global plugin installation', { skip }, (t) => {
-  const { dir, codex, post, projectHosts, skills, conflict } = panel(t)
+  const { dir, codex, post, projectHosts, skills, conflict } = codexPanel(t)
   post('project/init', { dir, developer: 'tester' })
   const install = { host: 'codex', verb: 'install', skills: 'global' }
   const local = { ...install, dir, pscope: 1 }
   post('host', local)
   const before = skills()
   const agents = snapshot(join(dir, '.codex/agents'))
-  const old = JSON.parse(readFileSync(join(dir, '.codex/hooks.json'))).hooks
+  const old = checkHooks(join(dir, '.codex'))
   for (const query of [{ ...install, dry: 1 }, install]) {
     assert.match(conflict(query), /重复注入/)
     assert.equal(existsSync(codex), false)
   }
   post('host', { ...local, verb: 'uninstall', skills: 'none' })
   assert.equal(existsSync(join(dir, '.codex/hooks.json')), false)
+  assert.equal(existsSync(join(dir, '.codex', skill)), false)
   assert.equal(existsSync(join(dir, '.specrune/.state/plugins/codex.json')), false)
   const result = post('host', install)
   assert.equal(result.status.hookPlugin, 'ready')
   assert.deepEqual(snapshot(join(codex, 'agents')), agents)
-  assert.deepEqual(JSON.parse(readFileSync(pluginHooks(codex))).hooks, old)
+  assert.deepEqual(checkPlugin(codex), old)
   assert.equal(existsSync(join(codex, 'hooks.json')), false)
-  const hosts = projectHosts().filter((h) => h.host === 'codex')
+  const hosts = projectHosts()
+  for (const row of hosts) {
+    assert.equal(row.host, 'codex')
+    checkStatus(row, row.scope === 'global')
+  }
   assert.deepEqual(
     hosts.map((h) => [h.scope, h.installed, h.error]),
     [
@@ -224,14 +306,15 @@ test(
   'legacy migration keeps unrelated hooks and leaves agents and Skills intact',
   { skip },
   (t) => {
-    const { codex, post, skills, projectHosts } = panel(t)
+    const { codex, post, skills, projectHosts } = codexPanel(t)
     const install = { host: 'codex', verb: 'install', skills: 'global' }
     post('host', install)
     const state = join(codex, 'specrune-install.json')
     const original = readFileSync(state)
     const agents = join(codex, 'agents')
     const existing = snapshot(agents)
-    const { hooks } = JSON.parse(readFileSync(pluginHooks(codex)))
+    // The old global hooks.json registered only the three lifecycle events.
+    const hooks = checkPlugin(codex)
     post('host', { host: 'codex', verb: 'uninstall', skills: 'none' })
     mkdirSync(agents, { recursive: true })
     for (const [name, data] of Object.entries(existing)) writeFileSync(join(agents, name), data)
@@ -276,7 +359,10 @@ test(
     assert.match(post('host', { ...install, dry: 1 }).out, /迁移到/)
     assert.deepEqual(readFileSync(file), legacy)
     assert.equal(existsSync(pluginHooks(codex)), false)
-    assert.equal(post('host', install).status.hookPlugin, 'ready')
+    const { status } = post('host', install)
+    assert.equal(status.hookPlugin, 'ready')
+    checkStatus(status)
+    checkPlugin(codex)
     assert.deepEqual(JSON.parse(readFileSync(file)), {
       description: 'mine',
       hooks: { SessionStart: [{ ...hooks.SessionStart[0], hooks: [mine] }] },
@@ -288,7 +374,7 @@ test(
 )
 
 test('even a manifest-only global Codex installation can be cleaned up', { skip }, (t) => {
-  const { codex, post, projectHosts } = panel(t)
+  const { codex, post, projectHosts } = codexPanel(t)
   const result = post('host', { host: 'codex', verb: 'install', skills: 'global' })
   assert.equal(result.status.installed, true)
   assert.ok(!result.status.incomplete)
@@ -308,7 +394,7 @@ test('even a manifest-only global Codex installation can be cleaned up', { skip 
 })
 
 test('global Codex rejects conflicts before writing any files', { skip }, (t) => {
-  const { codex, dir, post } = panel(t)
+  const { codex, dir, post } = codexPanel(t)
   const install = { host: 'codex', verb: 'install', skills: 'global' }
   const agents = join(codex, 'agents')
   mkdirSync(agents, { recursive: true })
@@ -317,7 +403,8 @@ test('global Codex rejects conflicts before writing any files', { skip }, (t) =>
   const before = snapshot(codex)
   for (const query of [{ ...install, dry: 1 }, install]) {
     const result = post('host', query, false)
-    assert.match(result.err, /specrune-check.toml/)
+    assert.match(result.err, /未受管理的同名 Codex 子代理/)
+    assert.ok(!result.err.includes(codex), 'diagnostic exposed the local home')
     assert.deepEqual(snapshot(codex), before)
   }
   rmSync(agents, { recursive: true })
@@ -327,58 +414,33 @@ test('global Codex rejects conflicts before writing any files', { skip }, (t) =>
   assert.deepEqual(readdirSync(codex), ['agents'])
 })
 
-test('Codex can recover global skills without rewriting the host', { skip }, (t) => {
-  const { home, dir, post, apply } = panel(t)
-  post('project/init', { dir, developer: 'tester' })
-  const request = { dir, host: 'codex', pscope: 1, verb: 'install', skills: 'global' }
-  post('host', { ...request, dry: 1 })
-  const blocker = join(home, '.agents')
-  writeFileSync(blocker, 'mine')
-  const result = post('host', request, false)
-  assert.equal(result.status.installed, true)
-  assert.match(result.err, /specrune skills install --adapter codex --scope global/)
-  assert.doesNotMatch(result.err, /npx specrune-codex/)
-  assert.match(result.err, /宿主已安装.*「全局」.*「更新 Skills」/)
-  assert.equal(readFileSync(blocker, 'utf8'), 'mine')
-  const host = snapshot(join(dir, '.codex'))
-  rmSync(blocker)
-  apply('skills', { host: 'codex', scope: 'global', verb: 'install' })
-  assert.deepEqual(snapshot(join(dir, '.codex')), host)
-  checkSkills(home, 'global')
-  checkSkills(dir, 'project', false)
-})
-
 test(
-  'Claude Code installs shared Skills and preserves pre-existing project Skills across reinstallation',
+  'Codex rechecks the Skills destination before writing and can restore Skills independently',
   { skip },
   (t) => {
-    const { home, dir, post, projectHosts, skills } = panel(t)
+    const { home, dir, post, apply } = codexPanel(t)
     post('project/init', { dir, developer: 'tester' })
-    const host = { dir, host: 'claude', pscope: 1 }
-    const installed = () => {
-      const rows = projectHosts()
-      const row = rows.find((r) => r.host === 'claude' && r.dir === dir && r.scope === 'project')
-      assert.ok(row && !row.error, JSON.stringify(rows))
-      return row.installed
+    const request = { dir, host: 'codex', pscope: 1, verb: 'install', skills: 'global' }
+    post('host', { ...request, dry: 1 })
+    const blocker = join(home, '.agents')
+    writeFileSync(blocker, 'mine')
+    const result = post('host', request, false)
+    assert.equal(result.status.installed, false)
+    assert.equal(existsSync(join(dir, '.codex')), false)
+    assert.equal(existsSync(join(dir, '.specrune/.state/plugins/codex.json')), false)
+    for (const { err } of [result, ...result.steps]) {
+      assert.match(err, /specrune skills install --adapter codex --scope global --dry-run/)
+      assert.doesNotMatch(err, /specrune-codex install|宿主已安装/)
     }
-    const extra = join(dir, '.claude/skills')
-    mkdirSync(join(extra, 'custom'), { recursive: true })
-    writeFileSync(join(extra, 'custom/SKILL.md'), 'mine')
-    const retained = snapshot(extra)
-    post('host', { ...host, verb: 'install', skills: 'global' })
-    assert.equal(installed(), true)
-    checkSkills(home, 'global', true, 'claude')
+    assert.equal(readFileSync(blocker, 'utf8'), 'mine')
+    rmSync(blocker)
+    assert.equal(apply('host', request).status.installed, true)
+    const host = snapshot(join(dir, '.codex'))
+    rmSync(join(home, '.agents/skills'), { recursive: true })
+    apply('skills', { host: 'codex', scope: 'global', verb: 'install' })
+    assert.deepEqual(snapshot(join(dir, '.codex')), host)
+    checkSkills(home, 'global')
     checkSkills(dir, 'project', false)
-    assert.ok(snapshot(join(home, '.claude/skills')))
-    assert.deepEqual(snapshot(extra), retained)
-    const before = skills()
-    post('host', { ...host, verb: 'uninstall', skills: 'none' })
-    assert.deepEqual(snapshot(extra), retained)
-    assert.equal(installed(), false)
-    post('host', { ...host, verb: 'install', skills: 'global' })
-    assert.equal(installed(), true)
-    assert.deepEqual(skills(), before)
-    assert.deepEqual(snapshot(extra), retained)
   },
 )
 
@@ -387,14 +449,17 @@ for (const legacy of [true, false]) {
     `Codex project install from ${legacy ? 'legacy' : 'studio'} client always shares Skills`,
     { skip },
     (t) => {
-      const { home, dir, post, apply, skills } = panel(t)
+      const { home, dir, post, apply, skills, projectHosts } = codexPanel(t)
       post('project/init', { dir, developer: 'tester' })
       const host = { dir, host: 'codex', ...(!legacy && { pscope: 1 }) }
-      apply('host', { ...host, verb: 'install', ...(!legacy && { skills: 'global' }) })
+      const install = { ...host, verb: 'install', ...(!legacy && { skills: 'global' }) }
+      checkStatus(apply('host', install).status)
       checkSkills(home, 'global')
       checkSkills(dir, 'project', false)
-      const manifest = JSON.parse(readFileSync(join(dir, '.specrune/.state/plugins/codex.json')))
+      const state = join(dir, '.specrune/.state/plugins/codex.json')
+      const manifest = JSON.parse(readFileSync(state))
       assert.equal(manifest.skills.scope, 'global')
+      assert.equal(manifest.version, version)
       const agents = join(dir, '.codex/agents')
       const hooks = join(dir, '.codex/hooks.json')
       assert.deepEqual(readdirSync(agents).sort(), [
@@ -402,30 +467,41 @@ for (const legacy of [true, false]) {
         'specrune-implement.toml',
         'specrune-research.toml',
       ])
-      const events = JSON.parse(readFileSync(hooks)).hooks
-      assert.deepEqual(Object.keys(events).sort(), [
-        'SessionStart',
-        'SubagentStart',
-        'UserPromptSubmit',
-      ])
-      for (const groups of Object.values(events)) {
-        const entries = groups.flatMap((group) => group.hooks)
-        assert.equal(entries.length, 1)
-        assert.match(entries[0].command, / codex-hook$/)
+      const root = join(dir, '.codex')
+      const events = checkHooks(root)
+      if (!legacy) {
+        // Recreate the older three-hook project and update it in place.
+        if (supportsGoal) {
+          rmSync(join(root, skill), { recursive: true })
+          writeFileSync(
+            hooks,
+            JSON.stringify({ ...JSON.parse(readFileSync(hooks)), hooks: events }),
+          )
+          writeFileSync(state, JSON.stringify({ ...manifest, version: '0.12.1' }))
+          const project = projectHosts().find((row) => row.scope === 'project')
+          assert.equal(project.installed, true)
+          assert.equal(project.goal.installed, false)
+          assert.equal(project.goal.hook, false)
+        }
+        checkStatus(apply('host', install).status)
+        assert.equal(JSON.parse(readFileSync(state)).version, version)
+        assert.deepEqual(checkHooks(root), events)
       }
       writeFileSync(join(agents, 'mine.toml'), 'mine')
       writeFileSync(join(agents, 'specrune-check.toml'), 'edited')
       const before = skills()
-      apply('host', { ...host, verb: 'uninstall', ...(!legacy && { skills: 'none' }), force: 1 })
+      const removal = { ...host, verb: 'uninstall', ...(!legacy && { skills: 'none' }), force: 1 }
+      checkStatus(apply('host', removal).status, false)
+      assert.equal(existsSync(join(root, skill)), false)
       assert.deepEqual(skills(), before)
       assert.deepEqual(snapshot(agents), { 'mine.toml': Buffer.from('mine') })
       assert.equal(existsSync(hooks), false)
-      assert.equal(existsSync(join(dir, '.specrune/.state/plugins/codex.json')), false)
+      assert.equal(existsSync(state), false)
     },
   )
 }
 
-for (const host of ['pi', 'opencode', 'claude']) {
+for (const host of ['pi', 'opencode']) {
   test(`${host} shares Skills for both host scopes and keeps them on removal`, { skip }, (t) => {
     const { home, dir, post, skills } = panel(t)
     post('project/init', { dir, developer: 'tester' })

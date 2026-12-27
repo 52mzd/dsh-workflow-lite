@@ -139,6 +139,7 @@ func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []
 		source *subscription
 		launcherProjection
 		refreshed bool
+		checked   chan struct{}
 	}
 	active := map[string]*subscription{}
 	defer func() {
@@ -150,8 +151,32 @@ func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []
 	// queueing an entire large registry ahead of an interactive host request.
 	slots := make(chan struct{}, 3)
 	results := make(chan result)
+	send := func(life context.Context, update result) {
+		// Only the early binding notice precedes another receipt read in
+		// this poll. Let the publisher check its cache before we take the gate.
+		if update.bound != nil && update.project.Status == "chat" && update.entry.ReceiptSource != "" {
+			update.checked = make(chan struct{})
+		}
+		select {
+		case results <- update:
+		case <-life.Done():
+			return
+		}
+		if update.checked != nil {
+			select {
+			case <-update.checked:
+			case <-life.Done():
+			}
+		}
+	}
 	var order []*subscription
+	var checked chan struct{}
 	for {
+		// Release the worker even when the previous notice was discarded.
+		if checked != nil {
+			close(checked)
+			checked = nil
+		}
 		var refreshed *subscription
 		select {
 		case <-ctx.Done():
@@ -176,10 +201,7 @@ func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []
 					}
 					if !target.temporary || len(target.sessions) != 0 {
 						go pollLauncherUpdates(life, target, p, host, slots, sub.refresh, func(update launcherProjection, retried bool) {
-							select {
-							case results <- result{sub, update, retried}:
-							case <-life.Done():
-							}
+							send(life, result{source: sub, launcherProjection: update, refreshed: retried})
 						})
 					}
 				} else {
@@ -197,6 +219,7 @@ func watchLauncher(ctx context.Context, p paths, host service, changes <-chan []
 			}
 			active = next
 		case update := <-results:
+			checked = update.checked
 			sub := active[update.project.Root]
 			// One worker per root. Until it consumes the wake-up, its
 			// queued notices and periodic result predate the withdrawal.
