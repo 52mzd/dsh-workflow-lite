@@ -40,7 +40,7 @@ export function packageMac({ name, id, binaries, subdirectory = '' }, build) {
     if (property(built, 'CFBundleShortVersionString') !== version)
       throw Error('桌面版本与构建结果不一致，请检查版本和构建输出目录。')
     for (const binary of binaries) {
-      run('lipo', '-verify_arch', arch, join(built, 'Contents/MacOS', binary))
+      run('lipo', join(built, 'Contents/MacOS', binary), '-verify_arch', arch)
     }
     // Seal an unsigned bundle locally without replacing an existing signing identity.
     if (!existsSync(join(built, 'Contents/_CodeSignature/CodeResources'))) {
