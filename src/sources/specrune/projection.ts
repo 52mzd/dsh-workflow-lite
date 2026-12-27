@@ -5,6 +5,7 @@
 
 import { isStep } from '../../shared/model.ts'
 import type { WorkflowDocument } from '../../shared/types.ts'
+import { nativeReviewSteps, type ReviewSteps } from './reviewSteps.ts'
 import type { TriggeredStep, WorkflowStep } from './stepDefinitions.ts'
 
 /** `specrune-task` 服务交过来的任务事实（字段与约束见 `SPECRUNE-BRIDGE.md`）。 */
@@ -53,6 +54,19 @@ export const SPECRUNE_STEP_PRESETS: Readonly<Record<string, SpecruneStepPreset>>
   '3.2': { preset: 'spec-update', label: '更新规范', description: '把学到的写回规范' },
   '3.3': { preset: 'commit', label: '提交', description: '提交这一轮的改动' },
   '3.4': { preset: 'report', label: '汇总', description: '写给人看的结论' },
+}
+
+/** 同一个编号在不同指南里含义不同。非默认工作流只复用已知角色的预设。 */
+export function stepPreset(
+  id: string,
+  roles: ReviewSteps = nativeReviewSteps,
+): SpecruneStepPreset | undefined {
+  if (id === roles.work) return SPECRUNE_STEP_PRESETS[nativeReviewSteps.work]
+  if (id === roles.review) return SPECRUNE_STEP_PRESETS[nativeReviewSteps.review]
+  if (id === roles.fix) return SPECRUNE_STEP_PRESETS[nativeReviewSteps.fix]
+  if (id === roles.exit) return SPECRUNE_STEP_PRESETS[nativeReviewSteps.exit]
+  if (id === roles.rollback) return SPECRUNE_STEP_PRESETS['2.4']
+  return roles.review === nativeReviewSteps.review ? SPECRUNE_STEP_PRESETS[id] : undefined
 }
 
 /**
@@ -144,7 +158,10 @@ export function shownSteps(
  * 会话信号可能缺失（老投影没记 owner、会话记录被清、写入方式没被识别）——这是兜底。
  * 阈值 800 字节：`specrune task create` 的 prd 骨架远小于它（实测所有真实 prd ≥ 1KB）。
  */
-export function artifactEvidence(size: (name: string) => number): TriggeredStep[] {
+export function artifactEvidence(
+  size: (name: string) => number,
+  roles: ReviewSteps = nativeReviewSteps,
+): TriggeredStep[] {
   const out: TriggeredStep[] = []
   if (['prd.md', 'design.md', 'implement.md'].some((name) => size(name) > 800)) {
     out.push({ id: '1.1', via: 'main' })
@@ -152,7 +169,7 @@ export function artifactEvidence(size: (name: string) => number): TriggeredStep[
   if (['implement.jsonl', 'check.jsonl'].some((name) => size(name) > 0)) {
     out.push({ id: '1.3', via: 'main' })
   }
-  if (size('review.md') > 0) out.push({ id: '2.2', via: 'main' })
+  if (size('review.md') > 0) out.push({ id: roles.review, via: 'main' })
   return out
 }
 

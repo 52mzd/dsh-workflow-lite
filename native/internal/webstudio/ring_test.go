@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,34 @@ import (
 	"github.com/52mzd/dsh-workflow-lite/native/internal/ring"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 )
+
+func TestRingReportsActiveStageClient(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, entry := bindingProject(t)
+	bindingFile(t, filepath.Join(ws.path, ".specrune/workflow.md"), "#### 2.1 实现")
+	c := clientHarness(t)
+	w := c.window
+	w.ws, w.engine = ws, "codex"
+	w.host = &capture{}
+	w.run = &output{State: "waiting", Generation: entry.Generation, Steps: []runner.Result{{Host: "pi"}, {Host: "opencode"}, {Host: "dsh"}}}
+	for i, step := range w.run.Steps {
+		w.run.Index = i
+		var live struct{ Items []struct{ Hosts []string } }
+		var done bool
+		w.readRing([]byte(`{"route":"live"}`), func(v any, err error) {
+			raw, _ := json.Marshal(v)
+			if err != nil || json.Unmarshal(raw, &live) != nil {
+				t.Errorf("failed to read live ring: %v", err)
+			}
+			done = true
+		})
+		c.WaitUntil(3*time.Second, func() bool { return done })
+		if len(live.Items) != 1 || !slices.Equal(live.Items[0].Hosts, []string{step.Host}) {
+			t.Errorf("stage %d should show only %s, got %+v", i, step.Host, live)
+		}
+	}
+}
 
 func TestRingObservesOnlyCurrentlyBoundTemporaryTasks(t *testing.T) {
 	c := clientHarness(t)
@@ -33,13 +62,13 @@ func TestRingObservesOnlyCurrentlyBoundTemporaryTasks(t *testing.T) {
 	put("workflow.md", "#### 2.1 实现")
 	put("tasks/live/task.json", `{"title":"Visible"}`)
 	put("tasks/other/task.json", `{"title":"Idle"}`)
-	put(".runtime/sessions/codex_owner.json", `{"current_task":"live"}`)
 	put(".runtime/sessions/codex_idle.json", `{"current_task":"other"}`)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	log := filepath.Join(home, "sessions/owner.jsonl")
 	start := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"owner","cwd":%q}}
 {"type":"event_msg","timestamp":%q,"payload":{"type":"task_started","turn_id":"one"}}
-`, cwd, now)
+{"type":"event_msg","timestamp":%q,"payload":{"type":"item_completed","turn_id":"one","item":{"type":"CommandExecution","command":["/bin/zsh","-lc","specrune task current"],"cwd":%q,"status":"completed","exit_code":0}}}
+`, cwd, now, now, cwd)
 	bindingFile(t, log, start)
 	read := func(request string, expected bool) string {
 		t.Helper()
@@ -59,8 +88,27 @@ func TestRingObservesOnlyCurrentlyBoundTemporaryTasks(t *testing.T) {
 	}
 	var live struct {
 		Items []struct{ ID, Root, Title string }
+		Chats []struct {
+			ID, Name, Activity string
+			Hosts              []string
+		}
 	}
-	if json.Unmarshal([]byte(read(`{"route":"live"}`, true)), &live) != nil || len(live.Items) != 1 || live.Items[0].Title != "Visible" {
+	poll := func(tasks, chats int) {
+		t.Helper()
+		if json.Unmarshal([]byte(read(`{"route":"live"}`, true)), &live) != nil || len(live.Items) != tasks || len(live.Chats) != chats {
+			t.Fatal(live)
+		}
+	}
+	poll(0, 1)
+	chat := live.Chats[0]
+	if chat.Name != filepath.Base(project) || chat.Activity != "查询任务" || strings.Join(chat.Hosts, ",") != "codex" || chat.ID == "" {
+		t.Fatal(chat)
+	}
+	read(fmt.Sprintf(`{"route":"task","id":%q}`, chat.ID), false)
+	read(fmt.Sprintf(`{"route":"list","root":%q}`, chat.ID), false)
+	put(".runtime/sessions/codex_owner.json", `{"current_task":"live"}`)
+	poll(1, 0)
+	if live.Items[0].Title != "Visible" || live.Items[0].ID == chat.ID {
 		t.Fatal(live)
 	}
 	item := live.Items[0]
@@ -81,12 +129,16 @@ func TestRingObservesOnlyCurrentlyBoundTemporaryTasks(t *testing.T) {
 	}
 	put(".runtime/sessions/codex_owner.json", `{"current_task":"other"}`)
 	read(task, false)
+	put(".runtime/sessions/codex_owner.json", `{"current_task":null}`)
+	poll(0, 1)
+	if live.Chats[0].ID != chat.ID {
+		t.Fatal("unbinding changed the conversation row")
+	}
+	read(task, false)
 	put(".runtime/sessions/codex_owner.json", `{"current_task":"live"}`)
 	bindingFile(t, log, start+fmt.Sprintf(`{"type":"event_msg","timestamp":%q,"payload":{"type":"task_complete","turn_id":"one"}}`+"\n", now))
 	read(task, false)
-	if json.Unmarshal([]byte(read(`{"route":"live"}`, true)), &live) != nil || len(live.Items) != 0 {
-		t.Fatal(live)
-	}
+	poll(0, 0)
 }
 
 // A single managed report can span multiple clients and repeated reviews.
@@ -109,7 +161,7 @@ func checkRingManagedVisits(t *testing.T, h service) {
 	}
 	db := ring.New(h, projects.New(t.TempDir()))
 	reader := ringReader{}
-	scope := reader.scope(ws, launcherRegistry{}, t.TempDir(), "dsh")
+	scope := reader.scope(ws, launcherRegistry{}, t.TempDir())
 	query := func(raw string, out any) {
 		t.Helper()
 		v, err := db.Read(t.Context(), scope, []byte(raw))
@@ -148,6 +200,58 @@ func checkRingManagedVisits(t *testing.T, h service) {
 
 func TestRingManagedVisits(t *testing.T) {
 	checkRingManagedVisits(t, new(capture))
+}
+
+func TestRingTaskRefreshRejectsInFlightScopeChange(t *testing.T) {
+	c := clientHarness(t)
+	w := c.window
+	defer w.Close()
+	ws, _ := bindingProject(t)
+	bindingFile(t, filepath.Join(ws.path, ".specrune/workflow.md"), launcherGuide)
+	w.host = &capture{result: []byte(`{"steps":[{"id":"2.1"}],"canvas":{}}`)}
+	recent, _ := json.Marshal([]string{ws.path})
+	if err := w.cx.Storage().SetItem(recentKey, string(recent)); err != nil {
+		t.Fatal(err)
+	}
+	read := func(req string, revoke bool) []byte {
+		t.Helper()
+		var done bool
+		var result any
+		var failure error
+		w.readRing([]byte(req), func(v any, err error) { result, failure, done = v, err, true })
+		if revoke {
+			if err := w.cx.Storage().SetItem(recentKey, "[]"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c.WaitUntil(3*time.Second, func() bool { return done })
+		raw, err := json.Marshal(result)
+		if !done || failure != nil || err != nil {
+			t.Fatalf("read %s: done=%v failure=%v marshal=%v", req, done, failure, err)
+		}
+		return raw
+	}
+	first := func(req string) string {
+		t.Helper()
+		var rows []struct{ ID string }
+		if json.Unmarshal(read(req, false), &rows) != nil || len(rows) != 1 || rows[0].ID == "" {
+			t.Fatal("missing ring identity", rows)
+		}
+		return rows[0].ID
+	}
+	root := first(`{"route":"roots"}`)
+	id := first(fmt.Sprintf(`{"route":"list","root":%q}`, root))
+	req := fmt.Sprintf(`{"route":"task-refresh","id":%q}`, id)
+	var ready struct {
+		State string
+		Task  struct{ ID string }
+	}
+	if json.Unmarshal(read(req, false), &ready) != nil || ready.State != "ready" || ready.Task.ID != id {
+		t.Fatal(ready)
+	}
+	if got := string(read(req, true)); got != `{"state":"missing"}` {
+		t.Fatal("stale task reached the scene", got)
+	}
 }
 
 func TestRingRejectsResponseAfterRecentProjectRemoval(t *testing.T) {

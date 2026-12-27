@@ -6,8 +6,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -35,15 +33,14 @@ type Entry struct {
 	Archived   bool   `json:"archived"`
 	Updated    int64  `json:"updated"`
 	Generation string `json:"generation"`
-}
-
-// Feed supplies trusted observations to the local workflow service. No raw
-// session data goes to the WebView and no derived document is built here.
-type Feed struct {
-	mu      sync.Mutex
-	root    string
-	index   index
-	history *feedHistory
+	// Only the receipt status is public. Session, operation and run keys
+	// stay in the local observer and never enter the project list.
+	Receipt        string `json:"receipt,omitempty"`
+	ReceiptHost    string `json:"receiptHost,omitempty"`
+	ReceiptStep    string `json:"receiptStep,omitempty"`
+	ReceiptRound   int    `json:"receiptRound,omitempty"`
+	ReceiptSource  string `json:"-"` // Stable run identities for post-load revalidation.
+	ReceiptVersion string `json:"-"` // Visible facts may change within the same run.
 }
 
 // Keep the incremental evidence reader scoped to its workspace. A navigation
@@ -54,109 +51,11 @@ type feedHistory struct {
 	cache  map[feedKey]cachedObservation
 }
 
-func NewFeed() *Feed { return new(Feed) }
-
 type feedKey struct{ generation, binding string }
 type cachedObservation struct {
 	ref   string
 	input evidence.Evidence
 	data  json.RawMessage
-}
-
-type taskBinding struct {
-	index   int
-	binding Binding
-}
-
-type navigation struct {
-	root     string
-	entries  []Entry
-	tasks    []Task
-	bindings []taskBinding
-	count    map[string]int
-	history  *feedHistory
-}
-
-// Entries returns the same task identities, order and active binding as Read.
-// Polling this list never opens a client home or invalidates its event cache.
-func (f *Feed) Entries(folder string) ([]Entry, error) {
-	nav, err := f.navigation(folder)
-	return nav.entries, err
-}
-
-func (f *Feed) navigation(folder string) (navigation, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if folder == "" {
-		return navigation{entries: []Entry{}}, nil
-	}
-	root, err := filepath.EvalSymlinks(folder)
-	if err != nil || !filepath.IsAbs(root) {
-		return navigation{}, errors.New("工作区不可用，请重新选择文件夹")
-	}
-	if f.root != root {
-		f.root, f.index, f.history = root, index{}, nil
-	}
-	project, err := os.OpenRoot(root)
-	if err != nil {
-		return navigation{}, err
-	}
-	defer project.Close()
-	if !plain(project, ".specrune") {
-		f.index, f.history = index{}, nil
-		return navigation{entries: []Entry{}}, nil
-	}
-	spec, err := project.OpenRoot(".specrune")
-	if err != nil {
-		return navigation{}, err
-	}
-	defer spec.Close()
-	c := f.index.scan(spec, root)
-	f.index.prune()
-
-	entries := make([]Entry, len(c.Tasks))
-	byKey := make(map[string]int, len(c.Tasks))
-	count := map[string]int{}
-	for i, t := range c.Tasks {
-		entries[i] = Entry{ID: t.ID, Created: t.Created, Recreated: t.Recreated, Title: t.Title, Ref: ".specrune/tasks/" + t.ID,
-			Status: t.Status, Archived: t.Archived, Updated: t.Updated, Generation: t.Key}
-		byKey[t.Key] = i
-		count[filepath.Base(t.ID)]++
-	}
-	// Bindings are sorted by last_seen_at. The most recent valid binding
-	// chooses the initial task. A missing or stale pointer cannot claim it.
-	var bindings []taskBinding
-	active := false
-	for _, b := range c.Sessions {
-		i, ok := byKey[b.Task]
-		if !ok {
-			continue
-		}
-		t := c.Tasks[i]
-		if (t.Recreated || count[filepath.Base(t.ID)] > 1) && b.Bound > 0 && t.Birth >= b.Bound+1000 {
-			continue
-		}
-		if entries[i].Host == "" {
-			entries[i].Host = b.Host
-			entries[i].Active = !active
-			active = true
-		}
-		bindings = append(bindings, taskBinding{i, b})
-	}
-	if f.history == nil {
-		f.history = new(feedHistory)
-	}
-	return navigation{entries: entries, tasks: c.Tasks, bindings: bindings, count: count, history: f.history, root: root}, nil
-}
-
-// Read accepts only a workspace authorized by the Go desktop host. Its
-// results are immutable and can be used in several concurrent RPCs.
-func (f *Feed) Read(folder string) ([]Entry, []upstream.Session, error) {
-	nav, err := f.navigation(folder)
-	if err != nil || nav.history == nil {
-		return nav.entries, nil, err
-	}
-	return nav.read(context.Background(), true, nil)
 }
 
 // ReadLive reads the task belonging to an executing desktop job or one of
@@ -172,10 +71,58 @@ func (f *Feed) ReadLiveContext(ctx context.Context, folder, generation string, s
 	return f.readLive(ctx, folder, generation, sessions, nil, bound, nil)
 }
 
+// ReadLiveBoundContext never expands a temporary live preview to unrelated
+// history or other clients working in the same project.
+func (f *Feed) ReadLiveBoundContext(ctx context.Context, folder, generation string, sessions []string, bound func(Entry)) ([]Entry, []upstream.Session, error) {
+	if len(sessions) == 0 {
+		return nil, nil, nil
+	}
+	return f.readLive(ctx, folder, generation, sessions, sessions, bound, nil)
+}
+
 func (f *Feed) readLive(ctx context.Context, folder, generation string, sessions, only []string, bound func(Entry), versions map[string]evidence.LogVersion) ([]Entry, []upstream.Session, error) {
-	nav, err := f.navigation(folder)
+	var observe monitorObserver
+	if bound != nil {
+		observe = func(e Entry, owners []ObservedBinding, _ MonitorReceipts) bool {
+			if len(owners) == 0 {
+				return true
+			}
+			bound(e)
+			return true
+		}
+	}
+	return f.readSelected(ctx, folder, generation, sessions, only, observe, versions)
+}
+
+type monitorObserver func(Entry, []ObservedBinding, MonitorReceipts) bool
+
+// ReadMonitorContext exposes only the monitor's selected owners to its
+// private reader. A retry can reject a replacement run before loading logs.
+func (f *Feed) ReadMonitorContext(ctx context.Context, folder, generation string, sessions []string, restricted bool, bound monitorObserver) ([]Entry, []upstream.Session, error) {
+	var only []string
+	if restricted {
+		if len(sessions) == 0 {
+			return nil, nil, nil
+		}
+		only = sessions
+	}
+	return f.readSelected(ctx, folder, generation, sessions, only, bound, nil)
+}
+
+func (f *Feed) readSelected(ctx context.Context, folder, generation string, sessions, only []string, bound monitorObserver, versions map[string]evidence.LogVersion) ([]Entry, []upstream.Session, error) {
+	keys := slices.Clone(sessions)
+	if only != nil {
+		only = slices.Clone(only)
+		keys = only
+	}
+	nav, err := f.navigationContext(ctx, folder, only)
 	if err != nil {
 		return nil, nil, err
+	}
+	// Registered history and a managed generation can stand alone.
+	// Automatic selection and temporary previews require a live owner.
+	if generation == "" || only != nil {
+		nav.liveKeys = keys
 	}
 	selected := -1
 	if generation != "" {
@@ -183,7 +130,7 @@ func (f *Feed) readLive(ctx context.Context, folder, generation string, sessions
 	} else {
 		for _, b := range nav.bindings {
 			e := nav.entries[b.index]
-			if !e.Archived && e.Status != "completed" && slices.Contains(sessions, b.binding.Key) {
+			if !e.Archived && e.Status != "completed" && slices.Contains(keys, b.binding.Key) {
 				selected = b.index
 				break
 			}
@@ -193,23 +140,32 @@ func (f *Feed) readLive(ctx context.Context, folder, generation string, sessions
 		return nil, nil, nil
 	}
 	nav.tasks = nav.tasks[selected : selected+1]
+	nav.live = true
 	nav.entries = nav.entries[selected : selected+1]
 	active := nav.bindings[:0]
 	for _, b := range nav.bindings {
 		if b.index == selected && (only == nil || slices.Contains(only, b.binding.Key)) {
-			active = append(active, taskBinding{binding: b.binding})
+			b.index = 0
+			active = append(active, b)
 		}
 	}
 	nav.bindings = active
-	if only != nil && (len(active) == 0 || nav.entries[0].Archived || nav.entries[0].Status == "completed") {
+	if !nav.selectLiveHost(active) || only != nil && (nav.entries[0].Archived || nav.entries[0].Status == "completed") {
 		return nil, nil, nil
 	}
 	if bound != nil && !nav.entries[0].Archived && nav.entries[0].Status != "completed" && ctx.Err() == nil {
+		var owners []ObservedBinding
+		var receipts MonitorReceipts
 		for _, b := range active {
-			if slices.Contains(sessions, b.binding.Key) {
-				bound(nav.entries[0])
-				break
+			if b.receipt != nil {
+				receipts.add(b.receipt)
 			}
+			if slices.Contains(keys, b.binding.Key) {
+				owners = append(owners, b.observedBinding())
+			}
+		}
+		if (len(owners) > 0 || len(receipts.keys) > 0) && !bound(nav.entries[0], owners, receipts) {
+			return nil, nil, nil
 		}
 	}
 	return nav.read(ctx, only == nil, versions)
@@ -223,29 +179,31 @@ func (nav navigation) read(ctx context.Context, includeDetached bool, versions m
 		history.reader = evidence.New()
 	}
 	next := make(map[feedKey]cachedObservation)
-	hasDSH, hasProjection := map[string]bool{}, map[string]bool{}
+	hasProjection := map[string]bool{}
 	var sessions []upstream.Session
 	observe := func(i int, b Binding) error {
 		t, entry := nav.tasks[i], nav.entries[i]
 		duplicate := nav.count[filepath.Base(t.ID)] > 1
 		var cutoff int64
-		if t.Recreated || duplicate {
+		if t.Recreated || duplicate || b.Host == "pi" || b.Host == "opencode" {
 			cutoff = t.Birth
 		}
 		input := history.reader.ReadContext(ctx, evidence.Query{
 			Root: root, Dir: filepath.Join(root, entry.Ref), Ref: cmp.Or(b.Ref, entry.Ref),
 			Host: b.Host, Session: b.Session, Created: t.Created, Bound: b.Bound, ArchiveTitle: t.Title,
 			Birth: cutoff, Reused: duplicate || (t.Recreated && cutoff == 0),
+			MatchProjectionSession: true,
 		})
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if input.Projection != nil {
 			hasProjection[t.Key] = true
-			// A previous DSH owner can supply this task's history, but
-			// cannot set the current step for a different bound session.
-			if b.Session == "" && hasDSH[t.Key] {
-				input.Cursor = ""
+			// A projection with no matching binding is history. Clearing
+			// just its cursor would still let a late step timestamp end
+			// another session's live step.
+			if b.Session == "" {
+				input.Detached = true
 			}
 		}
 		if len(input.Events)+len(input.Steps) == 0 && input.Projection == nil {
@@ -270,15 +228,15 @@ func (nav navigation) read(ctx context.Context, includeDetached bool, versions m
 			}
 			sessions = append(sessions, upstream.Session{
 				ID: "external:" + cmp.Or(b.Key, t.Key), Cwd: root, Host: b.Host,
-				Task: filepath.Base(t.ID), Updated: max(input.Updated, b.Seen),
+				Task: filepath.Base(t.ID), Started: input.Started, Updated: max(input.Updated, b.Seen),
 				External: cached.data,
 			})
 		}
 		return nil
 	}
 	for _, match := range nav.bindings {
-		if match.binding.Host == "dsh" {
-			hasDSH[nav.tasks[match.index].Key] = true
+		if match.receipt != nil {
+			continue
 		}
 		if err := observe(match.index, match.binding); err != nil {
 			return nil, nil, err
@@ -294,7 +252,7 @@ func (nav navigation) read(ctx context.Context, includeDetached bool, versions m
 		}
 	}
 	history.cache = next
-	return nav.entries, sessions, nil
+	return nav.withReceipts(ctx, sessions)
 }
 
 func sameProjection(a, b *evidence.ProjectionHistory) bool {
@@ -314,6 +272,8 @@ type externalCall struct {
 }
 type externalStep struct {
 	ID       string `json:"id"`
+	Verdict  string `json:"verdict,omitempty"`
+	Order    int    `json:"order,omitempty"`
 	At       int64  `json:"at,omitempty"`
 	Via      string `json:"via,omitempty"`
 	Inferred bool   `json:"inferred,omitempty"`
@@ -323,15 +283,17 @@ type externalProjection struct {
 	SavedAt int64          `json:"savedAt,omitempty"`
 }
 type observation struct {
-	Projection *externalProjection `json:"projection,omitempty"`
-	Detached   bool                `json:"detached,omitempty"`
-	Scoped     bool                `json:"scoped"`
-	Generation string              `json:"generation"`
-	Ref        string              `json:"ref"`
-	Calls      []externalCall      `json:"calls,omitempty"`
-	Steps      []externalStep      `json:"steps,omitempty"`
-	Cursor     string              `json:"cursor,omitempty"`
-	CursorAt   int64               `json:"cursorAt,omitempty"`
+	Receipt       string              `json:"receipt,omitempty"`
+	ReceiptWindow string              `json:"receiptWindow,omitempty"`
+	Projection    *externalProjection `json:"projection,omitempty"`
+	Detached      bool                `json:"detached,omitempty"`
+	Scoped        bool                `json:"scoped"`
+	Generation    string              `json:"generation"`
+	Ref           string              `json:"ref"`
+	Calls         []externalCall      `json:"calls,omitempty"`
+	Steps         []externalStep      `json:"steps,omitempty"`
+	Cursor        string              `json:"cursor,omitempty"`
+	CursorAt      int64               `json:"cursorAt,omitempty"`
 }
 
 // Preserve the categories needed by signals.ts without forwarding names of

@@ -4,11 +4,13 @@ package webstudio
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 )
@@ -18,20 +20,30 @@ const launcherInterval = 1200 * time.Millisecond
 // Discovery may read the active task. Only explicit additions grant access
 // through the main window or persist a project in the registry.
 type launcherRegistry struct {
-	roots               []string
-	registeredOnly      bool
-	runRoot, generation string
+	roots                        []string
+	registeredOnly               bool
+	runRoot, generation, runHost string
+	receipts                     receiptObserver
 }
 
 type launcherTarget struct {
 	root, host, generation string
 	sessions               []string
+	turns                  evidence.NativeTurns
 	temporary              bool
+	activity               string
+	activityAt             int64
+	receipts               follow.ReceiptSource
 }
 
 func (t launcherTarget) same(other launcherTarget) bool {
+	return t.activity == other.activity && t.sameSource(other)
+}
+
+func (t launcherTarget) sameSource(other launcherTarget) bool {
 	return t.root == other.root && t.host == other.host && t.generation == other.generation &&
-		t.temporary == other.temporary && slices.Equal(t.sessions, other.sessions)
+		t.temporary == other.temporary && slices.Equal(t.sessions, other.sessions) &&
+		maps.EqualFunc(t.turns, other.turns, (*evidence.NativeTurn).Same)
 }
 
 func combinedHost(a, b string) string {
@@ -41,10 +53,13 @@ func combinedHost(a, b string) string {
 	if b == "" || a == b {
 		return a
 	}
-	return "both"
+	if (a == "both" || a == "codex" || a == "dsh") && (b == "both" || b == "codex" || b == "dsh") {
+		return "both"
+	}
+	return "multiple"
 }
 
-// Both SpecRune hosts look up the nearest .specrune, including across
+// SpecRune hosts look up the nearest .specrune, including across
 // nested Git checkouts. ReadLive still requires this exact session key.
 func launcherRoot(cwd string, registered map[string]bool) string {
 	fallback := ""
@@ -62,7 +77,9 @@ func launcherRoot(cwd string, registered map[string]bool) string {
 	return cwd
 }
 
-func activeTargets(reg launcherRegistry, activity []evidence.Activity) []launcherTarget {
+// Native Pi and OpenCode turns may introduce a root in receiptRoots.
+// Only the per-root results of ReceiptActivity can select their sessions.
+func activeTargets(reg launcherRegistry, chats []evidence.Activity, verified ...[]evidence.Activity) []launcherTarget {
 	registered := make(map[string]bool, len(reg.roots))
 	var order, extra []string
 	for _, path := range reg.roots {
@@ -76,13 +93,10 @@ func activeTargets(reg launcherRegistry, activity []evidence.Activity) []launche
 	if registered[reg.runRoot] && reg.generation != "" {
 		targets[reg.runRoot] = &launcherTarget{root: reg.runRoot, generation: reg.generation}
 	}
-	for _, a := range activity {
-		if !filepath.IsAbs(a.Cwd) || (a.Host != "dsh" && a.Host != "codex") {
-			continue
-		}
-		root := launcherRoot(filepath.Clean(a.Cwd), registered)
-		if reg.registeredOnly && !registered[root] {
-			continue
+	add := func(root string, a evidence.Activity) {
+		key, err := follow.ObservedKey(a.Host, a.Session)
+		if err != nil || !filepath.IsAbs(root) || reg.registeredOnly && !registered[root] {
+			return
 		}
 		t := targets[root]
 		if t == nil {
@@ -93,8 +107,33 @@ func activeTargets(reg launcherRegistry, activity []evidence.Activity) []launche
 			}
 		}
 		t.host = combinedHost(t.host, a.Host)
-		if key, err := follow.SessionKey(a.Host, a.Session); err == nil {
-			t.sessions = append(t.sessions, key)
+		t.sessions = append(t.sessions, key)
+		// Other conversation events must not change the displayed
+		// operation or claim a binding in this folder.
+		if a.SpecRune != "" && (a.SpecRuneAt > t.activityAt || a.SpecRuneAt == t.activityAt && a.SpecRune > t.activity) {
+			t.activity, t.activityAt = a.SpecRune, a.SpecRuneAt
+		}
+	}
+	turns := make(map[string]evidence.NativeTurns)
+	for _, chat := range chats {
+		if !independentChat(chat) {
+			continue
+		}
+		root := launcherRoot(filepath.Clean(chat.Cwd), registered)
+		if chat.Turn != nil {
+			if turns[root] == nil {
+				turns[root] = make(evidence.NativeTurns)
+			}
+			key, _ := follow.ObservedKey(chat.Host, chat.Session)
+			turns[root][key] = chat.Turn
+		}
+		if client.Lookup(chat.Host).Workflow {
+			add(root, chat)
+		}
+	}
+	for _, rows := range verified {
+		for _, a := range rows {
+			add(a.Cwd, a)
 		}
 	}
 	// File writes don't move the selected row or restart existing readers.
@@ -104,6 +143,8 @@ func activeTargets(reg launcherRegistry, activity []evidence.Activity) []launche
 		if t := targets[root]; t != nil {
 			slices.Sort(t.sessions)
 			t.sessions = slices.Compact(t.sessions)
+			t.receipts = reg.receipts
+			t.turns = turns[root]
 			out = append(out, *t)
 		}
 	}
@@ -130,6 +171,30 @@ func watchActiveLauncher(ctx context.Context, p paths, host service, changes <-c
 		defer timer.Stop()
 		var chats []evidence.Activity
 		var last []launcherTarget
+		var discovery receiptDiscovery
+		defer discovery.release(nil)
+		send := func(current []launcherTarget) {
+			if last != nil && slices.EqualFunc(last, current, launcherTarget.same) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+			case targets <- current:
+				last = current
+			}
+		}
+		start := func() {
+			roots := reg.receiptRoots(chats)
+			// Release temporary readers as soon as their independent
+			// activity ends, before waiting for other projects' CLIs.
+			if len(last) != 0 {
+				send(slices.DeleteFunc(slices.Clone(last), func(t launcherTarget) bool {
+					return t.temporary == slices.Contains(reg.roots, t.root) ||
+						t.temporary && (reg.registeredOnly || reg.receipts != nil && !roots[t.root])
+				}))
+			}
+			discovery.start(ctx, reg, chats, roots)
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -138,20 +203,15 @@ func watchActiveLauncher(ctx context.Context, p paths, host service, changes <-c
 				if !ok {
 					return
 				}
+				timer.Stop()
 				reg = next
+				start()
 			case <-timer.C:
-				chats = reader.Scan(ctx, time.Now())
+				chats = reader.ScanTurns(ctx, time.Now())
+				start()
+			case current := <-discovery.done:
+				send(current)
 				timer.Reset(launcherInterval)
-			}
-			current := activeTargets(reg, chats)
-			if last != nil && slices.EqualFunc(last, current, launcherTarget.same) {
-				continue
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case targets <- current:
-				last = current
 			}
 		}
 	}()

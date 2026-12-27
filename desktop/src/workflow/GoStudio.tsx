@@ -5,6 +5,7 @@ import { folderName } from '../../../src/client/model/hostPath'
 import { shareSame } from '../../../src/client/model/samePlain'
 import { errorMessage } from '../../../src/client/rpc'
 import { useClose } from '../close'
+import { isReceiptHost } from '../clientHosts'
 import type { Host } from '../model'
 import type { RelayPlan } from './studio/specRuneRelay'
 import type { WorkflowEntry } from '../../../src/shared/types'
@@ -24,9 +25,16 @@ import { Projects } from './studio/Projects'
 import { Tasks } from './studio/Tasks'
 import { Clients } from './studio/Clients'
 import { Records } from './studio/Records'
+import { pollWorkbench } from './studio/workbenchPoll'
 import {
+  autoTask,
+  canvasObservation,
+  followAction,
+  followedTask,
+  previewTask,
   location,
   currentLink,
+  type FollowSelection,
   type TaskRow,
   type Workbench,
   type Page,
@@ -52,13 +60,12 @@ type Destination = {
   path: string
   page: 'projects' | 'tasks' | 'studio'
   id?: string
-  launcher?: { target: LauncherTarget; mode: 'browse' | 'manage' }
+  launcher?: { target: LauncherTarget; mode: 'browse' | 'manage' | 'sessions' }
 }
 type Sheet =
   | { kind: 'hosting' | 'guide' }
   | { kind: 'setup'; path?: string }
   | ({ kind: 'manage' } & ManagedSelection)
-type FollowSelection = Source & Pick<TaskRow, 'generation' | 'updated'>
 
 const empty = { workflow: null, instance: null, readOnly: false }
 
@@ -75,7 +82,9 @@ function App() {
   const dispatch = useRef<SceneBridge['dispatch']['current']>(null)
   const editor = useRef<EditorActions | null>(null)
   const [message, notify] = useState('')
+  const [connectionError, setConnectionError] = useState('')
   const [state, update] = useState<Workbench>()
+  const [fresh, setFresh] = useState(false)
   const serial = useRef(0)
   const destination = useRef<Destination | undefined>(undefined)
   const lastRun = useRef<Workbench['run']>(undefined)
@@ -88,29 +97,28 @@ function App() {
     })
     if (cached) next.run = known
     next.tasks ??= []
-    if (serial.current === ticket) {
+    if (serial.current === ticket && !document.hidden) {
       lastRun.current = next.run
       update((previous) => shareSame(previous, next))
+      setFresh(true)
+      setConnectionError('')
     }
     return next
   }, [])
   useEffect(() => {
-    let done = false
-    let timer = 0
-    const poll = async () => {
-      if (document.visibilityState !== 'hidden') {
-        try {
-          await readWorkbench()
-        } catch (error) {
-          if (!done) notify(errorMessage(error))
-        }
-      }
-      if (!done) timer = window.setTimeout(poll, 1200)
-    }
-    void poll()
+    const stop = pollWorkbench(
+      readWorkbench,
+      () => {
+        serial.current++
+        setFresh(false)
+      },
+      (error) => {
+        setFresh(false)
+        setConnectionError('连接中断，正在重试。' + errorMessage(error))
+      },
+    )
     return () => {
-      done = true
-      clearTimeout(timer)
+      stop()
       serial.current++
     }
   }, [readWorkbench])
@@ -128,6 +136,7 @@ function App() {
           key={state.root}
           {...{
             state,
+            fresh,
             editor,
             notify,
             readWorkbench,
@@ -141,10 +150,13 @@ function App() {
       ) : (
         <div className={css.loading}>正在打开工作流…</div>
       )}
-      {message && (
+      {(message || connectionError) && (
         <div className={css.message} role="alert">
-          {message}
-          <button aria-label="关闭提示" onClick={() => notify('')}>
+          {message || connectionError}
+          <button
+            aria-label="关闭提示"
+            onClick={() => (message ? notify('') : setConnectionError(''))}
+          >
             <X size={15} />
           </button>
         </div>
@@ -155,6 +167,7 @@ function App() {
 
 interface Props extends SceneBridge {
   state: Workbench
+  fresh: boolean
   destination: React.RefObject<Destination | undefined>
   editor: React.RefObject<EditorActions | null>
   notify(text: string): void
@@ -163,6 +176,7 @@ interface Props extends SceneBridge {
 
 function Workspace({
   state,
+  fresh,
   editor,
   notify,
   readWorkbench,
@@ -176,7 +190,11 @@ function Workspace({
     await readWorkbench()
   }, [readWorkbench])
   const { root, host, tasks, run } = state
-  const active = tasks.find((task) => task.active)
+  const active = fresh ? autoTask(tasks) : undefined
+  const latest = useRef(tasks)
+  useLayoutEffect(() => {
+    latest.current = tasks
+  }, [tasks])
   const [view, setView] = useState<EditorLocation>(empty)
   const [source, select] = useState<FollowSelection>()
   const [busy, setBusy] = useState(false)
@@ -221,9 +239,32 @@ function Workspace({
 
   const previous = useRef<string | undefined>(undefined)
   const previousRun = useRef<string | null>(null)
+  // An instance can cover a receipt graph while other runs take over the
+  // selection. Returning to the same template can reuse its mounted document.
+  const coveredGraph = useRef<FollowSelection | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (
+      !view.instance &&
+      view.view !== 'definition' &&
+      source?.confirmed &&
+      source.key === view.sourceKey
+    )
+      coveredGraph.current = source.confirmed.receiptRevision === undefined ? undefined : source
+  }, [source, view])
   // Returning to a run's own workflow keeps the source key. Cancel the
   // pending follow even before the editor finishes loading that workflow.
   const manualPick = useRef(0)
+  useLayoutEffect(() => {
+    if (!fresh) {
+      manualPick.current++
+      select((picked) =>
+        picked &&
+        (picked.confirmed?.receiptRevision !== undefined || isReceiptHost(picked.confirmed?.host))
+          ? { ...picked, confirmed: null }
+          : picked,
+      )
+    }
+  }, [fresh])
   useLayoutEffect(
     () => () => {
       manualPick.current++
@@ -239,8 +280,18 @@ function Workspace({
     if (!next.instance && !next.readOnly && next.workflow) previous.current = next.workflow
     // WorkflowView loses the source of a vanished run on its next list refresh.
     // Keep our selection in that case. A different run or template is a user pick.
-    if (!next.instance || next.instance !== previousRun.current || next.sourceKey)
-      select((picked) => (picked?.key === next.sourceKey ? picked : undefined))
+    if (!next.instance || next.instance !== previousRun.current || next.sourceKey) {
+      const covered = previousRun.current && !next.instance ? coveredGraph.current : undefined
+      select((picked) => {
+        if (!picked || picked.key !== next.sourceKey) return
+        if (
+          covered?.key === picked.key &&
+          covered.confirmed?.receiptRevision !== picked.confirmed?.receiptRevision
+        )
+          return { ...picked, confirmed: null }
+        return picked
+      })
+    }
     previousRun.current = next.instance
   }, [])
   const report = useCallback((error: unknown) => notify(errorMessage(error)), [notify])
@@ -336,14 +387,27 @@ function Workspace({
   const openTask = useCallback(
     (
       request: TaskRow | LauncherTarget,
-      mode: Source['mode'] | 'manage',
+      mode: Source['mode'] | 'manage' | 'sessions',
       prior?: FollowSelection,
     ) => {
       if ('path' in request) manualPick.current++
       const ticket = manualPick.current
-      const current = () => !!editor.current && manualPick.current === ticket
+      let row: TaskRow | undefined
+      const current = () => {
+        if (!editor.current || document.hidden || manualPick.current !== ticket) return false
+        if (!row) return true
+        const target = prior
+          ? followedTask(latest.current, prior, view.view)
+          : (mode === 'auto' && autoTask(latest.current)) ||
+            latest.current.find((task) => task.generation === request.generation)
+        return (
+          target?.generation === row.generation &&
+          target.ref === row.ref &&
+          target.receiptRevision === row.receiptRevision &&
+          (mode === 'browse' || target.host === row.host)
+        )
+      }
       return navigate(async (canvas) => {
-        let row: TaskRow | undefined
         if ('path' in request) {
           const snapshot = await readWorkbench()
           if (!current()) return
@@ -355,30 +419,45 @@ function Workspace({
             return
           }
         } else row = request
+        if (mode === 'sessions') {
+          pickSessionTask(row)
+          display('sessions')
+          return
+        }
         if (mode === 'manage') {
           if (!canManage(row)) throw Error('只能托管进行中的 SpecRune 任务。')
           showSheet({ kind: 'manage', task: row })
           return
         }
-        const { ref, generation, updated, archived } = row
-        const target = taskSource(await canvas.workflows(), root, ref)
+        const { ref, generation, updated } = row
+        const target = taskSource(await canvas.workflows(), root, ref, generation)
         if (!current()) return
         // The native directory scan and graph/list are separate snapshots.
         // Do not associate the previous run with a replacement directory.
         if (prior && prior.generation !== generation && prior.key === target.key) return
-        // An archived graph can predate per-step timestamps. Opening the
-        // run inspector would label untimed historical cards as pending work.
-        if (archived || mode === 'browse') {
-          if (prior?.key === target.key && prior.name === target.name && !view.instance) {
-            await canvas.refreshProgress(target.key)
-          } else await canvas.openTemplate(target.name, target.key, 'progress')
-        } else await showProgress(canvas, root, target, current, true)
-        if (!current()) return
-        select({ ...target, generation, updated, mode })
+        if (
+          prior &&
+          prior.generation === generation &&
+          prior.ref === ref &&
+          prior.key !== target.key
+        )
+          return
+        const preview = previewTask(row, mode, prior ?? source)
+        let opened: boolean
+        if (prior && view.view === 'definition' && target.hasDefinition)
+          opened = await canvas.openTemplate(target.name, target.key, 'definition', current)
+        else if (preview) {
+          if (prior?.key === target.key && prior.name === target.name && !view.instance)
+            opened = await canvas.refreshProgress(target.key, current)
+          else opened = await canvas.openTemplate(target.name, target.key, 'progress', current)
+        } else opened = await showProgress(canvas, root, target, current, true)
+        if (!opened || !current()) return
+        if (preview) coveredGraph.current = undefined
+        select({ ...target, generation, updated, mode, confirmed: row })
         display('studio')
       })
     },
-    [navigate, root, editor, view.instance, readWorkbench, notify],
+    [navigate, root, editor, view.instance, view.view, source, readWorkbench, notify],
   )
   // The destination editor owns its own save barrier and navigation lock.
   // Wait until its imperative actions are mounted before opening the graph.
@@ -389,7 +468,7 @@ function Workspace({
     void openTask(target.target, target.mode)
   }, [openTask])
   function follow(ref: string, auto: boolean) {
-    const row = tasks.find((task) => task.ref === ref)
+    const row = fresh && (auto ? active : tasks.find((task) => task.ref === ref))
     if (row) void openTask(row, auto ? 'auto' : 'browse')
     else notify('该任务已变更，请重新选择。')
   }
@@ -398,66 +477,73 @@ function Workspace({
   // was picked from Workflow Lite's own menu. Never navigate by title.
   useEffect(() => {
     const key = view.sourceKey
-    if (!key || busy || source || !editor.current) return
+    if (!key || !fresh || busy || source || !editor.current) return
     let disposed = false
-    void editor.current
-      .workflows()
-      .then((entries) => {
+    let timer = 0
+    const restore = async () => {
+      if (disposed || !editor.current || document.hidden) return
+      try {
+        const entries = await editor.current.workflows()
+        if (disposed) return
         const row = entries.find((entry) => entry.sourceKey === key && entry.workspace === root)
         const task = tasks.find((entry) => entry.ref === row?.sourceRef)
-        if (!disposed && row && task) {
-          const { ref, generation, updated } = task
-          select({ ...taskSource([row], root, ref), generation, updated, mode: 'browse' })
-        }
-      })
-      .catch((error) => {
-        if (!disposed) report(error)
-      })
+        if (!row || !task) return
+        const { ref, generation, updated } = task
+        select({
+          ...taskSource([row], root, ref, generation),
+          generation,
+          updated,
+          mode: 'browse',
+          confirmed: view.instance && task.receiptRevision === undefined ? task : null,
+        })
+      } catch (error) {
+        if (disposed) return
+        report(error)
+        timer = window.setTimeout(restore, 2400)
+      }
+    }
+    void restore()
     return () => {
       disposed = true
+      clearTimeout(timer)
     }
-  }, [busy, source, view.sourceKey, editor, root, tasks, report])
+  }, [fresh, busy, source, view.sourceKey, view.instance, editor, root, tasks, report])
 
   // A pinned task can move into the archive. Only automatic following may
   // switch to a different directory, even when it reuses the same task ref.
-  const watched =
-    source?.mode === 'auto' && active
-      ? active
-      : tasks.find((task) => task.generation === source?.generation)
+  const watched = fresh ? followedTask(tasks, source, view.view) : undefined
   useEffect(() => {
-    if (
-      page !== 'studio' ||
-      busy ||
-      !source ||
-      !watched ||
-      (view.sourceKey && source.key !== view.sourceKey) ||
-      view.view === 'definition'
-    )
-      return
+    if (page !== 'studio' || busy || !source || !watched) return
+    const action = followAction(source, watched, view)
+    if (!action) return
     let disposed = false
     let timer = 0
-    // WorkflowView polls live instances itself. Re-resolve the source only
-    // on an identity change, a lost instance or a changed task preview.
-    const reopen =
-      watched.generation !== source.generation ||
-      watched.ref !== source.ref ||
-      (view.instance ? !view.sourceKey : watched.updated !== source.updated)
-    if (!reopen && (view.instance || watched.archived)) return
     const ticket = manualPick.current
-    const current = () => !disposed && !locked.current && ticket === manualPick.current
+    const current = () =>
+      !disposed &&
+      !document.hidden &&
+      !locked.current &&
+      ticket === manualPick.current &&
+      followedTask(latest.current, source, view.view) === watched
     const check = async () => {
       if (current() && document.visibilityState !== 'hidden' && editor.current) {
         try {
-          if (reopen) await openTask(watched, source.mode, source)
-          else if (source.mode === 'browse') await editor.current.refreshProgress(source.key)
-          else await showProgress(editor.current, root, source, current, false)
+          if (action === 'resolve') await openTask(watched, source.mode, source)
+          else if (action === 'refresh') {
+            const confirmed = await editor.current.refreshProgress(source.key, current)
+            if (confirmed && current() && source.confirmed !== watched)
+              select((picked) => (picked === source ? { ...picked, confirmed: watched } : picked))
+          } else await showProgress(editor.current, root, source, current, false)
         } catch (error) {
           if (!disposed) report(error)
         }
       }
       if (!disposed) timer = window.setTimeout(check, 2400)
     }
-    timer = window.setTimeout(check, reopen ? 500 : 2400)
+    // A receipt can change without touching task.json. Refresh the mounted
+    // graph on a changed snapshot and retain the slower fallback for idle data.
+    const changed = action === 'refresh' && source.confirmed !== watched
+    timer = window.setTimeout(check, action === 'resolve' ? 500 : changed ? 0 : 2400)
     return () => {
       disposed = true
       clearTimeout(timer)
@@ -587,11 +673,17 @@ function Workspace({
         else if (running) openRun()
         else showSheet({ kind: 'manage' })
         break
+      case 'launcher-sessions':
       case 'launcher-manage':
       case 'launcher-open': {
-        const mode = action === 'launcher-manage' ? 'manage' : 'browse'
+        const mode =
+          action === 'launcher-manage'
+            ? 'manage'
+            : action === 'launcher-sessions'
+              ? 'sessions'
+              : 'browse'
         const target = launcherTarget(value)
-        if (!target || (mode === 'manage' && !target.ref))
+        if (!target || (mode !== 'browse' && !target.ref))
           notify('启动器中的项目或任务信息无效，请重新选择。')
         else if (target.path === root) void openTask(target, mode)
         else
@@ -647,12 +739,16 @@ function Workspace({
         break
       case 'definition':
         if (source?.hasDefinition)
-          void navigate((canvas) => canvas.openTemplate(source.name, source.key, 'definition'))
+          void navigate(async (canvas) => {
+            await canvas.openTemplate(source.name, source.key, 'definition')
+          })
         break
-      case 'progress':
-        if (source && watched) void openTask(watched, source.mode === 'auto' ? 'auto' : 'follow')
+      case 'progress': {
+        const row = fresh && followedTask(tasks, source)
+        if (source && row) void openTask(row, source.mode === 'auto' ? 'auto' : 'follow')
         else notify('该任务已变更，请重新选择。')
         break
+      }
     }
   }
   useLayoutEffect(() => {
@@ -667,12 +763,14 @@ function Workspace({
   useLayoutEffect(() => onStudioAction(performAction))
 
   const rootName = root ? folderName(root) : ''
+  const { unavailable, followSource, receipt } = canvasObservation(tasks, source, view, fresh)
   const info = location(page, view, source, linked, rootName)
+  const note = page === 'studio' && (receipt || (fresh && info.auto && !active && '等待客户端活动'))
   const tools = studioTools({ ...info, root, running, waiting })
   const panel = {
     page,
     rootName,
-    title: info.title,
+    title: note ? info.title + ' · ' + note : info.title,
     host,
     tools,
     busy,
@@ -682,6 +780,7 @@ function Workspace({
   useLayoutEffect(() => {
     void invoke('studio_chrome', {
       ...info,
+      subtitle: note ? info.subtitle + ' · ' + note : info.subtitle,
       ring,
       tools,
       root,
@@ -703,13 +802,14 @@ function Workspace({
     waiting,
     view,
     source,
+    note,
     linked,
     active?.title,
     recent,
     templates,
     report,
   ])
-  const visible = page === 'studio'
+  const visible = page === 'studio' && !unavailable
   return (
     <>
       {ring && menu && <RingMenu {...panel} dismiss={() => openMenu(false)} />}
@@ -725,6 +825,15 @@ function Workspace({
         />
       )}
       <RingConsole enabled={ring} {...panel}>
+        {page === 'studio' && unavailable && (
+          <div className={css.loading} role="status">
+            {!fresh
+              ? '正在重新核实任务…'
+              : watched
+                ? '正在重新核实任务进度…'
+                : '原任务已移除或变更，请在「SpecRune 任务」中重新选择。'}
+          </div>
+        )}
         <div
           className={css.editor}
           hidden={!visible}
@@ -734,6 +843,7 @@ function Workspace({
         >
           <Studio
             active={visible}
+            followSource={followSource}
             root={root}
             host={host}
             runs={runs}
@@ -758,6 +868,7 @@ function Workspace({
           <Tasks
             root={root}
             tasks={tasks}
+            fresh={fresh}
             initialId={initialId}
             changed={refresh}
             linked={linked}

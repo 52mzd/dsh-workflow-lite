@@ -81,7 +81,7 @@ func TestDSHBatchRequiresOneConfirmedShellCall(t *testing.T) {
 
 func TestDSHConfirmsCallsInRequestOrder(t *testing.T) {
 	q := workspace(t, "dsh", "session-test")
-	file := filepath.Join(os.Getenv("DSH_HOME"), "sessions", projectKey(q.Root), q.Session, "session.v4.jsonl.zstd")
+	file := filepath.Join(os.Getenv("DSH_HOME"), "sessions", DSHProjectKey(q.Root), q.Session, "session.v4.jsonl.zstd")
 	w, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		t.Fatal(err)

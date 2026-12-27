@@ -2,13 +2,16 @@ import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import { EmbeddedViewContext, type EmbeddedView } from '../../../../../src/client/app/embeddedView'
 import type { T } from '../../../../../src/client/i18n'
+import { initialState } from '../../../../../src/client/model/editor'
 import { showLayout, type ShowView } from '../../../../../src/client/model/showLayout'
 import type { RunDecor } from '../../../../../src/client/ui/canvas/Canvas'
 import { buildEdges } from '../../../../../src/client/ui/canvas/flow/buildEdges'
 import { buildRoutes } from '../../../../../src/client/ui/canvas/flow/buildRoutes'
 import { buildTexts } from '../../../../../src/client/ui/canvas/flow/buildTexts'
 import { FlowStreaks } from '../../../../../src/client/ui/faces/FlowStreaks'
+import { TopBar, type TopBarProps } from '../../../../../src/client/ui/shell/TopBar'
 import { ShowScene } from '../../../../../src/client/ui/show/ShowScene'
 import { analyzeGraph } from '../../../../../src/shared/graph'
 import { type MonitorDiagram, monitorProjection } from './monitorProjection'
@@ -17,6 +20,9 @@ import { projection, type Snapshot } from './projection'
 // Record the actual paths passed to the animation layer without a browser clock.
 vi.mock('../../../../../src/client/ui/faces/FlowStreaks', () => ({
   FlowStreaks: vi.fn(() => null),
+}))
+vi.mock('../../../../../src/client/ui/shell/WorkflowSwitcher', () => ({
+  WorkflowSwitcher: () => null,
 }))
 
 const frame: MonitorDiagram = {
@@ -40,6 +46,56 @@ const frame: MonitorDiagram = {
 
 const t: T = (key) => key
 const noop = () => {}
+
+it('omits launch and session controls only from an observer toolbar', () => {
+  // The switcher is mocked. Type the real state and controls used in this
+  // render without constructing an editor, a session or a running instance.
+  type ToolbarFixture = Pick<TopBarProps, 't' | 'runId'> & {
+    wf: Pick<TopBarProps['wf'], 'state'>
+    canvas: Pick<TopBarProps['canvas'], 'mode' | 'pick'>
+    launch: Pick<TopBarProps['launch'], 'blocked' | 'follow'>
+  }
+  const props: ToolbarFixture = {
+    t,
+    runId: null,
+    wf: {
+      state: {
+        ...initialState,
+        phase: 'ready',
+        name: 'SpecRune',
+        readOnly: true,
+        sourceKey: 'now',
+      },
+    },
+    canvas: { mode: 'edit', pick: { types: [], desc: false, split: true } },
+    launch: {
+      blocked: 'launch.followOnly',
+      follow: { running: true, onPause: noop, onResume: noop },
+    },
+  }
+  const render = (followSource?: string | null, bar = props) =>
+    renderToStaticMarkup(
+      createElement(
+        EmbeddedViewContext.Provider,
+        { value: { followSource } as EmbeddedView },
+        createElement(TopBar, bar as TopBarProps),
+      ),
+    )
+  expect(render(null)).toContain('wl-canvas-mode-edit')
+  for (const scope of [null, 'previous'])
+    expect(render(scope)).not.toMatch(
+      /wl-launch|wl-follow-controls|wl-follow-pause|wl-follow-resume/,
+    )
+  expect(render('now')).toContain('wl-follow-controls')
+  const unknown = {
+    ...props,
+    launch: { ...props.launch, follow: { onPause: noop, onResume: noop } },
+  }
+  expect(render('now', unknown)).not.toContain('wl-follow-controls')
+  expect(render(undefined, unknown)).toContain('wl-follow-controls')
+  expect(render()).toContain('wl-follow-controls')
+})
+
 function editingEdges(doc: Snapshot['document'], run: RunDecor, hoverEdge: string | null) {
   const edges = buildEdges({
     doc,
@@ -185,6 +241,41 @@ it('adapts the viewport without inventing a connection between neighboring steps
   expect(graph.document.nodes.map((n) => n.position.x)).toEqual([80, 80, 80, 80])
 })
 
+it('keeps a second review round read-only and clears live activity when it ends', async () => {
+  const task = { id: 'monitor', root: 'local', revision: '3', updated: 0, title: 'SpecRune' }
+  const read = vi.fn()
+  const view = projection(task, monitorProjection(frame, 980), read)
+  const args = { name: 'SpecRune', sourceKey: task.id }
+  const active = await view.rpc.call('graph/load', args)
+  expect(active.progress?.nodes['2.2']).toMatchObject({ round: 2, status: 'running' })
+  const done = monitorProjection(
+    {
+      ...frame,
+      rev: 4,
+      current: -1,
+      nodes: frame.nodes.map((node) =>
+        node.status === 'running' ? { ...node, status: 'done' } : node,
+      ),
+    },
+    980,
+  )
+  view.update({ ...task, revision: '4' }, done)
+  const ended = await view.rpc.call('graph/load', args)
+  expect(ended).toMatchObject({ readonly: true, hash: '4', view: 'progress' })
+  expect(ended.progress?.nodes['2.2']).toEqual({ status: 'done', round: 2, incoming: null })
+  expect(showingEdges(done.document, decorate(done.progress), null)).toEqual([])
+  expect(await view.rpc.call('run/list', {})).toEqual({ instances: [] })
+  await expect(view.rpc.call('run/load', { id: task.id })).rejects.toThrow('仅供查看')
+  await expect(
+    view.rpc.call('run/start', { session: task.id, workflow: args.name }),
+  ).rejects.toThrow('仅供查看')
+  for (const action of ['pause', 'resume'] as const)
+    await expect(view.rpc.call('follow/control', { workflow: args.name, action })).rejects.toThrow(
+      '仅供查看',
+    )
+  expect(read).not.toHaveBeenCalled()
+})
+
 it('keeps offscreen steps and their actual edges in a large read-only document', () => {
   const nodes = [
     ...frame.nodes,
@@ -204,7 +295,8 @@ it('keeps offscreen steps and their actual edges in a large read-only document',
 })
 
 it('applies pause before the first render and on live updates, ignoring stale frames', async () => {
-  const page = new EventTarget()
+  const postMessage = vi.fn()
+  const page = Object.assign(new EventTarget(), { nsgo: { postMessage } })
   const holder = { dataset: { paused: '' } }
   const render = vi.fn(() => holder.dataset.paused)
   vi.stubGlobal('window', page)
@@ -222,6 +314,16 @@ it('applies pause before the first render and on live updates, ignoring stale fr
     send(2, false)
     expect(render.mock.results.map((r) => r.value)).toEqual(['true', 'false', 'true'])
     expect(holder.dataset.paused).toBe('true')
+    const escape = () =>
+      Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' })
+    const handled = escape()
+    handled.preventDefault()
+    page.dispatchEvent(handled)
+    page.dispatchEvent(escape())
+    expect(postMessage.mock.calls.map(([value]) => JSON.parse(value))).toEqual([
+      { type: 'ready' },
+      { type: 'exit' },
+    ])
   } finally {
     vi.doUnmock('./index')
     vi.unstubAllGlobals()

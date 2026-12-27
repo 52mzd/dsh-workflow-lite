@@ -11,14 +11,18 @@ import { fileURLToPath } from 'node:url'
 import { activeRepoFile, uiStateFile } from './vendor/state-dir.mjs'
 import {
   findWorktree,
+  hostDiagnostic,
   inspectAdditionalHosts,
   installGlobalSkills,
-  runGlobalCodex,
+  runHost,
   stopChildren,
   subprocess,
 } from './subprocess.mjs'
 
 const requests = new AsyncLocalStorage()
+const additionalHosts = ['opencode', 'pi']
+const hostNames = new Set(['codex', ...additionalHosts])
+const projectPlatforms = new Set([...hostNames, 'dsh'])
 const vendor = new URL('./vendor/panel/lib/index.js', import.meta.url)
 const metadata = ['package.json', '.cli-version-stamp'].map((name) =>
   fileURLToPath(new URL('../../' + name, vendor)),
@@ -66,9 +70,13 @@ class Scope {
   trees = new Set()
   add = new Set()
   remove = new Set()
-  constructor({ roots, active, grants = [] }, route) {
+  constructor({ roots, active, grants = [], kit, codex, codexPath }, route) {
     requireValue(Array.isArray(roots) && Array.isArray(grants))
     this.route = route
+    // These come exclusively from the private desktop host, never the URL.
+    this.kit = kit
+    this.codex = codex
+    this.codexPath = codexPath
     this.roots = [...new Set(roots.map(existing).filter(Boolean))]
     this.grants =
       route.startsWith('/specrune/project/') || route === '/specrune/host'
@@ -105,7 +113,7 @@ class Scope {
       if (!info) continue
       requireValue(info.isFile() && info.size <= 1024 * 1024, '请先核对项目 Hooks ' + hooks)
       requireValue(
-        !/\bcodex-hook\b/.test(fs.readFileSync(hooks, 'utf8')),
+        !/\b(?:codex-hook|specrune-goal)\b/.test(fs.readFileSync(hooks, 'utf8')),
         '请先卸载项目中的 SpecRune Hooks，避免和全局插件重复注入。项目目录 ' + root,
       )
     }
@@ -277,9 +285,13 @@ async function validate(scope, url) {
           '.specrune/.state',
         ])
           scope.check(join(dir, sub))
-      if (route === '/specrune/host' || (route === '/specrune/hosts' && q.has('pscope')))
-        for (const sub of ['.codex', '.agents', '.opencode', '.claude', '.pi'])
-          scope.check(join(dir, sub))
+      if (route === '/specrune/host' || (route === '/specrune/hosts' && q.has('pscope'))) {
+        const selected = q.get('host')
+        const dirs = hostNames.has(selected)
+          ? ['.' + selected, '.agents']
+          : ['.agents', ...Array.from(hostNames, (host) => '.' + host)]
+        for (const sub of dirs) scope.check(join(dir, sub))
+      }
     }
     if (['developer', 'branch', 'base', 'ref', 'name'].includes(key)) {
       const atom = clean(value.trim())
@@ -328,10 +340,12 @@ async function validate(scope, url) {
     if (root) requireValue(scope.roots.includes(root))
     requireValue(/^\d+$/.test(q.get('offset') || '0'), '无效日志位置')
   }
+  if (route === '/specrune/project/init' && q.has('platforms'))
+    for (const platform of q.get('platforms').split(','))
+      requireValue(!platform.trim() || projectPlatforms.has(platform.trim()), '未知平台')
   if (route === '/specrune/host' || route === '/specrune/skills') {
     requireValue(
-      ['pi', 'opencode', 'claude', 'codex'].includes(q.get('host')) &&
-        ['install', 'uninstall'].includes(q.get('verb')),
+      hostNames.has(q.get('host')) && ['install', 'uninstall'].includes(q.get('verb')),
       '未知宿主或操作',
     )
     if (route === '/specrune/skills') {
@@ -344,7 +358,7 @@ async function validate(scope, url) {
       )
       return
     }
-    const fields = ['host', 'verb', 'dir', 'pscope', 'force', 'dry', 'skills']
+    const fields = ['host', 'verb', 'dir', 'pscope', 'force', 'dry', 'skills', 'source', 'version']
     requireValue(
       [...q.keys()].every((key) => fields.includes(key)),
       '未知的宿主参数',
@@ -357,6 +371,22 @@ async function validate(scope, url) {
     // Both versions bind Skills to the verb, independently of the host scope.
     const project = q.get('pscope') === '1' || (legacy && q.get('host') === 'codex')
     const install = q.get('verb') === 'install'
+    if (q.has('version'))
+      requireValue(
+        install &&
+          additionalHosts.includes(q.get('host')) &&
+          q.get('version') === scope.kit?.version,
+        '宿主安装包版本已变更，请重新检查并预览',
+      )
+    if (q.has('source'))
+      requireValue(
+        !legacy &&
+          !project &&
+          install &&
+          ['local', 'online'].includes(q.get('source')) &&
+          scope.kit?.source === q.get('source'),
+        '无效的安装来源',
+      )
     const skills = install ? 'global' : 'none'
     requireValue(project ? !!q.get('dir') : !q.has('dir'), '宿主范围与项目目录不匹配')
     requireValue(!install || q.get('force') !== '1', '安装宿主不支持强制覆盖')
@@ -384,7 +414,7 @@ function scopedHostFailure(action, result) {
     : '请排查后在面板重新检查宿主，预览并重试。'
   for (const item of [result, ...result.steps]) {
     item.err = item.err.replace(
-      /(?:重跑|手动执行)[:：] *npx (?:--yes )?specrune-\S+ (?:un)?install\b.*/g,
+      /(?:重跑|手动执行)[:：] *(?:npx (?:--yes )?)?specrune-\S+ (?:un)?install\b.*/g,
       retry,
     )
   }
@@ -404,23 +434,55 @@ async function dispatch(handler, message) {
   return requests.run(scope, async () => {
     await validate(scope, url)
     const q = url.searchParams
-    if (scope.route === '/specrune/hosts' && (q.has('pscope') || q.has('codex'))) {
+    if (scope.route === '/specrune/hosts') {
+      const local = q.get('codex') === 'local'
+      const selected = q.get('host')
       requireValue(
-        method === 'GET' && (!q.has('codex') || q.get('codex') === '1'),
+        method === 'GET' &&
+          [...q.keys()].every((key) => ['host', 'dir', 'pscope', 'codex'].includes(key)) &&
+          (!q.has('codex') || q.get('codex') === '1' || local),
         '无效的宿主查询',
       )
-      const dir = q.has('pscope') ? q.get('dir') : ''
+      if (q.has('host')) {
+        requireValue(
+          scope.kit?.source === 'local' &&
+            hostNames.has(selected) &&
+            !q.has('codex') &&
+            q.has('dir') === q.has('pscope'),
+          '仅支持按宿主查询本地安装状态',
+        )
+      }
+      const dir = q.get('dir') || ''
       requireValue(!q.has('pscope') || (dir && q.get('pscope') === '1'), '请选择项目')
-      scope.hostStatus = { dir, codex: q.has('codex'), packages: new Map() }
+      scope.hostStatus = {
+        dir,
+        project: q.has('pscope'),
+        codex: selected === 'codex' || q.has('codex'),
+        selected,
+        packages: new Map(),
+      }
+      if (local || scope.kit) {
+        if (!local)
+          for (const host of additionalHosts) {
+            if (selected && selected !== host) continue
+            scope.hostStatus.packages.set(host, 'specrune-' + host + '@' + scope.kit.version)
+          }
+        return { id, result: { hosts: await inspectAdditionalHosts(scope) } }
+      }
+      // The upstream list would run npx for project Codex. Ask only for its
+      // global hosts and append the local Codex rows for both scopes below.
+      q.delete('dir')
     }
     if (scope.route === '/specrune/skills') {
       requireValue(method === 'POST', '无效的技能操作')
       return { id, result: await installGlobalSkills(scope, q.get('host'), q.get('dry') === '1') }
     }
     if (scope.hostAction) requireValue(method === 'POST', '无效的宿主操作')
-    if (scope.hostAction?.host === 'codex' && !scope.hostAction.dir) {
-      if (scope.hostAction.verb === 'install') scope.checkGlobalCodex()
-      const result = await runGlobalCodex(scope)
+    if (scope.hostAction && (scope.kit || scope.hostAction.host === 'codex')) {
+      const { dir, verb } = scope.hostAction
+      if (dir) requireValue(fs.existsSync(join(dir, '.specrune')), '不是 SpecRune 项目')
+      else if (scope.hostAction.host === 'codex' && verb === 'install') scope.checkGlobalCodex()
+      const result = await runHost(scope)
       if (!result.ok) scopedHostFailure(scope.hostAction, result)
       return { id, result }
     }
@@ -433,8 +495,17 @@ async function dispatch(handler, message) {
     }
     await handler({ url: url.pathname + url.search, method }, response)
     requireValue(result, '面板没有返回结果')
-    if (scope.hostStatus && result.hosts)
+    // The sealed upstream panel knows more hosts than the desktop supports.
+    // Do not surface their rows or directory hints, even on legacy requests.
+    if (scope.hostStatus && result.hosts) {
+      result.hosts = result.hosts.filter((row) => hostNames.has(row.host))
       result.hosts.push(...(await inspectAdditionalHosts(scope)))
+    }
+    if (scope.route === '/specrune/project/inspect' || scope.route === '/specrune/projects') {
+      for (const project of result.projects ?? [result])
+        for (const key of Object.keys(project.platforms ?? {}))
+          if (!projectPlatforms.has(key)) delete project.platforms[key]
+    }
     if (scope.installerCommand && result.steps?.length === 1)
       result.steps[0].step = scope.installerCommand
     if (scope.hostAction && result.ok === false) scopedHostFailure(scope.hostAction, result)
@@ -504,7 +575,10 @@ async function main() {
       request = JSON.parse(line)
       send(await dispatch(handler, request))
     } catch (error) {
-      send({ id: request?.id ?? null, result: { error: error.message || '面板请求失败' } })
+      const message = /^\/specrune\/(?:hosts?|skills)(?:\?|$)/.test(request?.path)
+        ? hostDiagnostic(error.message)
+        : error.message
+      send({ id: request?.id ?? null, result: { error: message || '面板请求失败' } })
     }
   })
   process.once('SIGTERM', () => {

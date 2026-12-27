@@ -2,7 +2,6 @@
 // populate the instance index that owns controls, triggers and editor state.
 import { join } from 'node:path'
 import { isStep } from '../../src/shared/model.ts'
-import { takenEdges } from '../../src/shared/runState.ts'
 import { readProjection } from '../../src/sources/specrune/cache.ts'
 import { artifactEvidence } from '../../src/sources/specrune/graph.ts'
 import { currentDirectory, refreshScanCache } from '../../src/sources/specrune/tasks.ts'
@@ -10,15 +9,15 @@ import { displayStepTitle } from '../shared/specRuneSteps.ts'
 import {
   applyObservedProgress,
   desktopTaskScanner,
+  observedEdges,
   observedProgress,
   taskHistory,
 } from './follow.ts'
 import { launcherDiagram } from './launcherDiagram.ts'
 import { recentEvents } from './launcherVisits.ts'
-import { reviewEdges } from './reviewLoop.ts'
 import { previewProgress, ringCanvas } from './ring/canvas.ts'
 import { ringTask } from './ring/task.ts'
-import { confirmedObservation, filterTiedEdges, ringVisits } from './ring/visits.ts'
+import { confirmedObservation, ringVisits, tiedLatest } from './ring/visits.ts'
 import { inside, Workspaces, type Context } from './workspaces.ts'
 
 async function monitorTask(observer: Workspaces, root: string, ref: string, generation: string) {
@@ -77,18 +76,17 @@ export async function launcherGraph(
   // The instance, its control state and raw history are private to this request.
   const run = applyObservedProgress(task, progress)
   const { state, document } = run
-  const taken = takenEdges(document, state)
-  for (const edge of reviewEdges(document, progress.loop)) taken.add(edge)
   const evidence = ring && {
     recorded: new Set(progress.records.map((step) => step.id)),
-    inferred: new Set(artifactEvidence(fact, task.files).map((step) => step.id)),
+    inferred: new Set(artifactEvidence(fact, task.files, progress.roles).map((step) => step.id)),
   }
   const timeline =
-    evidence && (await ringVisits(task, progress.recent, history.observations, evidence.recorded))
-  if (timeline) filterTiedEdges(document.edges, taken, timeline.visits)
+    progress.receiptTimeline ??
+    (evidence && (await ringVisits(task, progress.recent, history.observations, evidence.recorded)))
+  const taken = observedEdges(document, state, progress.loop, timeline?.conflicts)
   const steps = progress.steps.map((step) => ({
     id: step.id,
-    title: displayStepTitle(step),
+    title: displayStepTitle(step, progress.roles),
     status: state.nodes[step.id]?.status ?? 'pending',
     ...(evidence && {
       recorded: evidence.recorded.has(step.id),
@@ -118,18 +116,23 @@ export async function launcherGraph(
     )
   // Preserve the original occurrence time through filtering and the bounded
   // trail. A review may appear several times with the same step ID.
-  const aggregate = observer.taskSessions.find(
-    (row) => row.id === 'managed:' + generation,
-  )?.external
-  const recent = recentEvents(progress.recent, aggregate).flatMap(
+  // The receipt reader may replace the incoming data with a filtered,
+  // time-ordered copy. Use the identity retained by the timeline.
+  const aggregate = history.observations.find(
+    (row) => row.key === row.host + '_managed:' + generation,
+  )?.data
+  // The full timeline also includes signals hidden from the short trail
+  // (e.g. a skill call). A simultaneous signal can still break the trail.
+  const conflictAt = progress.receiptTimeline?.conflicts?.latest
+  const recent = recentEvents(progress.recent, progress.roles.review, state.log, aggregate).flatMap(
     ({ id, at, host, managed, review }) => {
+      if (conflictAt !== undefined && at <= conflictAt) return []
       const step = byId.get(id)
       return step ? [{ step: { ...step, host, managed, review }, at }] : []
     },
   )
   // A timestamp shared by independent calls cannot identify the live card.
-  const last = timeline?.visits.at(-1)
-  const ambiguous = last?.tied && last.at === progress.latest?.at
+  const ambiguous = timeline && tiedLatest(timeline.visits, progress.latest?.at)
   const canvas = ring && ringCanvas(task, run, taken, !observed, ring.live && !ambiguous)
   if (!(await currentDirectory(task))) throw new Error('任务来源已失效')
   return {
@@ -137,7 +140,7 @@ export async function launcherGraph(
     edges,
     recent: recent.map(({ step }) => step),
     recentAt: recent.map(({ at }) => at),
-    ...timeline,
+    ...(ring && timeline && { visits: timeline.visits, owners: timeline.owners }),
     ...(canvas && { canvas }),
     ...(diagram && {
       diagram: {

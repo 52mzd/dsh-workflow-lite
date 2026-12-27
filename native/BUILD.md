@@ -15,6 +15,22 @@ make run
 
 `make run` 先构建原版 WebView 页面和工作流服务，再启动 Go。也可在 `desktop/` 运行 `npm run build:go-studio`，随后在 `native/` 运行 `go run .`。源码模式使用本机 Node，打包版使用随程序附带的 Node。只改 Go 时无需重建前端。
 
+首次构建会下载[已锁定的基础资源和 pnpm](internal/hostkit/packages.json)，校验后缓存在 `.nsgo/hosts/`，后续构建会重新核对摘要。每个目标的 `panel/hostkit/` 包含目标平台的 CLI、Codex、Pi、OpenCode、两种 DSH 宿主桥和 pnpm，归档内保留上游许可证。用户选择在线时也只下载锁定的适配器版本。应用只为 DSH 子进程提供随包 Node.js 和本地 pnpm。Windows 还会从 `cmd/pnpm` 编译对应架构的启动器，避免批处理拆分路径参数。应用不修改系统 PATH。应用数据目录下的 `hosts/` 存有已登记的插件、Hooks 和 DSH 链接引用的程序，清理构建缓存时请保留。
+
+### 为 Pi 与 OpenCode 准备回执包
+
+自动跟随使用 SpecRune 提交 `14f3c975` 的本地版 `0.18.1-local.16`，尚未发布。完整提交号和八个归档的 SHA-512 在[资源锁](internal/hostkit/packages.json)的 `receipts` 中。普通构建不会尝试联网获取这组包。构建前可选择以下一种来源。
+
+1. 已有核验过的离线包时，指定 `WL_SPECRUNE_RECEIPT_PACKAGES` 为它们所在的目录。每个目标需要原名的 `specrune-pi-0.18.1-local.16.tgz`、`specrune-opencode-0.18.1-local.16.tgz` 和对应平台的归档，例如 `specrune-darwin-arm64-0.18.1-local.16.tgz`。跨平台打包还需要构建机目标的归档。
+2. 未指定变量时，构建脚本查找 `native/.nsgo/hosts/0.18.1-local.16/`。可以在 macOS 上从 Workflow Lite 仓库根目录运行下列命令准备该目录。本地 SpecRune 仓库需已有指定提交，Go 1.27.3 工具链及模块依赖需预先安装或缓存。准备脚本指定 `GOTOOLCHAIN=go1.27.3` 和 `GOPROXY=off`，缺少工具链时无法离线编译。核对过的打包工具为 Node.js 24.24.0 和 npm 11.20.0。脚本串行交叉编译六个平台，调用上游打包脚本生成归档，全部通过校验才移入缓存。要保留已有缓存，可把新的输出目录作为第二个参数，再按第一种方式使用。
+
+```sh
+node desktop/scripts/go-hosts-prepare.mjs /path/to/SpecRune
+(cd desktop && npm run build:go-studio)
+```
+
+显式目录优先。目录缺件、摘要不符或指定目录不可用时构建失败。未指定目录且没有本地版缓存时，仍可构建原版 `0.18.0`，Pi 和 OpenCode 只保留静态任务图和原有手动接力。打包后请检查 `panel/hostkit/receipt-version` 和 `panel/hostkit/receipts/`。应用会再次验证归档和解包后的文件。其他宿主仍用原有包。明确选择在线安装 Pi 或 OpenCode 取得的是已发布的 `0.18.0`，不支持回执，也不能覆盖新版安装。
+
 ## 交付桌面程序
 
 从 `native/` 运行。程序目录位于 `dist/studio/`。macOS 产物为 `SpecRune-<版本>-macos_<架构>/SpecRune.app`。首次打包会下载指定架构的 Node.js 24.24.0 官方发行包，按[固定的校验值](../desktop/scripts/go-node.mjs)验证后在本机缓存。打包脚本只从发行包提取运行时和许可证。
@@ -41,9 +57,76 @@ make run
 
 ## 同步 SpecRune 服务
 
-在 `desktop/` 运行 `node scripts/specrune.mjs --check ../SpecRune`，核对插件文件和版本。升级时运行 `node scripts/specrune.mjs --sync ../SpecRune` 后再次检查，保留上游许可证。Go 桌面版打包服务端路由和私有管道适配器，项目界面在 `desktop/src/workflow/studio/` 中维护。构建会检查独立的插件页面没有混入 Go 版。
+在 `desktop/` 运行 `npm run specrune -- --check ../../SpecRune`，核对 DSH 面板文件和版本。升级时运行 `npm run specrune -- --sync ../../SpecRune` 后再次检查，保留上游许可证。Go 桌面版打包服务端路由和私有管道适配器，项目界面在 `desktop/src/workflow/studio/` 中维护。构建会检查独立的插件页面没有混入 Go 版。
+
+Codex 安装器单独同步。在 `desktop/` 运行 `npm run specrune:codex -- --check ../../SpecRune` 对照源文件，用 `npm run specrune:codex -- --sync` 更新[本地快照](../desktop/panel/README.md#codex-本地安装)。项目模式和桌面版的 Goal 使用仓库内的快照，按目标平台编译 Goal。全局模式组合锁定的上游适配器和本地插件注册逻辑。Windows 仅打包基础宿主组件。
+
+DSH 的任务管理服务保留在应用内部。DSH 客户端只链接宿主桥，无需再提供任务面板或进程内任务服务。旧的 Workflow Lite 订阅和历史投影可继续使用。
+
+DSH 使用由应用构建的候选包，版本与源码提交见 [资源锁](internal/hostkit/packages.json)。内置构建和用户选择在线安装时，均校验 GitHub 归档，使用 [同一个打包器](internal/hostkit/dsh.go) 提取运行文件与许可证，再校验产物。两种候选包都不声明命令，也不包含旧版安装工具。当前候选包尚未发布到 npm。更新时需同时核对上游入口、工具协议、许可证、归档摘要和产物摘要，版本变化时使用独立缓存目录。
+
+- DSH 0.3.0-rc.3 起使用新版工具协议。为保留其他配置仍在使用的旧目录，关闭启动时自动隔离旧安装的选项。
+- DSH 0.2.x 及 0.3.0-rc.0 至 rc.2 使用旧工具协议的候选包，移除旧面板、面板跟随记录和旧安装命令。保留上游定位 CLI 的顺序。显式指定的程序优先，兼容包再查 PATH 和应用安装记录，新版先查相邻的平台包。
+- 更换来源或客户端需重新预览。实际解析可能优先命中全局同名包，安装器先在独立的 SDK 配置中验证加载来源。全局或当前配置的补丁如果直接改写四项注册，装卸操作会暂停。pnpm 在装卸时也会清理其他命令链接，若命令目录有链接、特殊文件或可能被覆盖的脚本，或独立面板的声明与实际入口冲突，先在 DSH 中核对。命令中断时只回退本次可验证的登记与链接，核对操作日志中的备份位置后再试。
+
+在 `native/` 完成 `make studio` 后，可在临时用户目录验证安装与卸载。设置 `WL_TEST_CODEX` 为实际 Codex CLI 的绝对路径，设置 `WL_REAL_DSH_PLUGIN` 为独立 DSH CLI 的绝对路径。桌面配置测试还需指定 `WL_REAL_DESKTOP_DSH_PLUGIN` 为 DeepSeek Harness Desktop 内置 CLI 的绝对路径。默认验证离线资源，另设 `WL_TEST_ONLINE=1` 和 `WL_DSH_PLUGIN_SOURCE=online` 以验证线上版本。
+
+```sh
+go test -count=1 -tags=upstream -run TestDesktopInstallFromKit ./internal/panel
+export WL_DSH_PLUGIN_PANEL="$PWD/.studio/panel"
+go test -count=1 -tags=upstream -run TestPackagedDSHBridges ./internal/hostkit
+go test -count=1 -tags=upstream -run 'TestDSH.*CLI$' ./internal/webstudio
+go test -count=1 -tags=upstream -run 'TestDSHFeedWithoutPanel|TestDSHHistoryCannotReplaceCodexCursor' ./internal/follow
+```
+
+SDK 验收只向本机模拟模型发送临时会话，检查模型收到的三个工具。`TestDSHBridgeFollowCLI` 需要 Git，在一次性仓库中执行任务绑定和两个步骤的指南命令，核对独立应用的只读实例。Web 和终端另查实际加载清单。桌面配置由 Electron 专用，命令行验收检查其已选组合包和实际链接。可将 `WL_REAL_DSH_PLUGIN` 单独设为桌面版命令行来验证其 SDK。另设 `WL_CONFLICT_DSH_PLUGIN` 指向会优先加载全局同名插件的 DSH，验证冲突时没有创建目标配置。用 `WL_OTHER_DSH_PLUGIN` 指定另一套客户端可检查切换后的安装状态和卸载。`TestDSHPreviousPackageCLI` 默认用测试包模拟旧版，也可给 `WL_ORIG_DSH_NPM` 指定已校验的 npm 0.18.0 包解压目录，复验原版命令脚本的确认、备份与更新。
 
 安装好本机 SpecRune CLI、Git 并完成 `make studio` 后，在 `native/` 运行 `WL_REAL_SPECRUNE=1 go test -tags=upstream ./internal/webstudio`，用临时目录验证项目创建、初始化和归档。macOS 可用 `go test -count=1 -tags=integration -run TestWKWebView ./internal/webstudio` 验证 WebView 内跨项目读取任务与归档文档。
+
+### 隔离验证四端接力与原会话续接
+
+完成 `make studio` 后，在 `native/` 运行。请将路径改为要验证的 CLI 的绝对路径，确保 `PATH` 中可以找到 Node.js 和 SpecRune CLI。外部注入场景使用 OpenCode 2.x 和 Pi 的本地插件。
+
+```sh
+export WL_TEST_RELAY_PANEL="$PWD/.studio/panel"
+export WL_DSH_PLUGIN_PANEL="$WL_TEST_RELAY_PANEL"
+export WL_TEST_CODEX="$(command -v codex)" WL_REAL_DSH_PLUGIN="$(command -v dsh)"
+export WL_TEST_OPENCODE="$(command -v opencode)" WL_TEST_PI="$(command -v pi)"
+go test -count=1 -v -tags=upstream -timeout=8m ./internal/runner ./internal/webstudio \
+  -run '^Test(InteractiveInstalledClients|InstalledRelayFromStudio|InstalledFourClientRelay|ExternalClientsFromShell|ExternalClientsConcurrent)$'
+```
+
+测试在一次性用户目录里启动实际客户端，模型只在本机响应，不需要线上密钥。检查每项输出，未提供客户端的场景会跳过。可另设 `WL_TEST_PI_EXTENSION` 指向扩展的 `extension.ts`，单独验证 Pi 启动和续接时的注入。DSH 安装目录旁的同名插件可能优先加载，遇到冲突请在独立的 CLI 安装目录复测。OpenCode 1.x 可单独运行前两项。四端以及外部启动的集成用例面向 macOS 和 Linux。
+
+### 联调工作流回执
+
+在装有回执包的应用中打开「设置 → 宿主安装」，选择「项目」或「全局」检查 Pi 和 OpenCode。已安装且文件匹配只证明受管文件和备用 CLI 一致。全局安装把备用 CLI 注入宿主文件。项目安装把它写在本机的 `.specrune/.state/plugins/`，项目扩展保留可跨机器使用的模板。插件优先使用客户端进程的 `SPECRUNE_BIN`，其次查找 PATH，再使用备用 CLI。请在启动客户端的同一环境核对这两项及 `specrune version`。自定义插件目录或原生包应通过原安装入口管理，避免两份同时加载。
+
+1. 确认 Pi 已信任该项目，OpenCode 支持新版 `setup` 入口。上游验证过 Pi 1.6.0 和 OpenCode 2.6.7。OpenCode 1.18.13 即使正常退出也可能没有加载插件。
+2. 在已启用的测试项目中临时设置 `SPECRUNE_PLUGIN_DEBUG=1`，重启客户端，发起一次对话，在本机核对「注入 STABLE」和「注入易变段」。随后关闭调试，不分享原始日志。项目根的 `.specrune-disabled` 会停用注入及上报。
+3. 在同一主会话的 shell 工具里用 `specrune task start <任务>` 激活测试任务，另起一轮用 `specrune task current --json` 核对绑定。首次活动可能先于绑定。等本次绑定收到有效活动后再核对选图。普通工具成功或读取阶段指南都不能证明该步骤已完成。自动跟随仅用随包 CLI 的 `workflow.read` 核实进度。
+
+完整应用的安装测试可在 `native/` 指定 `WL_TEST_RECEIPT_APP` 为 macOS 应用包的绝对路径，直接使用包内 Node、面板和安装归档，无需启动窗口。未指定时使用 `.studio`。仅旧包的构建跳过升级测试。实际客户端是否加载需要另行验证。
+
+```sh
+WL_TEST_RECEIPT_APP=/path/to/SpecRune.app go test -count=1 -tags=upstream -v \
+  -run '^TestDesktop(InstallFromKit|ReceiptUpgrade)$' ./internal/panel
+```
+
+在 `desktop/` 运行 `npm run build:host` 后，进入 `native/` 执行下面的命令。将示例路径替换为已核对来源且支持工作流回执 v1 的 SpecRune CLI 绝对路径。
+
+```sh
+WL_TEST_RECEIPTS_CLI=/path/to/specrune go test -count=1 -tags=upstream -v \
+  ./internal/receipts ./internal/follow ./internal/webstudio ./internal/ring
+```
+
+未设置该变量时，依赖真实 CLI 的回执测试会跳过。测试在一次性目录中生成双会话绑定、写入合成宿主通知、校验窗口裁剪与损坏恢复，并检查派生实例。测试不连接用户会话，也不验证宿主是否已加载插件。应用运行时只使用校验过的随包 CLI，不读取此测试变量。
+
+验证旧版降级时，沿用上一节的隔离目录、Pi 和 OpenCode 2.x。旧版测试显式选用同一面板中保留的 0.18.0 CLI 和两个插件。另跑以下用例，检查客户端实际切换到另一任务后，移除、更改或重建项目链接不会给原任务增加步骤。仅配置新版 CLI 或仅执行指南也不能证明阶段成功。
+
+```sh
+go test -count=1 -tags=upstream -v ./internal/webstudio -run '^TestLegacyTaskSwitchRemainsStatic$'
+```
 
 ## 同步上游
 

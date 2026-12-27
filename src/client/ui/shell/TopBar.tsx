@@ -8,9 +8,10 @@
  * @module @xiaoso/dsh-workflow-lite/client/ui/shell/TopBar
  */
 
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback, useContext, useLayoutEffect, useRef } from 'react'
 import type { ValidationProblem } from '../../../shared/types.ts'
 import { withHostProblems } from '../../app/agents.ts'
+import { EmbeddedViewContext, showFollowTools } from '../../app/embeddedView.ts'
 import type { Runs } from '../../app/useRuns.ts'
 import type { Workflow } from '../../app/useWorkflow.ts'
 import type { WorkflowTriggerMarks } from '../../app/useWorkflowTriggerMarks.ts'
@@ -95,6 +96,11 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
   const ready = state.phase === 'ready' || (loading && last.current.phase === 'ready')
   const inRun = props.runId !== null
   const view = loading ? last.current : state
+  const followSource = useContext(EmbeddedViewContext)?.followSource
+  const observeOnly =
+    view.readOnly &&
+    (!showFollowTools(followSource, view.sourceKey) ||
+      (followSource !== undefined && props.launch.follow?.running === undefined))
   /** 「编辑 / 展示」那颗的位置：名字药丸一变宽就被挤过去，跟着底面一起滑（见 useGlide 的 followers）。 */
   const modeSeat = useRef<HTMLDivElement | null>(null)
   const pillBox = useRef<HTMLDivElement | null>(null)
@@ -255,7 +261,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
                 <Issues
                   t={t}
                   problems={withHostProblems(view.problems, props.hostProblems)}
-                  fix={props.fixIssues}
+                  fix={observeOnly ? undefined : props.fixIssues}
                   onLocate={props.onLocate}
                 />
               ) : null
@@ -333,12 +339,14 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
             </button>
           </ToolsPill>
 
-          <Launch
-            t={t}
-            empty={view.doc === null || view.doc.nodes.length === 0}
-            onPreview={props.onPreview}
-            {...launchControlProps(props.launch)}
-          />
+          {!observeOnly && (
+            <Launch
+              t={t}
+              empty={view.doc === null || view.doc.nodes.length === 0}
+              onPreview={props.onPreview}
+              {...launchControlProps(props.launch)}
+            />
+          )}
         </div>
       )}
     </div>

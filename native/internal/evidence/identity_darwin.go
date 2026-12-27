@@ -7,6 +7,10 @@ import (
 	"syscall"
 )
 
+func fileChangeTime(_ *os.File, st os.FileInfo) int64 {
+	return st.Sys().(*syscall.Stat_t).Ctimespec.Nano()
+}
+
 func directoryStats(f *os.File) (dev, inode uint64, birthNS int64) {
 	var s syscall.Stat_t
 	if syscall.Fstat(int(f.Fd()), &s) != nil {

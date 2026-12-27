@@ -16,6 +16,7 @@ import (
 type Reader struct {
 	dsh, codex  string
 	logs        map[sessionKey]*sessionLog
+	relays      map[sessionKey]*relayLog
 	projections map[string]cachedProjection
 }
 
@@ -79,6 +80,8 @@ func (r *Reader) ReadContext(ctx context.Context, q Query) Evidence {
 	}
 	var base, label string
 	switch q.Host {
+	case "pi", "opencode":
+		return r.relayEvidence(ctx, q)
 	case "dsh":
 		base, label = r.dsh, "DSH 会话"
 	case "codex":

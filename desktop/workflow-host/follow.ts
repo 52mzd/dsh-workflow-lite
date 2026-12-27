@@ -2,11 +2,13 @@
 import { createHash } from 'node:crypto'
 import { basename, join, resolve } from 'node:path'
 import { DerivedRuns, derivedId } from '../../src/host/runs/derived.ts'
+import { takenEdges, type RunState } from '../../src/shared/runState.ts'
 import type { WorkflowDocument } from '../../src/shared/types.ts'
 import { readProjection } from '../../src/sources/specrune/cache.ts'
 import { deriveDocument, resolveSteps, type ShownStep } from '../../src/sources/specrune/graph.ts'
 import { createSpecruneSource } from '../../src/sources/specrune/index.ts'
 import { resetRestoreThrottle } from '../../src/sources/specrune/restore.ts'
+import { reviewSteps } from '../../src/sources/specrune/reviewSteps.ts'
 import {
   clearSessionCache,
   readObservedSteps,
@@ -21,6 +23,7 @@ import {
   type FollowTask,
   refreshScanCache,
 } from '../../src/sources/specrune/tasks.ts'
+import { comparePosition, sharedWindow, type Position } from './receiptOrder.ts'
 import {
   fixReturn,
   reviewEdges,
@@ -28,8 +31,17 @@ import {
   withReviewExit,
   type ReviewLoop,
 } from './reviewLoop.ts'
+import { replayReviews } from './reviewReplay.ts'
+import { filterTiedEdges, ringVisits, tiedLatest, type TiedTransitions } from './ring/visits.ts'
 import { artifactsChanged } from './taskArtifacts.ts'
-import { inside, type ExternalHistory, type Session, type Workspaces } from './workspaces.ts'
+import {
+  inside,
+  receiptStates,
+  type ExternalHistory,
+  type ManagedSession,
+  type Session,
+  type Workspaces,
+} from './workspaces.ts'
 
 // The Rust adapter records only explicit phase-step calls, not shell text or
 // replies. Restore their event shape for the upstream parser without fabricating
@@ -48,12 +60,20 @@ function snapshot(cwd: string, steps: string[]) {
   }
 }
 
-type EventTime = { id: string; at: number }
-type Visit = EventTime & { kind: 'phase' | 'command' | 'dispatch' }
+type EventTime = Position & { id: string }
+type Visit = EventTime & { kind: 'phase' | 'command' | 'dispatch'; verdict?: Receipt['verdict'] }
 export type ObservedVisits = Pick<Observation, 'data' | 'host'> & { visits: Visit[] }
-export type Observation = { key: string; data: ExternalHistory; host: Session['host'] }
+export type Observation = {
+  key: string
+  source: string
+  data: ExternalHistory
+  host: Session['host']
+}
+type Receipt = NonNullable<ExternalHistory['steps']>[number] & { at: number }
+type Phase = Receipt & { explicit: boolean }
+type ReceiptWindows = Map<string, Phase[]>
 type History = {
-  owner?: Session
+  owner?: ManagedSession
   steps: string[]
   cursor?: EventTime
   managed: Set<string>
@@ -69,7 +89,7 @@ function sessionKey(row: Session) {
   return row.host + '_' + (row.host === 'dsh' ? id.replace(/^session-/u, '') : id)
 }
 
-type Snapshot = NonNullable<ExternalHistory['projection']>
+type Snapshot = NonNullable<ExternalHistory['projection']> & { sources?: string[] }
 
 function validTime(at?: number): at is number {
   return at !== undefined && at > 0 && Number.isFinite(new Date(at).getTime())
@@ -80,9 +100,11 @@ function validTime(at?: number): at is number {
 // old DSH versions also saved untimed, inferred and placeholder cards.
 function savedHistory(history: History, prior?: Snapshot): Snapshot | undefined {
   const steps = new Map(prior?.steps.map((step) => [step.id, step]))
+  const sources = new Set(prior?.sources)
   let savedAt = prior?.savedAt
-  for (const { data } of history.observations) {
+  for (const { source, data } of history.observations) {
     if (!data.projection) continue
+    sources.add(source)
     const saved = data.projection.savedAt
     if (validTime(saved) && (!savedAt || saved > savedAt)) savedAt = saved
     for (const step of data.projection.steps) {
@@ -94,7 +116,7 @@ function savedHistory(history: History, prior?: Snapshot): Snapshot | undefined 
       steps.set(step.id, { id: step.id, via, at, inferred })
     }
   }
-  return steps.size ? { steps: [...steps.values()], savedAt } : undefined
+  return steps.size ? { steps: [...steps.values()], savedAt, sources: [...sources] } : undefined
 }
 
 // Query each source independently. Mixing two logs before asking the plugin
@@ -104,9 +126,10 @@ export async function observedProgress(
   history: History,
   previous: ShownStep[],
   prior?: Snapshot,
-  priorLoop?: ReviewLoop,
+  previousPhases?: ReceiptWindows,
 ) {
   const { fact } = task
+  const roles = reviewSteps(task.steps)
   const defined = new Map(task.steps.map((step) => [step.id, step.title]))
   const snapshot = savedHistory(history, prior)
   const historical =
@@ -121,13 +144,18 @@ export async function observedProgress(
   const commands: EventTime[] = []
   const dispatches: EventTime[][] = []
   const recent: ObservedVisits[] = []
+  const window = sharedWindow(history.observations)
+  const windows: ReceiptWindows = new Map()
+  let timedReceipts = false
+  let settledReviewAt = 0
   // The first occurrence is used by the chart. A repeat can still supersede
   // the explicit cursor, even when the card already existed in another turn.
-  const event = (id: string, at: number, explicit = false, host?: Session['host']) => {
-    if (!defined.has(id)) return
-    if (explicit && (!timing.cursor || at >= timing.cursor.at)) timing.cursor = { id, at }
-    if (!timing.latest || at >= timing.latest.at) {
-      timing.latest = { id, at }
+  const event = (step: EventTime, explicit: boolean, host?: Session['host']) => {
+    if (!defined.has(step.id)) return
+    if (explicit && (!timing.cursor || comparePosition(step, timing.cursor) >= 0))
+      timing.cursor = step
+    if (!timing.latest || comparePosition(step, timing.latest) >= 0) {
+      timing.latest = step
       timing.host = host
     }
   }
@@ -161,25 +189,46 @@ export async function observedProgress(
       step.via === 'subagent' || old?.via === 'subagent' || base.get(step.id)?.via === 'subagent'
     evidence.set(step.id, delegated ? { ...first, via: 'subagent' } : first)
   }
-  for (const { data, host } of history.observations) {
+  for (const { data, host, source } of history.observations) {
     const visits: Visit[] = []
+    const current = windows.get(source)
+    const confirmed = new Map(current?.map((step) => [step.at + ':' + step.id, step]))
+    const phase = ({ id, at, via, order, verdict }: Receipt, explicit: boolean) => {
+      phases.push({ id, at, order })
+      if (data.detached || !defined.has(id)) return
+      visits.push({ id, at, order, verdict, kind: 'phase' })
+      const key = at + ':' + id
+      const prior = confirmed.get(key)
+      confirmed.set(key, {
+        id,
+        at,
+        via: prior?.via === 'subagent' ? prior.via : via,
+        explicit: explicit || !!prior?.explicit,
+      })
+    }
     // Preserve the earlier steps, but never let a client now working in
     // another project move or suppress the cursor of a live client.
-    const track = (id: string, at: number, explicit = false) => {
-      if (!data.detached) event(id, at, explicit, host)
+    const track = (step: EventTime, explicit = false) => {
+      if (!data.detached) event(step, explicit, host)
     }
+    // A verified receipt can describe a delegated phase. DSH may also
+    // serialize saved cards here, which do not form a sequence of calls.
+    const receipts = host === 'pi' || host === 'opencode'
+    const ordered = receipts && window && data.receiptWindow === window
     for (const step of data.steps ?? []) {
-      add(step)
-      // DSH may also serialize its saved cards as steps. Only managed
-      // completions carry an independent sequence of phase calls here.
-      if (!data.projection && step.via === 'main' && validTime(step.at)) {
-        const phase = { id: step.id, at: step.at }
-        phases.push(phase)
-        if (defined.has(step.id)) visits.push({ ...phase, kind: 'phase' })
+      const { id, at, via } = step
+      const order = ordered ? step.order : undefined
+      add({ id, at, via })
+      if (!data.projection && (via === 'main' || receipts) && validTime(at)) {
+        if (!data.detached && defined.has(id)) timedReceipts = true
+        const verdict = receipts && data.receipt ? step.verdict : undefined
+        if (id === roles.review && verdict) settledReviewAt = Math.max(settledReviewAt, at)
+        phase({ id, at, via, order, verdict }, data.cursor === id && data.cursorAt === at)
       }
-      if (step.at !== undefined) track(step.id, step.at)
+      if (at !== undefined) track({ id, at, order })
     }
     let delegated: EventTime[] = []
+    const returns = new Set<number>()
     const events = (data.calls ?? []).map(({ at, tool, command, path, skill, unconfirmed }) => ({
       type: 'tool/call',
       time: at,
@@ -211,17 +260,19 @@ export async function observedProgress(
         const timed = validTime(at)
         const visible = !data.detached && timed && defined.has(id)
         const unconfirmed = via === 'subagent' && requests?.[dispatchIndex++]?.unconfirmed
-        if (visible && via && !unconfirmed) {
-          const kind = via === 'subagent' ? 'dispatch' : explicit ? 'phase' : 'command'
+        if (visible && via && !explicit && !unconfirmed) {
+          const kind = via === 'subagent' ? 'dispatch' : 'command'
           visits.push({ ...step, kind })
         }
         // The first explicit step after a delegated repair can confirm
         // its return. It also ends the dispatch sequence for this session.
         if (explicit || (via === 'subagent' && !timed)) {
           if (explicit && timed) {
-            phases.push(step)
-            if (delegated.at(-1)?.id === '2.3' && (id === '2.1' || id === '2.2'))
+            phase({ id, at, via: 'main' }, true)
+            if (delegated.at(-1)?.id === roles.fix && (id === roles.work || id === roles.review)) {
+              returns.add(at)
               delegated.push(step)
+            }
           }
           delegated = []
         } else if (via === 'subagent') {
@@ -230,9 +281,29 @@ export async function observedProgress(
         }
         // Task commands can confirm wrap-up but do not move the phase cursor.
         if (visible && !explicit && via === 'main') commands.push(step)
-        track(id, at, explicit)
+        track({ id, at }, explicit)
       },
     )
+    // The parser's callback reports every visit, whereas its card list has
+    // already collapsed repeated IDs. Retain only confirmed phases, never a
+    // proposed dispatch, a task command or a saved display card.
+    if (confirmed.size) {
+      // A relay supersedes raw proposals. A corrected response to a
+      // delegated repair also supersedes the old target at that instant.
+      const prior =
+        current || (receipts && data.receipt) || (history.managedSnapshot && data.calls?.length)
+          ? undefined
+          : previousPhases?.get(source)
+      for (const step of prior ?? []) {
+        const { id, at, via, explicit } = step
+        if (confirmed.has(at + ':' + id) || returns.has(at) || !defined.has(id)) continue
+        phase({ id, at, via }, explicit)
+        track({ id, at }, explicit)
+      }
+      const ordered = [...confirmed.values()].sort((a, b) => a.at - b.at)
+      for (const { id, at, via } of ordered) add({ id, at, via })
+      windows.set(source, ordered.slice(-512))
+    }
     if (!data.detached && visits.length) recent.push({ data, host, visits })
     for (const step of calls) add(step)
     if (
@@ -243,10 +314,17 @@ export async function observedProgress(
         ) ||
         calls.some((s) => !s.inferred && s.id === data.cursor))
     )
-      track(data.cursor, data.cursorAt ?? 0, true)
+      track(
+        {
+          id: data.cursor,
+          at: data.cursorAt ?? 0,
+          order: ordered ? data.steps?.at(-1)?.order : undefined,
+        },
+        true,
+      )
   }
   for (const id of history.steps) add({ id, via: 'main' })
-  if (history.cursor) event(history.cursor.id, history.cursor.at, true)
+  if (history.cursor) event(history.cursor, true)
   // A saved diagram can reopen even when the original session is gone.
   // Only explicit evidence enters the execution log; keep inferred cards pending.
   const fresh = [...evidence.values()].filter((step) => !step.inferred || !known.has(step.id))
@@ -281,24 +359,40 @@ export async function observedProgress(
     if (saved !== undefined) patchSteps = records.map((step) => ({ ...step, at: saved }))
     else if (historical) patchSteps = []
   }
+  // A newer ambiguous group has no cursor of its own. Check its actual
+  // visit time before considering an older cursor from another client.
+  // A legacy client may supply an explicit cursor on an untimed card.
+  // Only normalized timed receipts infer their cursor from visit order.
+  const receiptTimeline = timedReceipts
+    ? await ringVisits(task, recent, history.observations, known)
+    : undefined
   const { cursor, latest } = timing
+  const tied = receiptTimeline && tiedLatest(receiptTimeline.visits, latest?.at)
+  // An earlier relay cursor can have the same ID as a completed recheck.
+  // Only a distinct later visit can reopen this review.
   const active =
-    cursor && !task.archived && !(latest && latest.id !== cursor.id && latest.at > cursor.at)
+    cursor &&
+    !tied &&
+    !task.archived &&
+    !(settledReviewAt && cursor.id === roles.review && cursor.at <= settledReviewAt) &&
+    !(latest && latest.id !== cursor.id && comparePosition(latest, cursor) > 0)
   const timeline = reviewTimeline(
     phases,
     dispatches,
-    // Managed completions supersede proposals in an earlier snapshot.
-    history.managedSnapshot ? undefined : priorLoop,
+    roles,
     active && fact.phase !== 'finish' ? cursor : undefined,
   )
   return {
+    roles,
     steps,
     records,
     patchSteps,
     snapshot,
     recent,
     latest,
-    host: timing.host,
+    host: tied ? undefined : timing.host,
+    ...(receiptTimeline && { receiptTimeline }),
+    ...(windows.size && { windows }),
     loop: withReviewExit(timeline.loop, [...timeline.recent, ...commands]),
     restored: historical && !active,
     current: active ? cursor.id : null,
@@ -306,6 +400,18 @@ export async function observedProgress(
 }
 
 export type ObservedProgress = NonNullable<Awaited<ReturnType<typeof observedProgress>>>
+
+export function observedEdges(
+  document: WorkflowDocument,
+  state: RunState,
+  loop?: ReviewLoop,
+  conflicts?: TiedTransitions,
+) {
+  const taken = takenEdges(document, state)
+  for (const edge of reviewEdges(document, loop)) taken.add(edge)
+  filterTiedEdges(document.edges, taken, conflicts)
+  return taken
+}
 
 // The workbench retains its derived run. A read-only launcher request gives
 // this same projection a private in-memory table with no connected session.
@@ -326,6 +432,7 @@ export function applyObservedProgress(
     document: deriveDocument({
       task: fact,
       steps: progress.steps,
+      roles: progress.roles,
       files: task.files,
       settings,
       fixReturn: fixReturn(progress.loop),
@@ -335,7 +442,10 @@ export function applyObservedProgress(
     session: owner,
   })
   const patch = followPatch({ steps: progress.patchSteps, recorded: true }, fact, progress.current)
-  if (patch) derived.apply(name, patch)
+  if (patch) {
+    replayReviews(derived, instance, patch, progress.recent, progress.roles)
+    derived.apply(name, patch)
+  }
   return instance
 }
 
@@ -358,6 +468,68 @@ function taskAtLaunch(candidates: FollowTask[], started?: number) {
     latest = created
   }
   return owner
+}
+
+// Pi and OpenCode provide only confirmed, timestamped receipts. A cursor,
+// an old display snapshot or a proposed command is never execution evidence.
+function receiptHistory(data: ExternalHistory, task: FollowTask, started?: number) {
+  if (!Array.isArray(data.steps) || data.projection) return
+  const { receipt } = data
+  if (receipt !== undefined && !receiptStates.includes(receipt)) return
+  const receiptWindow = receipt && data.scoped ? data.receiptWindow : undefined
+  if (receiptWindow !== undefined && !/^[0-9a-f]{24}$/u.test(receiptWindow)) return
+  const defined = new Set(task.steps.map((step) => step.id))
+  const { review } = reviewSteps(task.steps)
+  const seen = new Map<string, Receipt>()
+  let unverified = 0
+  for (const step of data.steps) {
+    if (!step || !defined.has(step.id) || !validTime(step.at) || !Number.isSafeInteger(step.at))
+      continue
+    if (step.via !== 'main' && step.via !== 'subagent') continue
+    if (started && step.at < started) continue
+    if (('inferred' in step && step.inferred) || ('unconfirmed' in step && step.unconfirmed))
+      continue
+    const { id, at, via } = step
+    // The native v1 window needs a ledger decision for a review. Ignore
+    // an ordinary tool on that step without losing other confirmed visits.
+    const verdict = receipt ? step.verdict : undefined
+    if (
+      receipt &&
+      (id === review ? verdict !== 'red' && verdict !== 'green' : verdict !== undefined)
+    ) {
+      unverified = Math.max(unverified, at)
+      continue
+    }
+    const order = receiptWindow ? step.order : undefined
+    if (receiptWindow && (!order || !Number.isSafeInteger(order) || order < 1)) return
+    const key = order ? String(order) : at + ':' + id + ':' + via
+    const old = seen.get(key)
+    if (old && (old.id !== id || old.at !== at || old.via !== via || old.verdict !== verdict))
+      return
+    seen.set(key, { id, at, via, verdict, order })
+  }
+  // Empty or malformed input withdraws this source. Only an active source
+  // can merge a late or shorter poll with its own recent completions.
+  if (!seen.size) return
+  const steps = [...seen.values()].sort(comparePosition)
+  const last = steps[steps.length - 1]
+  if (receipt?.startsWith('review-') && receipt !== 'review-' + last.verdict) return
+  // Activity alone, including a late success without a step, never resumes
+  // the last recorded phase. Legacy reports omit the receipt field.
+  const settled = last.verdict || unverified >= last.at || (receipt && receipt !== 'succeeded')
+  const cursor =
+    settled || steps.some((step) => comparePosition(step, last) === 0 && step.id !== last.id)
+      ? undefined
+      : last.id
+  return {
+    ref: data.ref,
+    generation: data.generation,
+    receipt,
+    receiptWindow,
+    steps,
+    cursor,
+    cursorAt: last.at,
+  }
 }
 
 export function taskHistory(workspaces: Workspaces, index: Pick<FollowIndex, 'tasks'>) {
@@ -391,9 +563,16 @@ export function taskHistory(workspaces: Workspaces, index: Pick<FollowIndex, 'ta
       managed: new Set(),
     }
     const key = sessionKey(row)
-    if (observed) {
-      if (row.id === 'managed:' + observed.generation) history.managedSnapshot = true
-      history.observations.push({ key, data: observed, host: row.host })
+    if (row.external) {
+      const { host } = row
+      const source = JSON.stringify([host, row.id, row.started])
+      const data =
+        host === 'pi' || host === 'opencode'
+          ? receiptHistory(row.external, task, row.started)
+          : row.external
+      if (!data) continue
+      if (row.id === 'managed:' + data.generation) history.managedSnapshot = true
+      history.observations.push({ key, data, host, source })
       histories.set(path, history)
       continue
     }
@@ -410,7 +589,17 @@ export function taskHistory(workspaces: Workspaces, index: Pick<FollowIndex, 'ta
     histories.set(path, history)
   }
   for (const history of histories.values()) {
-    history.observations = history.observations.filter(({ key }) => !history.managed.has(key))
+    // The transport may repeat an entire source. Match the normalized
+    // snapshot before checking uniqueness of its positions across clients.
+    const snapshots = new Set<string>()
+    history.observations = history.observations.filter(({ key, source, data, host }) => {
+      if (history.managed.has(key)) return false
+      if ((host !== 'pi' && host !== 'opencode') || !data.receiptWindow) return true
+      const snapshot = JSON.stringify([source, data])
+      if (snapshots.has(snapshot)) return false
+      snapshots.add(snapshot)
+      return true
+    })
   }
   return histories
 }
@@ -457,7 +646,10 @@ export function managedFollow(
       if (instance) return instance
       const task = byInstance.get(id)
       return (
-        task && { cwd: task.workspace, document: deriveDocument({ task: task.fact, steps: [] }) }
+        task && {
+          cwd: task.workspace,
+          document: deriveDocument({ task: task.fact, steps: [], roles: reviewSteps(task.steps) }),
+        }
       )
     },
   }
@@ -471,7 +663,8 @@ export function managedFollow(
       snapshot?: Snapshot
       loop?: ReviewLoop
       managed?: string
-      sources?: Set<string>
+      receipts?: ReceiptWindows
+      conflicts?: TiedTransitions
     }
   >()
   let previous = ''
@@ -501,6 +694,7 @@ export function managedFollow(
       document: deriveDocument({
         task: fact,
         steps,
+        roles: reviewSteps(task.steps),
         settings: document.settings,
         fixReturn: fixReturn(stamp?.loop),
         reviewExit: stamp?.loop?.exit,
@@ -523,9 +717,11 @@ export function managedFollow(
             row.host,
             row.started,
             row.external ? undefined : row.updated,
-            row.steps,
+            !row.external && row.steps,
             row.external,
-            workspaces.sessions.get(row.id) === row && row.controlledTask === row.task,
+            !row.external &&
+              workspaces.sessions.get(row.id) === row &&
+              row.controlledTask === row.task,
           ]),
         ),
       )
@@ -584,29 +780,22 @@ export function managedFollow(
         : managed
       const cached = stamps.get(name)
       const old = cached?.sourceKey === task.identity?.key ? cached : undefined
-      const takeover = [...history.managed].some((key) => old?.sources?.has(key))
       const document = derived.documentOf(name)
       if (
         old?.value === value &&
         document &&
-        !takeover &&
         !force &&
         (!observed || !artifactsChanged(task, document))
       ) {
         seen.add(name)
         continue
       }
-      // A raw proposal visible before takeover must also disappear from
-      // the run log. Rebuild it from managed completions and other clients.
-      if (takeover) {
-        derived.remove(name)
-        stamps.delete(name)
-      }
       // Persist only managed reports. When both sources are present, publish
       // just the merged patch to the live run, avoiding transient starts and
       // completions on every refresh of the external log.
       if (history.steps.length && (!observed || old?.managed !== managed)) {
-        if (!observed && !old) derived.remove(name)
+        // The last observer left. Resume from the managed projection alone.
+        if (!observed && (!old || old.records)) derived.remove(name)
         const log = snapshot(fact.repoRoot, history.steps)
         await ensureDerived(
           {
@@ -625,25 +814,33 @@ export function managedFollow(
       let records: ShownStep[] | undefined
       let recovered: Snapshot | undefined
       let loop: ReviewLoop | undefined
-      let sources: Set<string> | undefined
+      let conflicts: TiedTransitions
+      let receipts: ReceiptWindows | undefined
       if (observed) {
         const previous =
-          (takeover ? undefined : old?.records) ??
-          (await readProjection(dataDir(), fact, undefined, task.identity))?.steps ??
-          []
+          (await readProjection(dataDir(), fact, undefined, task.identity))?.steps ?? []
+        // Receipts never contribute to a legacy display snapshot. Keep its
+        // clipped history on revocation only while all its sources remain.
+        const lostSnapshot = old?.snapshot?.sources?.some(
+          (source) => !history.observations.some((row) => row.source === source),
+        )
         const progress = await observedProgress(
           task,
           history,
           previous,
-          takeover ? undefined : old?.snapshot,
-          takeover ? undefined : old?.loop,
+          lostSnapshot ? undefined : old?.snapshot,
+          old?.receipts,
         )
         if (!progress) continue
         recovered = progress.snapshot
         records = progress.records
+        receipts = progress.windows
         loop = progress.loop
-        sources = new Set(takeover ? undefined : old?.sources)
-        for (const { key } of history.observations) sources.add(key)
+        // A late prefix or tie can change an earlier round. Replay merged
+        // receipts from a clean transient state under the same source ID.
+        // Keep legacy partial projections and the independent managed owner.
+        conflicts = progress.receiptTimeline?.conflicts
+        derived.remove(name)
         applyObservedProgress(task, progress, derived, document?.settings, owner)
       }
       seen.add(name)
@@ -655,7 +852,8 @@ export function managedFollow(
         snapshot: recovered,
         loop,
         managed,
-        sources,
+        receipts,
+        conflicts,
       })
     }
     for (const item of derived.list(undefined, true)) {
@@ -665,9 +863,9 @@ export function managedFollow(
           !seen.has(item.workflow))
       ) {
         derived.removeById(item.id)
-        stamps.delete(item.workflow)
       }
     }
+    for (const name of stamps.keys()) if (!seen.has(name)) stamps.delete(name)
     previous = signature
     checked = Date.now()
   }
@@ -675,8 +873,10 @@ export function managedFollow(
     source,
     sync,
     refreshArtifacts,
-    observedEdges: (name: string, document: WorkflowDocument) =>
-      reviewEdges(document, stamps.get(name)?.loop),
+    observedEdges(name: string, document: WorkflowDocument, state: RunState) {
+      const stamp = stamps.get(name)
+      return observedEdges(document, state, stamp?.loop, stamp?.conflicts)
+    },
     owner: (name: string) => {
       const id = stamps.get(name)?.owner
       return id === derived.sessionOf(name) ? id : undefined

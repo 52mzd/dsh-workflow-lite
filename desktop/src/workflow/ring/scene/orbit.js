@@ -9,6 +9,18 @@ import * as THREE from 'three'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { createFrameLoop } from './orbitLifecycle.js'
+import { createCanvasOrbit } from './orbitCanvas.js'
+import { visitNeighbours } from './orbitNeighbors.js'
+import {
+  createCanvasSurface,
+  createOrbitSurface,
+  manageTargets,
+  parkWhenHidden,
+  syncOrbitSize,
+  watchDensity,
+} from './orbitResources.js'
+import { createSignalBuffers } from './orbitSignals.js'
 export function createOrbit(host, SR, ui, signal) {
   'use strict'
 
@@ -73,8 +85,8 @@ export function createOrbit(host, SR, ui, signal) {
     while (!v) v = R()
     return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v)
   }
-  const MONO = '"Ring Mono","Noto Sans SC","PingFang SC",ui-monospace,Menlo,monospace'
-  const CJK = '"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif'
+  const CJK = '"Noto Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif'
+  const MONO = '"Ring Mono",' + CJK
 
   /* ================= 1. 配置：和蜘蛛款同一套智能体 / 工作流（换成你自己的即可） ================= */
 
@@ -215,8 +227,11 @@ export function createOrbit(host, SR, ui, signal) {
 
   /* ================= 3. 3D 场景 ================= */
 
-  const cv = $('#gl')
+  const glLife = new AbortController()
+  let cv = $('#gl')
   let renderer = null,
+    software,
+    loop,
     scene,
     camera,
     composer = null,
@@ -224,11 +239,10 @@ export function createOrbit(host, SR, ui, signal) {
     world,
     hud,
     spin // spin：神经网 + 智能体扇区环，一起慢转
-  let trGeo,
+  let signalBuffers,
     coreSpr,
     brainLines,
     brainPts,
-    sigGeo,
     sigMat,
     streaks,
     dust,
@@ -274,6 +288,9 @@ export function createOrbit(host, SR, ui, signal) {
     NZ = null,
     MEM = null
   let glOK = false
+  let showTargets,
+    contextLost = false,
+    densityLimit = 1.75
   let mono = 0,
     bloomOn = true,
     pr = 1 // 全程彩色 + 辉光
@@ -473,17 +490,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     }
 
     // 局部连接：空间网格找最近邻
-    const CELL = 0.16,
-      grid = new Map(),
-      key = (a, b, c) => a + ',' + b + ',' + c
-    for (let i = 0; i < N; i++) {
-      const k = key(Math.floor(px[i] / CELL), Math.floor(py[i] / CELL), Math.floor(pz[i] / CELL))
-      let arr = grid.get(k)
-      if (!arr) grid.set(k, (arr = []))
-      arr.push(i)
-    }
-    const seen = new Set(),
-      LP = [],
+    const LP = [],
       LC = [],
       LG = [],
       LS = []
@@ -494,48 +501,22 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       LS.push(s, s)
     }
     let syn = 0
-    for (let i = 0; i < N; i++) {
-      const gx = Math.floor(px[i] / CELL),
-        gy = Math.floor(py[i] / CELL),
-        gz = Math.floor(pz[i] / CELL)
-      const K = 3,
-        maxD = ng[i] === 13 ? 0.28 : 0.22,
-        cand = []
-      for (let a = -1; a <= 1; a++)
-        for (let b = -1; b <= 1; b++)
-          for (let c = -1; c <= 1; c++) {
-            const arr = grid.get(key(gx + a, gy + b, gz + c))
-            if (!arr) continue
-            for (const j of arr) {
-              if (j === i) continue
-              const d = (px[i] - px[j]) ** 2 + (py[i] - py[j]) ** 2 + (pz[i] - pz[j]) ** 2
-              if (d < maxD * maxD) cand.push([d, j])
-            }
-          }
-      cand.sort((p, q) => p[0] - q[0])
-      for (let n = 0; n < Math.min(K, cand.length); n++) {
-        const j = cand[n][1],
-          lo = Math.min(i, j),
-          hi = Math.max(i, j),
-          id = lo * N + hi
-        if (seen.has(id)) continue
-        seen.add(id)
-        const same = ng[i] === ng[j] && ng[i] < NCL
-        seg(
-          px[i],
-          py[i],
-          pz[i],
-          px[j],
-          py[j],
-          pz[j],
-          ncol(i),
-          ncol(j),
-          same ? ng[i] : 13,
-          same ? 0.55 : 0.32,
-        )
-        syn++
-      }
-    }
+    visitNeighbours(px, py, pz, ng, (i, j) => {
+      const same = ng[i] === ng[j] && ng[i] < NCL
+      seg(
+        px[i],
+        py[i],
+        pz[i],
+        px[j],
+        py[j],
+        pz[j],
+        ncol(i),
+        ncol(j),
+        same ? ng[i] : 13,
+        same ? 0.55 : 0.32,
+      )
+      syn++
+    })
     // 远程细丝：让网更密、更乱一点
     for (let k = 0; k < 12000; k++) {
       const i = (R() * N) | 0,
@@ -683,24 +664,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     spin.add(brainPts)
 
     // 信号脉冲：一个点缓冲，头亮尾暗
-    const SIGN = 4000
-    sigGeo = new THREE.BufferGeometry()
-    sigGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(new Float32Array(SIGN * 3), 3).setUsage(THREE.DynamicDrawUsage),
-    )
-    sigGeo.setAttribute(
-      'col',
-      new THREE.BufferAttribute(new Float32Array(SIGN * 3), 3).setUsage(THREE.DynamicDrawUsage),
-    )
-    sigGeo.setAttribute(
-      'sz',
-      new THREE.BufferAttribute(new Float32Array(SIGN), 1).setUsage(THREE.DynamicDrawUsage),
-    )
-    sigGeo.setAttribute(
-      'al',
-      new THREE.BufferAttribute(new Float32Array(SIGN), 1).setUsage(THREE.DynamicDrawUsage),
-    )
+    signalBuffers = createSignalBuffers()
     sigMat = new THREE.ShaderMaterial({
       uniforms: { map: { value: SPRITE }, uPx: uni.uPx },
       vertexShader: SIG_VS,
@@ -709,21 +673,11 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
-    const sp = new THREE.Points(sigGeo, sigMat)
+    const sp = new THREE.Points(signalBuffers.points, sigMat)
     sp.frustumCulled = false
     spin.add(sp)
-    trGeo = new THREE.BufferGeometry()
-    trGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(new Float32Array(6000 * 6), 3).setUsage(THREE.DynamicDrawUsage),
-    )
-    trGeo.setAttribute(
-      'color',
-      new THREE.BufferAttribute(new Float32Array(6000 * 6), 3).setUsage(THREE.DynamicDrawUsage),
-    )
-    trGeo.setDrawRange(0, 0)
     const tl = new THREE.LineSegments(
-      trGeo,
+      signalBuffers.trails,
       new THREE.LineBasicMaterial({
         vertexColors: true,
         transparent: true,
@@ -967,7 +921,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     tc.height = TH
     tapeCtx = tc.getContext('2d')
     tapeTex = new THREE.CanvasTexture(tc)
-    tapeTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
+    tapeTex.anisotropy = renderer?.capabilities.getMaxAnisotropy() ?? 1
     tapeRing = polarRing(2.18, 2.28, 360, tapeTex, 0.85)
     tapeRing.position.z = 0.03
     hud.add(tapeRing)
@@ -977,7 +931,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     rc.height = RH
     ringCtx = rc.getContext('2d')
     ringTex = new THREE.CanvasTexture(rc)
-    ringTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
+    ringTex.anisotropy = tapeTex.anisotropy
     ringRing = polarRing(2.31, 2.69, 512, ringTex, 1)
     ringRing.position.z = -0.04
     spin.add(ringRing)
@@ -1178,17 +1132,26 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     scene.add(dust)
   }
 
-  /* ---------- 建场景（WebGL 不可用时只跑面板） ---------- */
-  try {
-    renderer = new THREE.WebGLRenderer({
-      canvas: cv,
-      alpha: !!desktop,
-      antialias: true,
-      powerPreference: 'high-performance',
+  /* ---------- 建场景，主窗口可在没有 WebGL 时沿用同一份几何和镜头 ---------- */
+  function useCanvas(ctx) {
+    software = createCanvasOrbit(ctx, {
+      brainLines,
+      brainPts,
+      signalBuffers,
+      spin,
+      hud,
+      barcode,
+      bands: [tapeRing, ringRing, dashRing],
     })
-    renderer.setClearColor(desktop ? 0x000000 : 0x03050a, desktop ? 0 : 1)
-    pr = Math.min(window.devicePixelRatio || 1, 1.75)
-    renderer.setPixelRatio(pr)
+    loop = createFrameLoop(frame, 20)
+    showTargets = parkWhenHidden(signal, software.release)
+    densityLimit = Math.min(densityLimit, 1.25)
+    cv.dataset.renderer = 'canvas'
+  }
+  try {
+    const surface = createOrbitSurface(cv, desktop)
+    cv = surface.canvas
+    renderer = surface.renderer
     scene = new THREE.Scene()
     camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.05, 200)
     camera.position.set(0, 0, 10)
@@ -1198,14 +1161,17 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     world.add(spin)
     buildBrain()
     buildHud()
-    if (!desktop) buildSky()
-    if (EffectComposer && UnrealBloomPass && RenderPass) {
+    if (!desktop && renderer) buildSky()
+    if (surface.ctx) useCanvas(surface.ctx)
+    if (renderer && EffectComposer && UnrealBloomPass && RenderPass) {
       composer = new EffectComposer(renderer)
       composer.addPass(new RenderPass(scene, camera))
       bloomPass = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.62, 0.42, 0.3)
       composer.addPass(bloomPass)
       if (desktop) composer.addPass(desktop.composite)
+      showTargets = manageTargets(composer, bloomPass, glLife.signal)
     } else bloomOn = false
+    if (renderer) cv.dataset.renderer = 'webgl'
     glOK = true
   } catch (e) {
     console.error(e)
@@ -1216,6 +1182,11 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   const tmpV = glOK ? new THREE.Vector3() : null,
     tmpW = glOK ? new THREE.Vector3() : null
   const signalPosition = (slot) => (slot === CRAWLER ? probe.p : CL[slot])
+  function clearPulses() {
+    signals.length = 0
+    for (const a of AG) a.flash = a.hitT = 0
+    for (const scan of scans) scan.m.visible = false
+  }
   function sendSignal(a, b, colHex, cb, kind) {
     rateCur++
     lastHand = { a, b, col: colHex, t: 3 }
@@ -1310,7 +1281,9 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   const PMAX = 1800
   // 背景粒子密度：0 = 第一版的样子（只有任务脉冲）。想更热闹就把数字调大，比如 {chatter: 20, spark: 10, meteor: 1.2, burst: 2}
   const AMBIENT = { chatter: 0, spark: 0, meteor: 0, burst: 0 }
-  const parts = Array.from({ length: PMAX }, () => ({
+  // Keep the same pool limit and reuse order without reserving dormant particles.
+  const parts = []
+  const createParticle = () => ({
     on: false,
     m: 0,
     ax: 0,
@@ -1329,7 +1302,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     al: 1,
     tr: 4,
     gap: 0.03,
-  }))
+  })
   let pFree = 0,
     partAlive = 0,
     partScale = 1,
@@ -1341,11 +1314,12 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   function pGet() {
     for (let n = 0; n < PMAX; n++) {
       const i = (pFree + n) % PMAX
-      if (!parts[i].on) {
+      const particle = (parts[i] ??= createParticle())
+      if (!particle.on) {
         pFree = (i + 1) % PMAX
-        parts[i].on = true
-        parts[i].u = 0
-        return parts[i]
+        particle.on = true
+        particle.u = 0
+        return particle
       }
     }
     return null
@@ -1476,7 +1450,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     for (let k = 0; k < AMBIENT.burst; k++) spawnMeteor(c, chanAng[ch])
   }
   function partStep(dt) {
-    if (!glOK) return
+    if (!glOK || !(parts.length || AMBIENT.chatter || AMBIENT.spark || AMBIENT.meteor)) return
     const live = liveN(),
       l = busyList()
     chatAcc += dt * AMBIENT.chatter * (1 + 0.2 * live) * partScale
@@ -1630,8 +1604,8 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     const w = cv.clientWidth || 1,
       h = cv.clientHeight || 1,
       k = clamp((window.devicePixelRatio || 1) * bs, 1, 3)
-    cv.width = Math.round(w * k)
-    cv.height = Math.round(h * k)
+    if (cv.width !== Math.round(w * k)) cv.width = Math.round(w * k)
+    if (cv.height !== Math.round(h * k)) cv.height = Math.round(h * k)
     x.setTransform(k, 0, 0, k, 0, 0)
     return [w, h]
   }
@@ -1708,8 +1682,17 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     }
   }
   const spinA = () => (spin ? spin.rotation.z : 0)
-  function drawRing() {
-    if (!glOK) return
+  let lastFlips
+  function drawRing(force = true) {
+    if (!glOK || !playing) return
+    // The mesh rotates in WebGL. Between data, hover and font updates the
+    // engraving changes only when a label flips or a highlight is fading.
+    const angle = spinA()
+    const flips = chanAng.map((th) => Math.sin(th + angle) < 0)
+    for (let k = 0; k < sectorCount(); k++) flips.push(Math.sin(secAng(k) + angle) < -1e-4)
+    const fading = AG.some((a) => a.hitT > 0 || a.bad > 0.05) || chanFlash.some((f) => f > 0)
+    if (!force && !fading && lastFlips && flips.every((flip, i) => flip === lastFlips[i])) return
+    lastFlips = fading ? null : flips
     const c = ringCtx
     c.clearRect(0, 0, RW, RH)
     // 外圈刻度
@@ -1720,7 +1703,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     CH.forEach((ch, j) => {
       const th = chanAng[j],
         f = chanFlash[j]
-      drawAt(c, uOf(th) * RW, 25, Math.sin(th + spinA()) < 0, (q) => {
+      drawAt(c, uOf(th) * RW, 25, flips[j], (q) => {
         q.strokeStyle = rgba(ch.col, 0.5 + 0.5 * f)
         q.lineWidth = 2
         q.beginPath()
@@ -1750,7 +1733,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       const a = AG[k],
         th = secAng(k),
         on = k === 0 || !!a.cur,
-        flip = Math.sin(th + spinA()) < -1e-4
+        flip = flips[CH.length + k]
       const prog = k === 0 ? 1 - clamp(chiefT / chiefDur, 0, 1) : a.cur ? a.prog : 0,
         hit = clamp(a.hitT, 0, 1)
       drawAt(c, uOf(th) * RW, 78, flip, (q) => {
@@ -1791,7 +1774,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     ringTex.needsUpdate = true
   }
   function drawTape() {
-    if (!glOK) return
+    if (!glOK || !playing) return
     tapeDirty = false
     const c = tapeCtx
     c.clearRect(0, 0, TW, TH)
@@ -1820,11 +1803,27 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     hover = -1,
     needsT = 1,
     uiAcc = 0,
-    tapeAcc = 0,
-    lastNow = performance.now()
-  const SIGBUF = 4000
-  const TRMAX = 6000
+    tapeAcc = 0
+  loop ??= createFrameLoop(frame, desktop?.fps)
+  let playing = false,
+    hasSize = false,
+    projected = false
+  function canRender() {
+    return playing && hasSize && glOK && !contextLost && !ui.graphMode
+  }
+  function redraw(seconds) {
+    needsT = seconds
+    const active = canRender()
+    showTargets?.(active)
+    if (active) loop.wake()
+    else {
+      loop.stop()
+      projected = false
+      if (drag || hover >= 0) cancelGesture()
+    }
+  }
   function writeSignals() {
+    const { points: sigGeo, trails: trGeo } = signalBuffers
     const P = sigGeo.attributes.position.array,
       C = sigGeo.attributes.col.array,
       S = sigGeo.attributes.sz.array,
@@ -1834,7 +1833,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     let n = 0,
       m = 0
     const put = (p, col, sz, al) => {
-      if (n >= SIGBUF) return
+      if (n >= S.length) return
       P[n * 3] = p.x
       P[n * 3 + 1] = p.y
       P[n * 3 + 2] = p.z
@@ -1847,7 +1846,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     }
     // 拖尾光线：两端亮度不同，叠加混合下就是一条渐隐的彗尾
     const line = (p, q, col, a0, a1) => {
-      if (m >= TRMAX) return
+      if (m * 6 >= LP.length) return
       const o = m * 6
       LP[o] = p.x
       LP[o + 1] = p.y
@@ -1900,14 +1899,8 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         tmpW.copy(tmpV)
       }
     }
-    for (let i = n; i < sigLast; i++) S[i] = 0
-    sigLast = n
-    for (const k of ['position', 'col', 'sz', 'al']) sigGeo.attributes[k].needsUpdate = true
-    trGeo.setDrawRange(0, m * 2)
-    trGeo.attributes.position.needsUpdate = true
-    trGeo.attributes.color.needsUpdate = true
+    signalBuffers.update(n, m)
   }
-  let sigLast = 0
 
   function updateScene(dt) {
     // 神经团活跃度：干活时按节律放电，刚收到信号时闪一下
@@ -2049,7 +2042,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       s.m.material.opacity = (1 - k) * 0.9
       s.m.lookAt(camera.position)
     })
-    if (desktop) return
+    if (desktop || software) return
     streaks.material.uniforms.uTime.value = animT
     streaks.material.uniforms.uBoost.value = boost
     dust.rotation.y = animT * 0.004
@@ -2065,13 +2058,9 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     boost *= Math.exp(-dt * 0.9)
     if (lastHand) lastHand.t -= dt
   }
-  function frame(now) {
-    if (!playing || signal.aborted) return
-    animation = requestAnimationFrame(frame)
-    if (desktop && now - lastNow < 1000 / desktop.fps) return
-    const real = (now - lastNow) / 1000,
-      dt = Math.min(0.1, real)
-    lastNow = now
+  function frame(real) {
+    if (!canRender() || signal.aborted) return false
+    const dt = Math.min(0.1, real)
     if (!paused) {
       simStep(dt)
       decay(dt)
@@ -2083,9 +2072,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       uiAcc = 0
       renderList()
       renderBottom()
-      renderHeat()
-      renderSpark()
-      drawRing()
+      drawRing(false)
       if (feedDirty) renderFeed()
       if (capDirty) renderCap()
       if (tapeDirty && tapeAcc > 1) {
@@ -2093,7 +2080,6 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         drawTape()
       }
     }
-    if (!glOK || ui.graphMode) return
     if (cam.userT > 0) cam.userT -= dt
     else if (!manual) {
       cam.yaw *= Math.exp(-dt * 0.7)
@@ -2104,7 +2090,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     cam.pos.lerp(cam.want, k)
     cam.tgt.lerp(cam.wantT, k)
     const moving = cam.pos.distanceToSquared(cam.want) > 1e-5 || cam.userT > 0
-    if (paused && !moving && needsT <= 0) return
+    if (paused && !moving && needsT <= 0) return false
     needsT -= dt
     camera.position.copy(cam.pos)
     camera.lookAt(cam.tgt)
@@ -2115,8 +2101,10 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       spin.updateWorldMatrix(true, false)
       desktop.onProjection(camera)
     }
-    if (bloomOn && composer) composer.render()
+    if (software) software.render(scene, camera)
+    else if (bloomOn && composer) composer.render()
     else renderer.render(scene, camera)
+    projected = true
     // 帧率 + 自动降档
     fpsN++
     fpsT += Math.min(real, 2)
@@ -2124,16 +2112,16 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       fps = Math.round(fpsN / fpsT)
       fpsN = 0
       fpsT = 0
-      if (!paused && fps < (desktop ? desktop.fps * 0.47 : 30)) lowT++
+      if (!paused && fps < (software ? 10 : desktop ? desktop.fps * 0.47 : 30)) lowT++
       else lowT = 0
       if (lowT >= 3) {
         lowT = 0
         if (pr > 1) {
-          pr = 1
+          densityLimit = 1
           autoNote = ' · 已自动降清晰度'
           layout()
         } else if (pr > 0.75) {
-          pr = 0.75
+          densityLimit = 0.75
           autoNote = ' · 已自动降清晰度'
           layout()
         } else if (partScale > 0.5) {
@@ -2143,40 +2131,45 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       }
     }
     if (hover >= 0 && !tip.hidden) showTip(hover)
+    return !paused || moving || needsT > 0
   }
 
   /* ---------- 尺寸 ---------- */
   function layout() {
-    if (host.hidden || host.clientWidth < 2) return // 主题被隐藏时不重排
+    hasSize = !host.hidden && host.clientWidth >= 2 && host.clientHeight >= 2
+    if (!hasSize) return redraw(0)
     const r = host.getBoundingClientRect()
     W = Math.max(1, r.width)
     H = Math.max(1, r.height)
-    narrow = W < 760 || W / H < 1.05
+    narrow = W < 820 || H < 470 || W / H < 1.05
     nr.classList.toggle('narrow', narrow)
     host.classList.toggle('compact', narrow)
     if (!narrow && ui.listOpen) toggleList()
     const fr = desktop ? r : fitIn.getBoundingClientRect()
-    bs = Math.min(fr.width / 1920, fr.height / 1080)
+    const fit = Math.min(fr.width / 1920, fr.height / 1080)
+    // The HUD reflows before its controls become too small. The camera
+    // continues to fit the same scene across projects, steps and documents.
+    bs = desktop || narrow ? fit : Math.max(0.86, fit)
     // 画板不锁 16:9：宽度或高度多出来的部分直接让画板变大，四周的面板贴着屏幕边
     const BW = fr.width / bs,
       BH = fr.height / bs
     board.style.width = BW + 'px'
     board.style.height = BH + 'px'
     board.style.setProperty('--s', bs)
-    resizeUI()
+    const clearWidth = resizeUI()
     rowY = rows.map((r) => r.el.offsetTop + r.el.offsetHeight / 2)
     heatWH = sizeCv(heatCv, heatX)
     sparkWH = sizeCv(sparkCv, sparkX)
     renderHeat()
     renderSpark()
     if (feed.length) renderFeed()
-    if (!glOK) return
-    renderer.setPixelRatio(pr)
-    renderer.setSize(W, H, false)
-    if (composer) {
-      composer.setPixelRatio(pr)
-      composer.setSize(W, H)
-    }
+    if (!glOK || contextLost) return
+    // Assigning even the same canvas dimensions resets its drawing buffer.
+    pr = Math.min(window.devicePixelRatio || 1, densityLimit)
+    if (software) {
+      pr = Math.min(pr, Math.sqrt(2_000_000 / (W * H)))
+      software.resize(W, H, pr)
+    } else syncOrbitSize(renderer, composer, W, H, pr)
     camera.aspect = W / H
     const t = Math.tan((camera.fov * Math.PI) / 360),
       Rr = 2.95
@@ -2189,9 +2182,9 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       fitD = Math.max((Rr * H) / (0.94 * W * t), Rr / (0.6 * t))
       camera.setViewOffset(W, H, 0, H * 0.02, W, H)
     } else {
-      const ringPx = Math.min(BH * 0.925, BW - 856) * bs
+      const ringPx = Math.min(fr.height - 136 * bs, fr.width - 856 * fit, clearWidth ?? Infinity)
       fitD = (Rr * H) / (ringPx * t)
-      camera.setViewOffset(W, H, 0, 30 * bs, W, H)
+      camera.setViewOffset(W, H, 0, 30 * fit, W, H)
     }
     camera.updateProjectionMatrix()
     if (!initialFit) {
@@ -2203,17 +2196,20 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     brainLines.material.uniforms.uPx.value = (H * pr) / (2 * t)
     // 星环在屏幕上越小，线条叠得越密，按尺寸减淡，免得小屏糊成一团白
     sizeGain = clamp((Rr * H) / (fitD * t) / 900, 0.32, 1)
-    needsT = 0.6
+    redraw(0.6)
   }
 
   /* ---------- 交互 ---------- */
   const v3 = glOK ? new THREE.Vector3() : null
+  // The monitor supplies its own projection inside frame(). The main
+  // window must wait until the restored canvas actually has a frame.
+  const canPick = () => (desktop ? glOK : projected)
   function screenOf(p) {
     v3.copy(p).applyMatrix4(spin.matrixWorld).project(camera)
     return [((v3.x + 1) / 2) * W, ((1 - v3.y) / 2) * H]
   }
   function pickAt(x, y) {
-    if (!glOK) return -1
+    if (!canPick()) return -1
     let best = -1,
       bd = desktop ? clamp(Math.min(W, H) * 0.096, 13, 44) ** 2 : 44 * 44
     const test = (i, p) => {
@@ -2248,7 +2244,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   }
   // Orbit / free camera. Hit-test against the actual projected sector as well as the clusters.
   function sectorAt(x, y, inner = 2.3, outer = 2.63) {
-    if (!glOK) return -1
+    if (!canPick()) return -1
     const ray = new THREE.Raycaster()
     ray.setFromCamera({ x: (x * 2) / W - 1, y: 1 - (y * 2) / H }, camera)
     const local = ray.ray.applyMatrix4(spin.matrixWorld.clone().invert())
@@ -2285,17 +2281,26 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   const touches = new Map()
   let drag = null,
     pinch = 0
+  function cancelGesture() {
+    for (const id of touches.keys()) {
+      if (cv.hasPointerCapture?.(id)) cv.releasePointerCapture(id)
+    }
+    touches.clear()
+    drag = null
+    pinch = 0
+    cv.classList.remove('drag')
+    clearHint()
+  }
   function fingerDistance() {
     const [a, b] = touches.values()
     return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
   }
   function adjustZoom(factor) {
-    if (!glOK) return
     cam.zoom = desktop ? clamp(cam.zoom * factor, 0.94, 1.65) : clamp(cam.zoom * factor, 0.46, 1.95)
-    needsT = 0.9
+    redraw(0.9)
     clearHint()
   }
-  cv.addEventListener('pointerdown', (e) => {
+  function startTouch(e) {
     if (e.button !== 0) return
     const x = e.clientX,
       y = e.clientY
@@ -2305,8 +2310,8 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     try {
       cv.setPointerCapture(e.pointerId)
     } catch {}
-  })
-  cv.addEventListener('pointermove', (e) => {
+  }
+  function moveTouch(e) {
     const x = e.clientX,
       y = e.clientY
     if (drag && touches.has(e.pointerId)) {
@@ -2323,7 +2328,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       drag.x = x
       drag.y = y
       if (Math.abs(x - drag.sx) + Math.abs(y - drag.sy) > 4) drag.moved = true
-      if (drag.moved && glOK) {
+      if (drag.moved) {
         if (!manual) {
           manual = true
           fixedT = animT
@@ -2332,7 +2337,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         cam.yaw -= dx * 0.0055
         cam.pitch = clamp(cam.pitch + dy * 0.0048, -1.52, 1.52)
         cam.userT = 0.45
-        needsT = 0.6
+        redraw(0.6)
         cv.classList.add('drag')
         clearHint()
       }
@@ -2344,7 +2349,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     cv.classList.toggle('hov', i >= 0)
     if (i >= 0) showTip(i)
     else tip.hidden = true
-  })
+  }
   function endTouch(e) {
     if (!touches.delete(e.pointerId)) return
     if (touches.size) {
@@ -2357,19 +2362,25 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     cv.classList.remove('drag')
     if (click) selectCluster(hitNode(e.clientX, e.clientY))
   }
-  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'])
-    cv.addEventListener(t, endTouch)
-  cv.addEventListener('pointerleave', () => {
-    if (!drag) clearHint()
-  })
-  cv.addEventListener(
-    'wheel',
-    (e) => {
-      e.preventDefault()
-      adjustZoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.025 : e.ctrlKey ? 0.01 : 0.0013)))
-    },
-    { passive: false },
-  )
+  function bindCanvas(signal) {
+    const onCanvas = (type, handler, options) =>
+      cv.addEventListener(type, (event) => canPick() && handler(event), { ...options, signal })
+    onCanvas('pointerdown', startTouch)
+    onCanvas('pointermove', moveTouch)
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) onCanvas(t, endTouch)
+    onCanvas('pointerleave', () => {
+      if (!drag) clearHint()
+    })
+    onCanvas(
+      'wheel',
+      (e) => {
+        e.preventDefault()
+        adjustZoom(Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.025 : e.ctrlKey ? 0.01 : 0.0013)))
+      },
+      { passive: false },
+    )
+  }
+  bindCanvas(renderer ? glLife.signal : signal)
   function syncButtons() {
     $$('[data-f="mode"]').forEach((b) => (b.textContent = manual ? '自由' : MODES[modeI].zh))
     $$('[data-act="pause"]').forEach((b) => {
@@ -2382,7 +2393,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
   function chooseCamera(index) {
     modeI = index
     manual = false
-    needsT = 1.8
+    redraw(1.8)
     focus = -1
     clearHint()
     if (cam) {
@@ -2401,8 +2412,9 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         break
       case 'pause':
         paused = !paused
-        needsT = 0.1
+        redraw(0.1)
         syncButtons()
+        renderBottom()
         break
       case 'back':
         back()
@@ -2490,7 +2502,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
         if (ui.activeStep || ui.listOpen || ui.task) ui.escapeScene(e)
         else {
           focus = -1
-          needsT = 0.6
+          redraw(0.6)
         }
       } else if (key === 'v') action('mode')
       else if (key === '0') action('reset')
@@ -2516,25 +2528,72 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     { signal },
   )
 
-  let playing = false,
-    animation = 0
   const sizeWatch = new ResizeObserver(() => {
     if (playing) layout()
   })
   sizeWatch.observe(host)
-  document.fonts.ready.then(() => {
-    if (!signal.aborted && playing) {
+  watchDensity(signal, () => {
+    if (playing) layout()
+  })
+  if (!desktop && renderer && glOK) {
+    let fallbackTimer
+    const cancelFallback = () => clearTimeout(fallbackTimer)
+    glLife.signal.addEventListener('abort', cancelFallback, { once: true })
+    function resume() {
+      cancelFallback()
+      contextLost = false
+      $('#glFail').hidden = true
+      if (!playing) return redraw(0)
+      layout()
+      drawRing()
+      renderBottom()
+    }
+    function fallback() {
+      const surface = createCanvasSurface(cv, true)
+      if (!surface) return
+      releaseWebGL()
+      cv = surface.canvas
+      useCanvas(surface.ctx)
+      bindCanvas(signal)
+      fps = fpsN = fpsT = lowT = 0
+      resume()
+    }
+    cv.addEventListener(
+      'webglcontextlost',
+      (event) => {
+        event.preventDefault()
+        if (contextLost) return
+        contextLost = true
+        // Three can recover a transient loss. Some hosts never restore it.
+        fallbackTimer = setTimeout(fallback, 3000)
+        redraw(0)
+        clearPulses()
+        if (playing) {
+          renderList()
+          renderBottom()
+        }
+        $('#glFail').hidden = false
+      },
+      { signal: glLife.signal },
+    )
+    cv.addEventListener('webglcontextrestored', resume, { signal: glLife.signal })
+  }
+  // The first scene can arrive after fonts.ready. Canvas labels must refresh
+  // when a later inscription requests an additional weight, even while paused.
+  document.fonts.addEventListener(
+    'loadingdone',
+    () => {
+      if (!playing) return
       drawRing()
       drawTape()
       layout()
-    }
-  })
+    },
+    { signal },
+  )
   function play(enabled) {
     if (enabled === playing) return
     playing = enabled
-    cancelAnimationFrame(animation)
-    if (!playing) return
-    lastNow = performance.now()
+    if (!playing) return redraw(0)
     layout()
     drawRing()
     drawTape()
@@ -2542,38 +2601,52 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     renderFeed()
     renderCap()
     renderBottom()
-    renderHeat()
-    renderSpark()
     syncButtons()
-    animation = requestAnimationFrame(frame)
+  }
+  function releaseWebGL() {
+    if (glLife.signal.aborted) return
+    glLife.abort()
+    // Dispose GPU storage and detach Three's listeners while retaining
+    // the CPU geometry and texture sources used by the software renderer.
+    const disposed = new Set()
+    function release(value) {
+      if (value && !disposed.has(value)) {
+        disposed.add(value)
+        value.dispose?.()
+      }
+    }
+    scene?.traverse((node) => {
+      release(node.geometry)
+      for (const mat of [node.material].flat()) {
+        release(mat?.map)
+        release(mat)
+      }
+    })
+    release(SPRITE)
+    release(tapeTex)
+    release(ringTex)
+    release(desktop?.composite)
+    // UnrealBloomPass.dispose in Three r147 omits its high-pass material.
+    release(bloomPass?.materialHighPassFilter)
+    release(bloomPass)
+    release(composer)
+    release(renderer)
+    if (!contextLost) renderer?.forceContextLoss()
+    if (!software) cv.width = cv.height = 1
+    renderer = composer = bloomPass = null
   }
   signal.addEventListener(
     'abort',
     () => {
       play(false)
       sizeWatch.disconnect()
-      const disposed = new Set()
-      function release(value) {
-        if (value && !disposed.has(value)) {
-          disposed.add(value)
-          value.dispose?.()
-        }
+      releaseWebGL()
+      software?.release()
+      // WebKit may defer reclaiming detached backing stores for several
+      // subsequent visits, well after the scene has released its textures.
+      for (const canvas of [heatCv, sparkCv, ringCtx?.canvas, tapeCtx?.canvas]) {
+        if (canvas) canvas.width = canvas.height = 1
       }
-      scene?.traverse((node) => {
-        release(node.geometry)
-        for (const mat of [node.material].flat()) {
-          release(mat?.map)
-          release(mat)
-        }
-      })
-      release(SPRITE)
-      release(tapeTex)
-      release(ringTex)
-      release(desktop?.composite)
-      release(bloomPass)
-      release(composer)
-      release(renderer)
-      renderer?.forceContextLoss()
     },
     { once: true },
   )
@@ -2584,17 +2657,18 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     hitNode,
     sectorAt,
     scanAt,
-    clearPulses() {
-      signals.length = 0
-      for (const a of AG) a.flash = a.hitT = 0
-      for (const scan of scans) scan.m.visible = false
+    clearPulses,
+    pulseVisit(origin, dest, bad) {
+      // Polling continues while WebGL is lost, but only simStep drains signals.
+      if (!canRender() || paused) return
+      AG[dest].hitT = 1
+      sendSignal(origin, dest, bad ? BAD : AG[dest].col, null, bad ? 'bad' : 'pulse')
     },
     project(slot, radius) {
       const a = secAng(slot)
       return screenOf(new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, -0.04))
     },
     AG,
-    BAD,
     CJK,
     MODES,
     MONO,
@@ -2609,7 +2683,12 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     drawTape,
     feedEl,
     fmt,
-    glOK,
+    get glOK() {
+      return glOK && !contextLost
+    },
+    get software() {
+      return !!software
+    },
     heatX,
     hms,
     pad,
@@ -2656,7 +2735,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
       focus = index
     },
     set needsT(value) {
-      needsT = value
+      redraw(value)
     },
   }
 }

@@ -22,7 +22,7 @@ func TestWarmDialogueIncrementalAndReplaced(t *testing.T) {
 `, root)
 	message := func(text string) string { return visible("s", "AgentMessage", "commentary", "Text", text, 5) }
 	create(t, file, []byte(header+message("first")))
-	dsh := filepath.Join(os.Getenv("DSH_HOME"), "sessions", projectKey(root), "session-other/session.v4.jsonl")
+	dsh := filepath.Join(os.Getenv("DSH_HOME"), "sessions", DSHProjectKey(root), "session-other/session.v4.jsonl")
 	create(t, dsh, []byte(fmt.Sprintf(`{"type":"session","id":"session-other","cwd":%q}
 {"type":"turn/start","time":1,"data":{"turn":1}}
 `, root)))
@@ -112,7 +112,7 @@ func TestWarmDialogueBoundsMetadata(t *testing.T) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	home := t.TempDir()
 	t.Setenv("DSH_HOME", home)
-	file := filepath.Join(home, "sessions", projectKey(root), "session-q", "session.v4.jsonl")
+	file := filepath.Join(home, "sessions", DSHProjectKey(root), "session-q", "session.v4.jsonl")
 	keys := []string{"dsh_q"}
 	header := fmt.Sprintf(`{"type":"session","id":"session-q","cwd":%q}`+"\n", root)
 	const opening = `{"type":"turn/start","time":1,"data":{"turn":1}}` + "\n"

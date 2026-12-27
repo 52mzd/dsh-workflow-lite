@@ -17,7 +17,7 @@ import {
   Square,
   WrapText,
 } from 'lucide-react'
-import { names, roleNames } from '../../model'
+import { clientName, isRelayHost, roleNames } from '../../model'
 import { ClientMark } from './ClientMark'
 import { Compose, sameDestination, SessionID, sessionTitle, type Thread } from './Sessions'
 import { Decision } from './Decisions'
@@ -59,7 +59,7 @@ const fullStamp = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeSt
 
 export function recordClients(entry: Entry) {
   const clients = entry.hosts?.length ? entry.hosts : [entry.host]
-  return clients.map((host) => names[host]).join(' · ')
+  return clients.map(clientName).filter(Boolean).join(' · ') || '未知客户端'
 }
 
 const stateIcons: Record<string, typeof Activity> = {
@@ -181,8 +181,10 @@ const HistoryRows = memo(function HistoryRows({
             >
               <strong title={entry.name}>{entry.name}</strong>
               <time title={fullStamp.format(entry.started)}>{clock.format(entry.started)}</time>
-              <Status value={entry.status} label={entry.waiting} />
-              <small>{recordClients(entry)}</small>
+              <span className={css.summary}>
+                <Status value={entry.status} label={entry.waiting} />
+                <small>{recordClients(entry)}</small>
+              </span>
               {entry.managed && (
                 <span className={css.managedRow}>
                   {['托管', entry.round ? '第 ' + entry.round + ' 轮' : '', entry.phase]
@@ -338,6 +340,7 @@ function recordedSession(
       ? tasks?.find((t) => t.id === data.task && t.generation === generation)
       : undefined
   const host = step.host ?? entry.host
+  if (!isRelayHost(host)) return
   let unavailable = step.unavailable
   if (!unavailable) {
     if (run?.state === 'running' || run?.state === 'waiting')
@@ -548,7 +551,7 @@ export function RecordReader({
                 </span>
                 <strong>{s.name}</strong>
                 <small>
-                  {s.host && names[s.host] + ' · '}
+                  {s.host && (clientName(s.host) || '未知客户端') + ' · '}
                   {i === currentStep && question
                     ? waitingLabel(question)
                     : (labels[s.status] ?? s.status)}
@@ -575,7 +578,7 @@ export function RecordReader({
         <div className={css.console}>
           <h3>
             <ClientMark host={host} size={26} />
-            {names[host]}
+            {clientName(host) || '未知客户端'}
             {step?.role && ' · ' + roleNames[step.role]}
             <small>客户端输出</small>
           </h3>

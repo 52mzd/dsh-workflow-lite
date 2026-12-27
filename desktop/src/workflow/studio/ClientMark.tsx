@@ -1,12 +1,9 @@
-import { Asterisk, Bot, Box, Command, Pi } from 'lucide-react'
-import type { Host } from '../../model'
-import type { Host as ProjectHost } from './ProjectHostModel'
+import type { RelayHost } from '../../model'
+import { clientIcon } from '../../ui'
 import css from './ClientMark.module.css'
 
-const glyphs = { codex: Command, dsh: Bot, claude: Asterisk, opencode: Box, pi: Pi }
-
-export function ClientMark({ host, size }: { host: Host | ProjectHost; size: number }) {
-  const Icon = glyphs[host] ?? Box
+export function ClientMark({ host, size }: { host: RelayHost; size: number }) {
+  const Icon = clientIcon(host)
   return (
     <svg
       className={css.mark}

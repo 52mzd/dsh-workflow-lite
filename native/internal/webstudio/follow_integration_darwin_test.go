@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 )
 
 const (
@@ -79,8 +80,7 @@ func appendStep(path, line string) error {
 }
 
 func dshLog(home, project string) string {
-	// The test project lives under a plain ASCII macOS temporary path.
-	key := "--" + strings.ReplaceAll(strings.Trim(project, "/"), "/", "-") + "--"
+	key := evidence.DSHProjectKey(project)
 	return filepath.Join(home, ".dsh/sessions", key, "session-example/session.v4.jsonl")
 }
 

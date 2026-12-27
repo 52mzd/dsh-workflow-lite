@@ -190,6 +190,14 @@ func TestLauncherWatchHeadlessCodexAndDSH(t *testing.T) {
 		return true
 	}
 	expect("DSH chat without a task", unbound)
+	appendLog(chat, dshStep("2.1"))
+	expect("DSH operation before binding", func(rows []launcher.Project) bool {
+		return unbound(rows) && rows[0].SpecRune == "读取上下文"
+	})
+	appendLog(chat, launcherDSHTurn("turn/end", 1)+launcherDSHTurn("turn/start", 2))
+	expect("ordinary next turn clears operation", func(rows []launcher.Project) bool {
+		return unbound(rows) && rows[0].SpecRune == ""
+	})
 	appendLog(dshFile, launcherDSHTurn("turn/start", 2))
 	expect("resumed DSH in Beta, plain chat in Alpha", func(rows []launcher.Project) bool {
 		return unbound(rows) && len(rows) == 2 && rows[1].Root == dsh && rows[1].Current == "2.3"

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 )
@@ -80,7 +81,7 @@ func (db *Service) projectGraph(ctx context.Context, root string, entry follow.E
 		if r.Cwd != root || len(r.External) == 0 || r.Task != filepath.Base(entry.Ref) {
 			continue
 		}
-		if r.ID == "managed:"+entry.Generation && (r.Host == "codex" || r.Host == "dsh") {
+		if r.ID == "managed:"+entry.Generation && client.SupportsRelay(r.Host) {
 			// follow.ts uses host + "_" + row.id for an aggregate report.
 			// Match the exact completion, not just the report's latest host.
 			managedKey = r.Host + "_" + r.ID
@@ -93,7 +94,7 @@ func (db *Service) projectGraph(ctx context.Context, root string, entry follow.E
 		if !ok {
 			continue
 		}
-		if key, err := follow.SessionKey(r.Host, session); err == nil {
+		if key, err := follow.ObservedKey(r.Host, session); err == nil {
 			keys[key] = true
 		}
 	}

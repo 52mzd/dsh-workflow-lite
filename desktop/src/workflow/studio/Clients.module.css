@@ -132,15 +132,25 @@
   flex-direction: column;
   gap: 20px;
 }
-.group:first-child {
+.group:nth-child(odd) {
   padding-right: var(--gap);
 }
-.group + .group {
+.group:nth-child(even) {
   border-left: 1px solid var(--hairline);
   padding-left: var(--gap);
 }
+.group:nth-child(n + 3) {
+  margin-top: var(--gap);
+  padding-top: var(--gap);
+  border-top: 1px solid var(--hairline);
+}
 .program {
   gap: 12px;
+}
+.scope {
+  color: var(--muted);
+  margin-left: auto;
+  font-size: 12px;
 }
 .name h3 {
   font-size: 17px;
@@ -202,7 +212,13 @@
 }
 .fields .sdk {
   grid-column: 1 / -1;
+  white-space: pre-line;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.fields .sdk p + p {
+  margin-top: 6px;
 }
 .form input {
   width: 100%;
@@ -257,10 +273,11 @@
     grid-template-columns: minmax(0, 1fr);
     gap: var(--gap);
   }
-  .group:first-child {
+  .group:nth-child(odd) {
     padding-right: 0;
   }
   .group + .group {
+    margin-top: 0;
     padding: var(--gap) 0 0;
     border: 0;
     border-top: 1px solid var(--hairline);

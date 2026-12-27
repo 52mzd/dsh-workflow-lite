@@ -100,15 +100,16 @@ func TestFolderReplacementRequiresNewPicker(t *testing.T) {
 }
 
 type blockedFeed struct {
+	follow.Feed
 	scans  int
 	resume chan struct{}
 }
 
-func (f *blockedFeed) Entries(root string) ([]follow.Entry, error) {
+func (f *blockedFeed) EntriesContext(_ context.Context, root string, _ ...string) ([]follow.Entry, error) {
 	return []follow.Entry{{Title: root}}, nil
 }
 
-func (f *blockedFeed) Read(root string) ([]follow.Entry, []upstream.Session, error) {
+func (f *blockedFeed) ReadContext(_ context.Context, root string) ([]follow.Entry, []upstream.Session, error) {
 	f.scans++
 	seq := f.scans
 	<-f.resume

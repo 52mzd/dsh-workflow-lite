@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 )
 
@@ -45,7 +46,7 @@ type historyDetail struct {
 func runEntry(r runner.Run) historyEntry {
 	var hosts []string
 	for i, s := range r.Steps {
-		if i <= r.Index && s.Status != "pending" && (s.Host == "codex" || s.Host == "dsh") && !slices.Contains(hosts, s.Host) {
+		if i <= r.Index && s.Status != "pending" && client.SupportsRelay(s.Host) && !slices.Contains(hosts, s.Host) {
 			hosts = append(hosts, s.Host)
 		}
 	}

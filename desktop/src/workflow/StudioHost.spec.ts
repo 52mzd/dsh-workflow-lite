@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 const send = vi.mocked(invoke)
 const root = '/work/项目'
 
-function setup(runs: Run[] = []) {
+function setup(runs: StudioProps['runs'] = []) {
   const props: StudioProps = {
     root,
     active: true,
@@ -58,6 +58,54 @@ afterEach(() => {
 })
 
 describe('Desktop host for the original editor', () => {
+  it('keeps the observed graph read-only until a managed task is selected', async () => {
+    const { rpc, props, update } = setup()
+    update({ ...props, followSource: null })
+    for (const action of ['pause', 'resume'] as const)
+      await expect(rpc.call('follow/control', { action, workflow: '外部任务' })).rejects.toThrow(
+        '仅供查看',
+      )
+    update({ ...props, followSource: 'current' })
+    await expect(
+      rpc.call('follow/control', { action: 'pause', workflow: '外部任务', sourceKey: 'previous' }),
+    ).rejects.toThrow('仅供查看')
+    expect(send).not.toHaveBeenCalled()
+    send.mockResolvedValueOnce(ok({ action: 'pause', message: '已暂停' }))
+    await rpc.call('follow/control', {
+      action: 'pause',
+      workflow: '受管任务',
+      sourceKey: 'current',
+    })
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('never forwards a relay-only session or silently redirects its saved client choice', async () => {
+    const mixed: StudioProps['runs'][number] = run('mixed', 2)
+    mixed.plan.stages[0].host = 'pi'
+    mixed.plan.stages[1].host = 'opencode'
+    const old = run('original', 1)
+    old.outputs[0].session = null
+    const { sessions, rpc, props, update } = setup([mixed, old])
+    expect(sessions.rows().map((row) => row.id)).toEqual(['thread'])
+    expect(sessions.open('thread')).toBe(true)
+    expect(props.openRun).toHaveBeenCalledWith('original', 1)
+    expect(sessions.open('first-stage')).toBe(false)
+    await expect(
+      rpc.call('run/start', { session: 'first-stage', workflow: '验证', cwd: root }),
+    ).rejects.toThrow('会话已失效')
+    for (const host of ['opencode', 'pi']) {
+      const session = await sessions.create(undefined, root)
+      await expect(
+        rpc.call('host/prepareSession', { session, model: { provider: host, model: host } }),
+      ).rejects.toThrow('多端接力')
+      await expect(sessions.deliver(session, '不应提交')).rejects.toThrow()
+      update({ ...props, host: host as never })
+      await expect(sessions.create(undefined, root)).rejects.toThrow('多端接力')
+      update(props)
+    }
+    expect(send).not.toHaveBeenCalled()
+    expect(props.launch).not.toHaveBeenCalled()
+  })
   it('uses the same task for artifact previews, plans, the instance and its client', async () => {
     const { sessions, rpc, props, update } = setup()
     const linked = { ...props, linkedTask: 'alpha' }

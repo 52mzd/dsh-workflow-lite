@@ -540,13 +540,15 @@ function Shell(props: {
       showRun(id)
       return true
     },
-    async openTemplate(name, sourceKey, view) {
+    async openTemplate(name, sourceKey, view, current) {
       const ticket = ++navigation.current
+      const active = () => ticket === navigation.current && current?.() !== false
       setHubOpen(false)
       if (view === undefined) await wf.refreshCatalog()
-      if (ticket !== navigation.current) return
-      if ((await wf.open(name, { sourceKey, view })) && ticket === navigation.current)
-        setRunId(null)
+      if (!active() || !(await wf.open(name, { sourceKey, view }, active)) || !active())
+        return false
+      setRunId(null)
+      return true
     },
     async create() {
       navigation.current++

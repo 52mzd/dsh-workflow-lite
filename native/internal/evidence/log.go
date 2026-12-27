@@ -74,6 +74,9 @@ func (l *sessionLog) refresh(ctx context.Context, root *os.Root, info os.FileInf
 	}
 	stream := bufio.NewReaderSize(input, 64<<10)
 	var lines recordBuffer
+	if key.host == "codex" {
+		lines.skip = next.skipNonCall
+	}
 	for {
 		if ctx.Err() != nil {
 			// The next read must still see the uncommitted suffix.
@@ -110,16 +113,32 @@ func (l *sessionLog) refresh(ctx context.Context, root *os.Root, info os.FileInf
 	*l = next
 }
 
-// A one-off header or a partial line at the beginning of a tail read.
+// A one-off header.
 func readLine(r *bufio.Reader) ([]byte, int64, error) {
 	var line recordBuffer
 	return line.read(r)
 }
 
+// Drain to the exact next line boundary without copying even a partial image
+// or compacted transcript. An unterminated line must be retried on append.
+func discardLine(r *bufio.Reader) (int64, error) {
+	var n int64
+	for {
+		part, err := r.ReadSlice('\n')
+		n += int64(len(part))
+		if err != bufio.ErrBufferFull {
+			return n, err
+		}
+	}
+}
+
 // Ownership ends with a single scan. Long lines (often screenshots) share
 // scratch space, never retained in a session cursor or pooled between tasks.
 // Like ReadSlice, the result is valid only until the next read.
-type recordBuffer struct{ scratch []byte }
+type recordBuffer struct {
+	scratch []byte
+	skip    func(prefix []byte) bool
+}
 
 func (b *recordBuffer) read(r *bufio.Reader) ([]byte, int64, error) {
 	const maxRecord = 8 << 20
@@ -127,12 +146,14 @@ func (b *recordBuffer) read(r *bufio.Reader) ([]byte, int64, error) {
 	var size int64
 	for {
 		part, err := r.ReadSlice('\n')
+		first := size == 0
 		size += int64(len(part))
-		if size > maxRecord {
-			if err != bufio.ErrBufferFull {
-				return nil, size, err
+		if size > maxRecord || first && b.skip != nil && b.skip(part) {
+			if err == bufio.ErrBufferFull {
+				rest, end := discardLine(r)
+				return nil, size + rest, end
 			}
-			continue // drain image data without swallowing the next event
+			return nil, size, err
 		}
 		if len(b.scratch) == 0 && err != bufio.ErrBufferFull {
 			return part, size, err

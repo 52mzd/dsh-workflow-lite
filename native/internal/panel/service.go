@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/hostkit"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 )
 
@@ -27,6 +29,7 @@ type Request struct {
 	Active string   `json:"active"`
 	Roots  []string `json:"roots"`
 	Grants []string `json:"grants"`
+	Codex  string   `json:"codex"` // Resolved by the same runner as the client settings.
 }
 
 // The panel consumes the original result, including structured CLI failures.
@@ -49,10 +52,11 @@ type outgoing struct {
 }
 
 const (
-	maxPending = 64
-	maxRequest = 1 << 20
-	maxReply   = 64 << 20 // multiple documents and CLI output in one result
-	timeout    = 1350 * time.Second
+	maxPending       = 64
+	maxRequest       = 1 << 20
+	maxReply         = 64 << 20 // multiple documents and CLI output in one result
+	timeout          = 1350 * time.Second
+	hostCheckTimeout = 9 * time.Second
 )
 
 var ErrClosed = errors.New("项目面板服务已关闭")
@@ -62,6 +66,7 @@ var ErrClosed = errors.New("项目面板服务已关闭")
 // next request, never by replaying a possibly committed operation.
 type Service struct {
 	node, script, data string
+	tools              *hostkit.Store
 	seq                atomic.Uint64
 	mu                 sync.Mutex
 	closed             bool
@@ -80,16 +85,32 @@ type worker struct {
 }
 
 func New(node, script, data string) *Service {
-	return &Service{node: node, script: script, data: data}
+	return &Service{node: node, script: script, data: data, tools: hostkit.New(filepath.Dir(script), data)}
 }
 
 func (s *Service) Request(parent context.Context, req Request) (Reply, error) {
-	if _, err := Parse(req.Method, req.Path); err != nil {
+	u, err := Parse(req.Method, req.Path)
+	if err != nil {
 		return Reply{}, err
 	}
 	if err := parent.Err(); err != nil {
 		return Reply{}, err
 	}
+	if u.Path == "/specrune/hosts" && u.Query().Has("host") {
+		// A slow row must not stop the shared worker or an unrelated install.
+		// Include the cost of checking and extracting the local archives.
+		ctx, cancel := context.WithTimeout(parent, hostCheckTimeout)
+		defer cancel()
+		reply, err := s.request(ctx, req, u)
+		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return Reply{}, errors.New("本地检查超时（9 秒），请重试该宿主。")
+		}
+		return reply, err
+	}
+	return s.request(parent, req, u)
+}
+
+func (s *Service) request(parent context.Context, req Request, u *url.URL) (Reply, error) {
 	// The JS registry treats missing arrays as invalid, even for a new
 	// installation with no projects and no folder grants.
 	if req.Roots == nil {
@@ -98,11 +119,29 @@ func (s *Service) Request(parent context.Context, req Request) (Reply, error) {
 	if req.Grants == nil {
 		req.Grants = []string{}
 	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return Reply{}, ErrClosed
+	}
+	kit, err := s.installation(parent, u)
+	if err != nil {
+		return Reply{}, err
+	}
+	// The panel process can outlive several workspace and client switches.
+	// Resolve the launcher's interpreter with the same exclusions as a turn.
+	var codexPath string
+	if kit != nil && req.Codex != "" {
+		codexPath = runner.ClientSearchPath(req.Codex, req.Active)
+	}
 	id := s.seq.Add(1)
 	data, err := json.Marshal(struct {
-		ID uint64 `json:"id"`
+		ID        uint64       `json:"id"`
+		Kit       *hostkit.Kit `json:"kit,omitempty"`
+		CodexPath string       `json:"codexPath,omitempty"`
 		Request
-	}{id, req})
+	}{id, kit, codexPath, req})
 	if err != nil || len(data) > maxRequest {
 		return Reply{}, invalid
 	}

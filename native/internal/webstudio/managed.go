@@ -91,7 +91,7 @@ func (h *managedHistory) record(r runner.Run) {
 				t.hosts[p] = s.Host
 			} else {
 				// Two receipts claim the same ID and millisecond.
-				t.hosts[p] = "both"
+				t.hosts[p] = combinedHost(previous, s.Host)
 			}
 			if latest {
 				t.host = s.Host
@@ -197,7 +197,7 @@ func (t *managedTask) report(root string, e follow.Entry) upstream.Session {
 		o.Steps = append(o.Steps, step)
 	}
 	data, _ := json.Marshal(o)
-	return upstream.Session{ID: "managed:" + e.Generation, Cwd: root, Host: t.host, Task: t.task, Updated: last.At, External: data, Managed: phases}
+	return upstream.Session{ID: "managed:" + e.Generation, Cwd: root, Host: t.host, Task: t.task, Updated: last.At, External: data, Managed: phases, RelaySnapshot: true}
 }
 
 func (ws *workspace) managedSessions(entries []follow.Entry, rows []upstream.Session) ([]upstream.Session, error) {

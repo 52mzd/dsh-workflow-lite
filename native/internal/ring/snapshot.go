@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
@@ -74,8 +75,11 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 	}
 	versions := make(map[string]evidence.LogVersion)
 	found, rows, err := s.project.feed.ReadSnapshot(ctx, root, e.Generation, only, versions)
-	if err != nil || len(found) != 1 || found[0] != e {
+	if err != nil || len(found) != 1 || found[0].Generation != e.Generation {
 		return snapshot{}, missing
+	}
+	if found[0] != e {
+		return snapshot{}, changedSnapshot
 	}
 	s.Live = s.Live && !e.Archived && e.Status != "completed"
 	s.Title = strings.ReplaceAll(e.Title, root, ".")
@@ -122,7 +126,8 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 	for _, row := range rows {
 		managed = append(managed, row.Managed...)
 	}
-	fp := hash([]any{e, rows, managed, stamps, s.Live})
+	// ReceiptVersion is private and therefore absent from the JSON hash of e.
+	fp := hash([]any{e, e.ReceiptVersion, rows, managed, stamps, s.Live})
 	if fp != z.fp || time.Since(z.refreshed) > 30*time.Second {
 		g, err := db.projectGraph(ctx, root, e, rows, s.Live)
 		if err != nil {
@@ -163,10 +168,10 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 			key = "managed"
 		}
 		if host == "both" {
-			a.addHost("dsh")
-			a.addHost("codex")
+			a.Hosts.add("dsh")
+			a.Hosts.add("codex")
 		} else {
-			a.addHost(host)
+			a.Hosts.add(host)
 		}
 		rounds[v.ID]++
 		// Round numbers can change when an earlier client is recovered.
@@ -179,7 +184,7 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 		a.Current = g.Current
 		if a.Current == "" && len(a.Visits) > 0 {
 			v := a.Visits[len(a.Visits)-1]
-			if !v.Tied {
+			if !v.Tied && !receiptHost(v.Host) {
 				a.Current = v.ID
 			}
 		}
@@ -244,6 +249,10 @@ func (s snapshot) conversation(ctx context.Context, logs visitReader, token stri
 		return out
 	}
 	v := s.Visits[i]
+	if receiptHost(v.Host) {
+		out.Note = client.Lookup(v.Host).Name + " 的只读预览仅显示已确认的步骤。完整对话请在原客户端查看。"
+		return out
+	}
 	if v.ManagedHost != "" {
 		out.Note = "此步骤来自托管记录，无法唯一确认所属会话。"
 		return out

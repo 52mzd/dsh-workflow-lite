@@ -157,7 +157,8 @@ export function ManagedDialog({
     if (!available.length) return '请先在客户端激活一个 SpecRune 子任务或未拆分的任务。'
     if (syncing) return '正在核对本机记录和客户端绑定…'
     if (externalError || error) return '无法完整核对会话，请重新检查。' + (externalError || error)
-    if (task && !rows.length) return '请在 Codex 或 DSH 中绑定这个任务，结束当前轮后重新检查。'
+    if (task && !rows.length)
+      return '托管仅支持 Codex 和 DSH。请先绑定任务并结束当前轮。要接管 OpenCode 或 Pi，请打开「客户端会话」。'
     if (origin && !plan) return '会话已不可用，请重新选择。'
     if (goal.length > 4096) return '本次目标最多 4096 字。'
     return ''

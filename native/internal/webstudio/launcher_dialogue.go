@@ -96,7 +96,7 @@ func (w *Window) refreshLauncherDialogue(ctx context.Context, q ring.StepRequest
 	l, cx, ws, reg := w.monitor, w.cx, w.ws, w.ringRegistry()
 	d := &l.dialogue
 	reader := d.reader
-	scope := reader.scope(ws, reg, filepath.Join(w.data, "runs"), w.engine)
+	scope := reader.scope(ws, reg, filepath.Join(w.data, "runs"))
 	scope.Recent = w.recentProjects()
 	request, cancel := context.WithCancel(ctx)
 	stop := cx.AfterFunc(previewTimeout, func() {

@@ -28,7 +28,7 @@
   <div class="switch pe" id="switch"></div><section class="lt">
    <div class="sec-h"><h2>NEURON CLUSTERS<i>神经团</i></h2><span id="ltMeta">14 clusters</span></div>
    <div id="filter" class="pe" hidden><select id="roots" aria-label="历史项目"></select><input id="find" placeholder="搜索任务" aria-label="搜索历史任务" type="search"></div><div class="cls" id="cls"></div>
-   <div id="pagebar" class="pe"></div><svg class="conn" id="conn" aria-hidden="true"><path id="connP" d="" opacity="0"/></svg>
+   <div id="pagebar" class="pe"></div>
   </section>
 
   <div class="rc">
@@ -48,12 +48,10 @@
   </div>
 
   <section class="bs">
-   <div class="bc"><span class="l">TOPOLOGY<i>拓扑</i></span><span class="v" id="bTopo">0<small>突触</small></span><span class="s" id="bTopoS">—</span></div>
-   <div class="bc"><span class="l">SIGNAL RATE<i>脉冲</i></span><span class="v" id="bRate">0<small>次/秒</small></span><span class="s" id="bRateS">—</span><canvas class="spark" id="spark" aria-label="最近 60 秒每秒脉冲数"></canvas></div>
-   <div class="bc big"><span class="l">DELIVERED TODAY<i>今日交付</i></span><span class="v" id="bOut">0</span><span class="s" id="bOutS">—</span><span class="prog"><i id="bOutBar"></i></span></div>
-   <div class="bc"><span class="l">PROOF<i>审校通过</i></span><span class="v" id="bPass">—</span><span class="s" id="bPassS">—</span></div>
-   <div class="bc"><span class="l">TOKENS<i>算力</i></span><span class="v" id="bTok">0</span><span class="s" id="bTokS">—</span></div>
-   <div class="bc"><span class="l">RENDER<i>渲染</i></span><span class="v" id="bFps">—</span><span class="s" id="bFpsS">—</span></div>
+   <div class="bc"><span class="l">NEURONS / 神经元</span><span class="v" id="bTopo">0</span><span class="s" id="bTopoS">—</span></div>
+   <div class="bc"><span class="l">LIVE / 活动</span><span class="v" id="bRate">0</span><span class="s" id="bRateS">—</span><canvas class="spark" id="spark" aria-label="最近 60 秒每秒脉冲数"></canvas></div>
+   <div class="bc big"><span class="l">SCOPE / 项目或步骤</span><span class="v" id="bOut">0</span><span class="s" id="bOutS">—</span><span class="prog"><i id="bOutBar"></i></span></div>
+   <div class="bc"><span class="l">VIEW / 视图</span><span class="v" id="bFps">—</span><span class="s" id="bFpsS">—</span></div>
   </section>
 
 
@@ -176,8 +174,8 @@
 <div id="help"><span>拖动旋转 · 滚轮缩放 · V 换视角 · 0 复位</span><button data-act="info">关于星环 ↗</button></div>
 <div id="notice" hidden role="status"></div>
 <dialog id="about"><div><b>SPECRUNE RING · 符文星环</b><button class="tb" data-act="closeinfo">关闭</button></div>
-<p>在本机只读查看 Codex 与 DSH 绑定的 SpecRune 任务。活跃取决于会话是否正在执行。停止活动后可以在「历史任务」中查找。星环粒子是视觉效果，步骤和记录以会话及任务文档为准。</p>
-<p>项目管理和普通工作流使用工作台的项目库。星环中的任务图只读。</p>
+<p>星环只读跟随本机 Codex、DSH、OpenCode 和 Pi 会话。绑定有效的 SpecRune 任务后显示工作流，执行进度以客户端回执为准。「对话中」表示尚未绑定任务，结束后可在「历史任务」中查找已绑定的任务。</p>
+<p>星环粒子是视觉效果，步骤和记录以会话及任务文档为准。项目管理和普通工作流使用工作台的项目库。星环中的任务图只读。</p>
 <details><summary>第三方许可</summary><pre></pre></details></dialog>
 <template id="art-Activity"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-activity" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"></path></svg></template>
 <template id="art-ArrowLeft"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg></template>

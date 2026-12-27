@@ -135,7 +135,7 @@ func (w *Window) pollLauncherWarm(cx *core.Scope, ctx context.Context, slots cha
 		e.reader = w.newMonitorSession(q)
 	}
 	r, l := e.reader, w.monitor
-	scope := r.scope(w.ws, w.ringRegistry(), filepath.Join(w.data, "runs"), w.engine)
+	scope := r.scope(w.ws, w.ringRegistry(), filepath.Join(w.data, "runs"))
 	go func() {
 		select {
 		case slots <- struct{}{}:

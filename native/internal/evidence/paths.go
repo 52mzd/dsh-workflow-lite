@@ -14,9 +14,9 @@ import (
 	"unicode/utf16"
 )
 
-// projectKey follows @deepseek-ai/dsh-session-persistence-jsonl's format.ts.
+// DSHProjectKey follows @deepseek-ai/dsh-session-persistence-jsonl's format.ts.
 // The JS key escapes UTF-16 units, including both halves of astral characters.
-func projectKey(path string) string {
+func DSHProjectKey(path string) string {
 	var key strings.Builder
 	separator := false
 	for _, c := range utf16.Encode([]rune(path)) {
@@ -49,7 +49,7 @@ var (
 
 func sessionPath(root *os.Root, key sessionKey) string {
 	if key.host == "dsh" {
-		project := projectKey(key.root)
+		project := DSHProjectKey(key.root)
 		if path := dshLog(root, project, key.id); path != "" {
 			return path
 		}

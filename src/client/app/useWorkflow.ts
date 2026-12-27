@@ -80,7 +80,11 @@ export interface Workflow {
   redo(): void
   /** 一次连续输入结束：断开撤销合并。 */
   seal(): void
-  open(name: string, target?: Pick<GraphLoadRequest, 'sourceKey' | 'view'>): Promise<boolean>
+  open(
+    name: string,
+    target?: Pick<GraphLoadRequest, 'sourceKey' | 'view'>,
+    current?: () => boolean,
+  ): Promise<boolean>
   /** 作废仍在路上的 `open` 读图（连点切图时避免旧图读完后挂载、卡住主线程）。不触发渲染。 */
   cancelOpen(): void
   create(): Promise<void>
@@ -93,7 +97,7 @@ export interface Workflow {
   keepMine(): void
   refreshCatalog(): Promise<void>
   /** 只更新当前来源的只读进度图，保留视口和仍在图上的选择。 */
-  refreshProgress(sourceKey: string): Promise<void>
+  refreshProgress(sourceKey: string, current?: () => boolean): Promise<boolean>
   /** 预览计划；`cwd` = 执行时的工作区（计划里的工作区路径、任务描述路径按它写）。 */
   buildPlan(full: boolean, cwd?: string): Promise<PlanBuildResponse>
   /** 把待写的改动立刻存下去（「执行」之前：实例要拿磁盘上的那份做快照）。存不下去回 `false`。 */
@@ -143,6 +147,12 @@ function loadedGraph(graph: GraphLoadResponse): Action {
     view: graph.view,
     progress: graph.progress,
   }
+}
+
+interface GraphRefresh {
+  sourceKey?: string
+  current?: () => boolean
+  confirmed?: boolean
 }
 
 function progressSource(state: EditorState): string | undefined {
@@ -196,6 +206,8 @@ export function useWorkflow(
   const debounceMs = useRef(DEFAULT_DEBOUNCE_MS)
   /** 每次 `open` 领一个号；回来时号对不上说明用户已经又换了一张，结果作废。 */
   const loadTicket = useRef(0)
+  // 桌面复核与打开、重载、保存后回读分开排队。同源的旧读不能覆盖已复核的图。
+  const progressRevision = useRef(0)
   const toastSeq = useRef(0)
   const tRef = useRef(t)
   tRef.current = t
@@ -285,6 +297,7 @@ export function useWorkflow(
        * 留着这次写回的值，不采用回读到的（它对应的文档我们没有拿）。
        */
       let nodeCount = current.doc.nodes.length
+      const readRevision = progressRevision.current
       try {
         const disk = await rpc.call(
           'graph/load',
@@ -293,6 +306,7 @@ export function useWorkflow(
         nodeCount = disk.document.nodes.length
         const now = stateRef.current
         if (
+          readRevision === progressRevision.current &&
           now.name === name &&
           now.sourceKey === current.sourceKey &&
           now.view === current.view &&
@@ -400,6 +414,7 @@ export function useWorkflow(
     async (
       name: string,
       target?: Pick<GraphLoadRequest, 'sourceKey' | 'view'>,
+      current?: () => boolean,
     ): Promise<boolean> => {
       loadTicket.current += 1
       const ticket = loadTicket.current
@@ -408,16 +423,29 @@ export function useWorkflow(
       if (keep) {
         if (!(await flushSaved())) return false
       } else await flush()
-      if (ticket !== loadTicket.current) return false
+      if (ticket !== loadTicket.current || current?.() === false) return false
       setConflict(null)
       setExternal(false)
       if (!keep) apply({ type: 'loading', name })
+      const readRevision = progressRevision.current
+      const obsolete = () => {
+        if (ticket !== loadTicket.current) return true
+        if (
+          readRevision !== progressRevision.current &&
+          target?.view !== 'definition' &&
+          target?.sourceKey === progressSource(stateRef.current)
+        )
+          return true
+        if (current?.() !== false) return false
+        if (!keep) apply({ type: 'closed' })
+        return true
+      }
       try {
         const loaded = await rpc.call(
           'graph/load',
           withSession({ name, ...target }, sessionRef.current),
         )
-        if (ticket !== loadTicket.current) return false
+        if (obsolete()) return false
         if (keep && isDirty(stateRef.current)) return false
         const blocking = loaded.problems.filter((problem) => problem.level === 'save')
         if (blocking.length > 0) {
@@ -435,7 +463,7 @@ export function useWorkflow(
         writeLast(loaded.name)
         return true
       } catch (error) {
-        if (ticket !== loadTicket.current) return false
+        if (obsolete()) return false
         if (keep) {
           fail(error)
           void refreshCatalog()
@@ -530,12 +558,13 @@ export function useWorkflow(
     // 直接换基线：不经过 `open` 里的 flush（那会把要丢掉的改动先写下去）。
     loadTicket.current += 1
     const ticket = loadTicket.current
+    const readRevision = progressRevision.current
     setConflict(null)
     setExternal(false)
     void rpc
       .call('graph/load', withSession({ name, sourceKey, view }, sessionRef.current))
       .then((loaded) => {
-        if (ticket !== loadTicket.current) return
+        if (ticket !== loadTicket.current || readRevision !== progressRevision.current) return
         const blocking = loaded.problems.filter((problem) => problem.level === 'save')
         if (blocking.length > 0) {
           apply({
@@ -700,7 +729,11 @@ export function useWorkflow(
   // 窗口回到前台的检查和只读进度的轮询共用一条队。换图后旧队的响应作废。
   const reader = useRefresher(
     {
-      fetch: async (sourceKey: string | undefined) => {
+      // 同一来源的聚焦检查不应挤掉已排队的桌面复核。
+      merge: (queued: GraphRefresh, next: GraphRefresh) =>
+        queued.current && !next.current && queued.sourceKey === next.sourceKey ? queued : next,
+      fetch: async ({ sourceKey, current }: GraphRefresh) => {
+        if (current?.() === false) return
         const before = stateRef.current
         const { name } = before
         if (before.phase !== 'ready' || name === null || before.saving) return
@@ -713,8 +746,9 @@ export function useWorkflow(
         )
         return { before, ticket, disk }
       },
-      apply: (result, sourceKey) => {
-        if (!result) return
+      apply: (result, request) => {
+        if (!result || request.current?.() === false) return
+        const { sourceKey } = request
         const { before, ticket, disk } = result
         const now = stateRef.current
         if (
@@ -735,21 +769,26 @@ export function useWorkflow(
           if (!matchesProgress(now, disk)) return
           doc = shareSame(now.doc, doc)
           progress = shareSame(now.progress, disk.progress)
-          if (doc === now.doc && progress === now.progress) return
         } else if (disk.hash === now.baseHash) return
         if (isDirty(now) || now.rev !== before.rev) {
           if (sourceKey === undefined) setExternal(true)
           return
         }
-        apply({
-          type: 'refreshed',
-          problems: shareSame(now.problems, disk.problems),
-          progress,
-          doc: doc === now.doc ? undefined : doc,
-          baseHash: disk.hash,
-          external: true,
-        })
+        if (sourceKey === undefined || doc !== now.doc || progress !== now.progress) {
+          apply({
+            type: 'refreshed',
+            problems: shareSame(now.problems, disk.problems),
+            progress,
+            doc: doc === now.doc ? undefined : doc,
+            baseHash: disk.hash,
+            external: true,
+          })
+        }
         if (sourceKey === undefined) notify(tRef.current('banner.synced'))
+        else {
+          request.confirmed = true
+          if (request.current) progressRevision.current++
+        }
       },
       fail: () => {
         // 被删/改名了也不在这里改状态——下一次操作会撞上 not_found。
@@ -757,9 +796,17 @@ export function useWorkflow(
     },
     [rpc, state.loadSeq, apply, notify],
   )
-  const refreshProgress = useCallback((sourceKey: string) => reader.run(sourceKey), [reader])
+  const refreshProgress = useCallback(
+    async (sourceKey: string, current?: () => boolean) => {
+      // 排队的请求可能被合并、取消或读取失败。队列结束本身不能证明图已更新。
+      const request: GraphRefresh = { sourceKey, current }
+      await reader.run(request)
+      return request.confirmed === true
+    },
+    [reader],
+  )
   useEffect(() => {
-    const onFocus = (): void => void reader.run(progressSource(stateRef.current))
+    const onFocus = (): void => void reader.run({ sourceKey: progressSource(stateRef.current) })
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [reader])

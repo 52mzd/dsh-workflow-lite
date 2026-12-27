@@ -2,7 +2,11 @@
 
 package launcher
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
+)
 
 // VisitMeta describes one observation. A project can have two active clients,
 // and the latest client need not have run any of the earlier steps.
@@ -24,13 +28,7 @@ func visitClient(p Project, position int) string {
 }
 
 func clientName(host string) string {
-	switch host {
-	case "codex":
-		return "Codex"
-	case "dsh":
-		return "DSH"
-	}
-	return ""
+	return client.Lookup(host).Name
 }
 
 func reviewLabel(round int) string {

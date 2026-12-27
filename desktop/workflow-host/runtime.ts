@@ -29,7 +29,6 @@ import { TriggerService } from '../../src/host/triggers/service.ts'
 import { pluginVersion } from '../../src/host/version.ts'
 import { planIdOf } from '../../src/shared/compile.ts'
 import { checkName } from '../../src/shared/naming.ts'
-import { takenEdges } from '../../src/shared/runState.ts'
 import type { WorkflowDocument } from '../../src/shared/types.ts'
 import { validateDocument } from '../../src/shared/validate.ts'
 import type { GraphListResponse, GraphLoadResponse } from '../../src/shared/wire/graph.ts'
@@ -144,15 +143,23 @@ export async function runtime(home: string, emit: Emit) {
 
   // Registration allows background work in several projects. An interactive
   // request can only address instances in the workspace that issued it.
-  function requireCurrent(root: string | undefined, owner: string | undefined) {
+  function requireCurrent(
+    root: string | undefined,
+    owner: string | undefined,
+  ): asserts root is string {
     if (!root || owner !== root) throw new Error('此记录属于其他工作区，请先切换到对应项目')
   }
 
   async function requireInstance(root: string | undefined, id: string, path?: string) {
     const source = graphs.instanceSourceOf(id)
-    const owner = source ?? (await plans.record(id))
-    requireCurrent(root, owner.cwd)
-    if (source) await follow.requireSource(id, path)
+    if (source) {
+      requireCurrent(root, source.cwd)
+      await follow.requireSource(id, path)
+      return
+    }
+    const record = await plans.record(id)
+    requireCurrent(root, record.cwd)
+    return record.session
   }
 
   // A restored instance can still show a running step from its last session.
@@ -167,8 +174,7 @@ export async function runtime(home: string, emit: Emit) {
       live.summary.sourceKey !== graph.sourceKey
     )
       return
-    const taken = takenEdges(graph.document, live.state)
-    for (const edge of follow.observedEdges(live.summary.workflow, graph.document)) taken.add(edge)
+    const taken = follow.observedEdges(live.summary.workflow, graph.document, live.state)
     graph.progress = {
       nodes: Object.fromEntries(
         Object.entries(live.state.nodes).map(([id, { status, round }]) => [
@@ -182,7 +188,7 @@ export async function runtime(home: string, emit: Emit) {
 
   async function start(input: Record<string, unknown>, root?: string) {
     const session = requireString(input, 'session')
-    const existing = roots.sessions.get(session)
+    const existing = roots.target(session)
     const cwd = roots.runRoot(optionalString(input, 'cwd') ?? existing?.cwd ?? root)
     requireCurrent(root, cwd)
     if (existing && cwd !== existing.cwd) throw new Error('会话工作区不匹配')
@@ -221,6 +227,10 @@ export async function runtime(home: string, emit: Emit) {
     if (key === 'run/start') {
       const reply = await start(input, root)
       return reply.ok ? { ok: true, value: reply.value } : reply
+    }
+    if (key === 'host/prepareSession' || key === 'run/save') {
+      const session = optionalString(input, 'session')
+      if (session) roots.target(session, root)
     }
     if (key === 'trigger/of-instance') await requireInstance(root, requireString(input, 'instance'))
     const named =
@@ -295,18 +305,23 @@ export async function runtime(home: string, emit: Emit) {
       requireCurrent(root, summary.cwd)
       const expected = optionalString(input, 'expectedSession')
       if (expected && summary.session !== expected) throw new Error('实例已转交其他会话')
-      const peer = roots.sessions.get(next)
-      if (peer && peer.cwd !== summary.cwd) throw new Error('会话工作区不匹配')
+      roots.target(next, summary.cwd)
+      if (summary.session) roots.target(summary.session, summary.cwd)
       const result = await dispatch(deps, key, input)
       if (result.ok && summary.session) {
-        sessions.bind(summary.session, next)
+        sessions.bind(summary.session, next, root)
         const node = summary.origin?.trigger?.id
         if (node && summary.workflowId) store.bindSession(id, summary.workflowId, node, next)
       }
       return result
     }
     if (key.startsWith('run/') && input.id !== undefined) {
-      await requireInstance(root, requireString(input, 'id'), optionalString(input, 'path'))
+      const owner = await requireInstance(
+        root,
+        requireString(input, 'id'),
+        optionalString(input, 'path'),
+      )
+      if (key === 'run/save' && owner && input.notify !== false) roots.target(owner, root)
     }
     const result = await dispatch({ ...deps, runWorkspace: root ?? '' }, key, input)
     if (result.ok && key === 'run/load') {
@@ -336,9 +351,17 @@ export async function runtime(home: string, emit: Emit) {
     // belong to the active project, even if other projects remain registered.
     if (result.ok && key === 'graph/list') {
       const list = result.value as GraphListResponse
-      list.workflows = list.workflows.filter(
-        (entry) => !entry.workspace || entry.workspace === root,
-      )
+      // The native task list and this scan may straddle a directory replacement.
+      // Pair the opaque key with its own generation only on the desktop transport.
+      list.workflows = list.workflows
+        .filter((entry) => !entry.workspace || entry.workspace === root)
+        .map((entry) => {
+          const identity =
+            entry.readonly && entry.sourceKey ? follow.task(entry.name)?.identity : undefined
+          return identity && identity.key === entry.sourceKey
+            ? { ...entry, sourceGeneration: identity.generation }
+            : entry
+        })
     }
     if (result.ok && key === 'run/list') {
       const list = result.value as RunListResponse
@@ -373,6 +396,10 @@ export async function runtime(home: string, emit: Emit) {
     const args = asRecord(
       Array.isArray(message.args) ? (message.args[0] ?? {}) : (message.args ?? {}),
     )
+    if (message.method !== 'rpc') {
+      const session = optionalString(args, 'session')
+      if (session) roots.target(session, root)
+    }
     switch (message.method) {
       case 'rpc':
         try {
@@ -393,7 +420,8 @@ export async function runtime(home: string, emit: Emit) {
       case 'launch': {
         const id = optionalString(args, 'instance')
         if (id) {
-          await requireInstance(root, id)
+          const owner = await requireInstance(root, id)
+          if (owner) roots.target(owner, root)
           if (args.resume === true) return plans.resume(id, requireString(args, 'session'))
           return plans.load(id)
         }
@@ -414,6 +442,7 @@ export async function runtime(home: string, emit: Emit) {
         const fire = optionalString(args, 'fire')
         const session = optionalString(args, 'session')
         const record = await plans.owner(id, root, session)
+        if (record.session) roots.target(record.session, root)
         // Only pre-acceptance failures carry a fire ID. Finish delivery
         // bookkeeping independently of the client's editable state file.
         if (fire && (event === 'failed' || event === 'cancelled')) {
@@ -427,7 +456,8 @@ export async function runtime(home: string, emit: Emit) {
       }
       case 'state': {
         const id = requireString(args, 'instance')
-        await requireInstance(root, id)
+        const owner = await requireInstance(root, id)
+        if (owner) roots.target(owner, root)
         const { summary } = await plans.view(id)
         if (!summary.statePath) return { tracked: false }
         const state = await runs.state(

@@ -49,6 +49,15 @@ func TestWKWebViewEditor(t *testing.T) {
 	}
 }
 
+func wkScenarioTimeout(scenario string) time.Duration {
+	if scenario == "follow" {
+		// Several independent Codex and DSH polls plus two checks that the
+		// graph stays pinned can exceed 35s even when every step is timely.
+		return 55 * time.Second
+	}
+	return 35 * time.Second
+}
+
 func launchWKTest(t *testing.T, scenario string) string {
 	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -59,7 +68,7 @@ func launchWKTest(t *testing.T, scenario string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), wkScenarioTimeout(scenario)+10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable)
 	cmd.Env = []string{
@@ -92,6 +101,16 @@ func runWKTest(home string) error {
 		return err
 	}
 	scenario := os.Getenv("WL_STUDIO_TEST_SCENARIO")
+	if scenario == "ring-live" || scenario == "ring-history" {
+		if err := seedRingLive(home, project); err != nil {
+			return err
+		}
+	}
+	if scenario == "ring-history" {
+		if err := seedRingHistory(project); err != nil {
+			return err
+		}
+	}
 	if scenario == "ring" || scenario == "follow" || scenario == "switcher" || scenario == "project" || scenario == "relay" || scenario == "sessions" {
 		if err := seedFollow(home, project); err != nil {
 			return err
@@ -161,6 +180,13 @@ func runWKTest(home string) error {
 			desktop.SetWindowLevel(cx, desktop.WindowLevelFloating)
 			check = exerciseRing
 		}
+		if scenario == "ring-live" || scenario == "ring-history" {
+			desktop.SetWindowLevel(cx, desktop.WindowLevelFloating)
+			check = exerciseRingLive
+			if scenario == "ring-history" {
+				check = exerciseRingHistory
+			}
+		}
 		if scenario == "launcher" {
 			if w.monitor == nil {
 				fail(errors.New("missing launcher"))
@@ -206,6 +232,20 @@ func runWKTest(home string) error {
 					exerciseLauncherWindow(w, home, fail)
 				case "monitor-same":
 					w.launcherAction("open", filepath.Join(home, "Other"))
+				case "monitor-sessions":
+					entries, err := ws.entries()
+					if err != nil {
+						fail(err)
+						return
+					}
+					for _, entry := range entries {
+						if entry.ID == "alpha" {
+							value, _ := json.Marshal(map[string]string{"path": ws.path, "ref": entry.Ref, "generation": entry.Generation})
+							w.send("launcher-sessions", string(value))
+							return
+						}
+					}
+					fail(errors.New("missing alpha task"))
 				case "advance":
 					if err := appendStep(filepath.Join(home, codexLog), codexStep(project, "2.2", 2)); err != nil {
 						fail(err)
@@ -242,6 +282,14 @@ func runWKTest(home string) error {
 					if err := wkWrite(filepath.Join(project, ".specrune/.runtime/sessions/codex_example.json"), alphaBinding); err != nil {
 						fail(err)
 					}
+				case "ring-end":
+					if err := appendStep(filepath.Join(home, codexLog), launcherCodexTurn("task_complete", "live")); err != nil {
+						fail(err)
+					}
+				case "ring-restart":
+					if err := appendStep(filepath.Join(home, codexLog), launcherCodexTurn("task_started", "next")); err != nil {
+						fail(err)
+					}
 				case "ring-revoke":
 					// Drop the second project's only authorization while the ring is hidden.
 					if err := cx.Storage().SetItem(recentKey, "[]"); err != nil {
@@ -273,7 +321,7 @@ func runWKTest(home string) error {
 			}
 			handle(data)
 		}
-		cx.AfterFunc(35*time.Second, func() {
+		cx.AfterFunc(wkScenarioTimeout(scenario), func() {
 			fail(fmt.Errorf("等待工作流画布或退出超时，verified=%t saved=%t", verified, saved))
 		})
 		return w.shell(cx, v)

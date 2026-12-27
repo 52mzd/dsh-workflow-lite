@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { DerivedInstance } from '../../../src/host/runs/derived.ts'
 import { isResource } from '../../../src/shared/model.ts'
 import { resolveSteps } from '../../../src/sources/specrune/graph.ts'
+import { reviewSteps } from '../../../src/sources/specrune/reviewSteps.ts'
 import type { FollowTask } from '../../../src/sources/specrune/tasks.ts'
 import { artifactSlots } from '../../shared/taskArtifact.ts'
 import type { ObservedProgress } from '../follow.ts'
@@ -11,6 +12,7 @@ import { taskCards, taskDefinition } from '../taskDefinition.ts'
 // document-derived cards. Keep its execution history and cursor empty.
 export function previewProgress(task: FollowTask): ObservedProgress {
   return {
+    roles: reviewSteps(task.steps),
     steps: resolveSteps({
       defs: task.steps,
       phase: task.fact.phase,

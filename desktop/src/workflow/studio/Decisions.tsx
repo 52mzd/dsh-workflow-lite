@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { ArrowRightLeft, ArrowUpRight, ShieldQuestion } from 'lucide-react'
 import { ClientQuestions } from '../../ClientQuestions'
-import { type Answer, type Host, type Run, names } from '../../model'
+import { type Answer, type RelayHost, type Run, names } from '../../model'
 import { invoke } from '../../shell'
 import css from './Records.module.css'
 
 interface Props {
   id: string
   root: string
-  host: Host
+  host: RelayHost
   question: NonNullable<Run['question']>
   stage?: { title: string; reveal?(): void }
   refresh?(): Promise<void>

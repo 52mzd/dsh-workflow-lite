@@ -9,17 +9,16 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/52mzd/dsh-workflow-lite/native/internal/panel"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"go.yaml.in/yaml/v3"
 )
 
 type sdkModel struct{ Model, Provider string }
+
+const sdkDesktopNotice = "自动检测到的 DSH 缺少所需的会话方法，工作流将使用 DeepSeek Harness Desktop 内置程序。"
 
 func (m sdkModel) valid() bool {
 	return m.Model != "" && m.Provider != "" && runner.ValidModelID(m.Model) && runner.ValidModelID(m.Provider)
@@ -39,8 +38,19 @@ func (w *Window) readSDKSettings(respond answer) {
 	cx, root, client := w.cx, w.ws.path, w.client("dsh")
 	override, ctx := w.sdkOverride(), cx.Context()
 	go func() {
-		settings, err := override.resolve(ctx, root, client)
+		settings := override
+		var err error
+		path := client.Path
+		if client.Available {
+			client.Path, err = runner.ResolveDSHSDK(ctx, path, root, client.Custom, false)
+		}
+		if err == nil {
+			settings, err = override.resolve(ctx, root, client)
+		}
 		result := map[string]string{"model": settings.Model, "provider": settings.Provider, "source": "sdk"}
+		if client.Path != "" && client.Path != path {
+			result["sdkNotice"] = sdkDesktopNotice + "\n" + client.Path
+		}
 		if override != (sdkModel{}) {
 			result["source"] = "override"
 		}
@@ -65,59 +75,31 @@ func (m sdkModel) resolve(parent context.Context, root string, client clientInfo
 	if !client.Available || !filepath.IsAbs(client.Path) {
 		return sdkModel{}, errSDKDefaults
 	}
-	// This probe may run when the settings page opens, without a launch
-	// prompt. Do not let a checkout supply the executable or Node interpreter.
-	if root != "" {
-		real, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			return sdkModel{}, errSDKDefaults
-		}
-		root = real
-	}
-	outside := func(path string) bool {
-		if !filepath.IsAbs(path) || strings.ContainsRune(path, os.PathListSeparator) {
-			return false
-		}
-		real, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return false
-		}
-		if root == "" {
-			return true
-		}
-		rel, err := filepath.Rel(root, real)
-		return err != nil || !filepath.IsLocal(rel)
-	}
-	dir := filepath.Dir(client.Path)
-	if !outside(client.Path) || !outside(dir) || !client.Custom && strings.EqualFold(filepath.Base(dir), ".bin") {
+	if _, err := runner.ResolveForWorkspace("dsh", client.Path, root); err != nil {
 		return sdkModel{}, errors.New("无法从项目目录读取 DSH SDK 默认配置，请在设置中选择可信的全局 DSH 程序。")
 	}
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, client.Path, "--profile", "sdk", "--dump-config")
-	cmd.Dir = dir
-	cmd.WaitDelay = 500 * time.Millisecond
-	runner.PrepareCommand(cmd)
-	var search []string
-	for _, path := range append([]string{dir}, filepath.SplitList(panel.SearchPath())...) {
-		if outside(path) {
-			search = append(search, path)
-		}
+	dir, err := os.MkdirTemp("", "specrune-dsh-config-*")
+	if err != nil {
+		return sdkModel{}, errSDKDefaults
 	}
-	for _, pair := range cmd.Environ() {
-		key, _, _ := strings.Cut(pair, "=")
-		switch strings.ToUpper(key) {
-		case "PATH", "NODE_OPTIONS", "NODE_PATH", "CODEX_THREAD_ID", "SPECRUNE_CONTEXT_ID", "DSH_SESSION_ID":
-			continue
-		}
-		cmd.Env = append(cmd.Env, pair)
+	defer os.RemoveAll(dir)
+	cmd, probeHome, err := runner.DSHProbeCommand(ctx, client.Path, root, dir, "--dump-config")
+	if err != nil {
+		return sdkModel{}, errSDKDefaults
 	}
-	cmd.Env = append(cmd.Env, "PATH="+strings.Join(search, string(os.PathListSeparator)), "NO_COLOR=1")
+	home, err := dshHome()
+	if err != nil || snapshotSDKConfig(home, probeHome) != nil {
+		return sdkModel{}, errSDKDefaults
+	}
 	// The dump may include provider credentials. No raw stdout, stderr or
 	// parser errors may cross the native boundary or enter a log or report.
-	out := &specBuffer{limit: 2 << 20}
-	cmd.Stdout = out
-	if err := cmd.Run(); err != nil || out.overflow {
+	out, diagnostics := &specBuffer{limit: 2 << 20}, &specBuffer{limit: 32 << 10}
+	cmd.Stdout, cmd.Stderr = out, diagnostics
+	// A skipped profile bundle might own the selected model. Do not
+	// silently take a different provider from a partially composed dump.
+	if err := cmd.Run(); err != nil || out.overflow || diagnostics.overflow || bytes.Contains(diagnostics.data, []byte("skipping profile bundle")) {
 		if ctx.Err() != nil {
 			return sdkModel{}, errors.New("读取 DSH SDK 配置超时或已取消，请重新检测。")
 		}

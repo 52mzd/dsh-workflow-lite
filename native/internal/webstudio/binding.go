@@ -17,6 +17,7 @@ import (
 )
 
 type boundSession struct {
+	proof       *evidence.ResumeProof
 	Host        string `json:"host"`
 	Session     string `json:"session"`
 	Task        string `json:"task"`
@@ -185,6 +186,26 @@ func (ws *workspace) external(candidate follow.Candidate, r *evidence.Reader) (b
 		return boundSession{}, errExternal
 	}
 	row := boundSession{Host: candidate.Host, Session: candidate.Session, Task: t.ID, Generation: t.Generation, Title: t.Title, Updated: b.Seen}
+	if candidate.Host == "opencode" || candidate.Host == "pi" {
+		proof, problem := evidence.InspectResume(ws.path, candidate.Host, candidate.Session)
+		// SpecRune truncates last_seen_at to whole seconds. Keep any finer
+		// precision present in the pointer. Its file mtime can change later.
+		bound := b.Bound
+		if bound > 0 && bound%1000 == 0 {
+			bound += 999
+		}
+		if !proof.ExistedAt(bound) || problem != nil && !errors.Is(problem, evidence.ErrSessionBusy) {
+			return boundSession{}, errExternal
+		}
+		row.proof = &proof
+		row.Updated = max(row.Updated, proof.Updated)
+		if err != nil {
+			row.Unavailable = err.Error()
+		} else if problem != nil {
+			row.Unavailable = problem.Error()
+		}
+		return row, nil
+	}
 	switch r.SessionLocation(ws.path, candidate.Host, candidate.Session) {
 	case evidence.WorkspaceSession:
 		if err != nil {
@@ -220,24 +241,29 @@ func (ws *workspace) boundSessions() ([]boundSession, error) {
 }
 
 func (ws *workspace) verifyExternal(entry follow.Entry, host, session string) error {
+	_, err := ws.checkExternal(entry, host, session)
+	return err
+}
+
+func (ws *workspace) checkExternal(entry follow.Entry, host, session string) (*evidence.ResumeProof, error) {
 	if ws.path == "" || ws.check() != nil {
-		return errExternal
+		return nil, errExternal
 	}
 	candidates, err := follow.BindingCandidates(ws.path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, c := range candidates {
 		if c.Host == host && c.Session == session && c.Entry.ID == entry.ID && c.Entry.Generation == entry.Generation {
 			row, err := ws.external(c, evidence.New())
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if row.Unavailable != "" {
-				return errors.New(row.Unavailable)
+				return nil, errors.New(row.Unavailable)
 			}
-			return ws.verifyBinding(entry, host, session)
+			return row.proof, ws.verifyBinding(entry, host, session)
 		}
 	}
-	return errExternal
+	return nil, errExternal
 }

@@ -447,13 +447,15 @@ func stageLabel(p Project, long bool) string {
 
 func activityLabel(p Project, status, stage string) string {
 	var parts []string
-	switch strings.ToLower(p.Host) {
-	case "codex":
-		parts = append(parts, "Codex")
-	case "dsh":
-		parts = append(parts, "DSH")
+	switch host := strings.ToLower(p.Host); host {
 	case "both":
 		parts = append(parts, "Codex + DSH")
+	case "multiple":
+		parts = append(parts, "多个客户端")
+	default:
+		if name := clientName(host); name != "" {
+			parts = append(parts, name)
+		}
 	}
 	if status != "" {
 		parts = append(parts, status)

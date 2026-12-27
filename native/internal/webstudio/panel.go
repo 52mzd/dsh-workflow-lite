@@ -150,6 +150,12 @@ func (w *Window) dispatchPanel(req panel.Request, u *url.URL, respond answer) {
 			}
 		}
 		req.Grants = slices.Clone(w.grants)
+		// Reading local manifests needs no running client or executable lookup.
+		if u.Path == "/specrune/host" && u.Query().Get("host") == "codex" {
+			if client := w.client("codex"); client.Available {
+				req.Codex = client.Path
+			}
+		}
 		go func() {
 			reply, err := w.sendPanel(ctx, ws, req, u, write)
 			cx.Post(func() {

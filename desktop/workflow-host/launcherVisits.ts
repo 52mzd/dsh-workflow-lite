@@ -1,4 +1,6 @@
+import type { RunLogEntry } from '../../src/shared/runState.ts'
 import type { ObservedVisits } from './follow.ts'
+import { clockTicks } from './receiptOrder.ts'
 import type { ExternalHistory } from './workspaces.ts'
 
 // The parser reports visits without call IDs. Its order is conclusive only
@@ -43,9 +45,30 @@ function isolatedDispatches(rows: ObservedVisits[]) {
   return isolated
 }
 
-export function recentEvents(rows: ObservedVisits[], aggregate?: ExternalHistory) {
+// A legacy visit can share the task without starting a review round. With
+// a ledger, use the replayed start times and retain other visits unnumbered.
+function replayedRounds(log: readonly RunLogEntry[], review: string) {
+  if (!log.some((e) => e.node === review && e.event === 'done' && e.verdict)) return
+  const rounds = new Map<number, number[]>()
+  for (const entry of log) {
+    if (entry.node !== review || entry.event !== 'start' || !entry.round) continue
+    const at = Date.parse(entry.at)
+    const group = rounds.get(at) ?? []
+    group.push(entry.round)
+    rounds.set(at, group)
+  }
+  return rounds
+}
+
+export function recentEvents(
+  rows: ObservedVisits[],
+  review: string,
+  log: readonly RunLogEntry[],
+  aggregate?: ExternalHistory,
+) {
   const isolated = isolatedDispatches(rows)
   type Group = {
+    at: number
     ids: string[]
     visible: boolean
     // Only real sessions can confirm a client here. The aggregate has
@@ -54,24 +77,32 @@ export function recentEvents(rows: ObservedVisits[], aggregate?: ExternalHistory
     managed: boolean
     orderedBy?: ObservedVisits
   }
-  const byTime = new Map<number, Group | null>()
-  for (const row of rows) {
+  const visits = rows.flatMap((row) => {
     const batches = commandBatches(row.data)
     const managed = row.data === aggregate
-    for (const { id, at, kind } of row.visits) {
+    return row.visits.map((visit) => ({ ...visit, row, batches, managed }))
+  })
+  const groups: (Group | null)[] = []
+  for (const { at, ordered, other } of clockTicks(visits)) {
+    if (!other.length) {
+      for (const { id, row } of ordered)
+        groups.push({ at, ids: [id], visible: true, host: row.host, managed: false })
+      continue
+    }
+    let group: Group | null = null
+    for (const { id, kind, row, batches, managed } of [...ordered, ...other]) {
       // An isolated dispatch still makes a different simultaneous visit
       // ambiguous. Test for conflicts before hiding it from the trail.
       const visible = kind !== 'dispatch' || !isolated.has(row)
-      const group = byTime.get(at)
-      if (group === null) continue
       if (!group) {
-        byTime.set(at, {
+        group = {
+          at,
           ids: [id],
           visible,
           host: managed ? undefined : row.host,
           managed,
           orderedBy: batches.get(at) ? row : undefined,
-        })
+        }
       } else if (group.orderedBy === row) {
         if (group.ids.at(-1) !== id) group.ids.push(id)
       } else if (group.ids.length === 1 && group.ids[0] === id) {
@@ -82,21 +113,26 @@ export function recentEvents(rows: ObservedVisits[], aggregate?: ExternalHistory
         else if (group.host !== row.host) group.host = null
         group.visible ||= visible
       } else {
-        byTime.set(at, null)
+        group = null
+        break
       }
     }
+    groups.push(group)
   }
   // Count before limiting the visible suffix. Never promote a clipped
   // re-review to the first review or guess the order past a conflict.
   let reviews = 0
   let ordered = true
-  for (const group of byTime.values()) {
+  for (const group of groups) {
     if (!group) ordered = false
     else if (group.visible) {
-      for (const id of group.ids) if (id === '2.2') reviews++
+      for (const id of group.ids) if (id === review) reviews++
     }
   }
-  const repeated = ordered && reviews > 1
+  const rounds = replayedRounds(log, review)
+  const repeated = rounds
+    ? rounds.size > 1 || [...rounds.values()].some((r) => r.length > 1)
+    : ordered && reviews > 1
   const result: {
     id: string
     at: number
@@ -104,10 +140,10 @@ export function recentEvents(rows: ObservedVisits[], aggregate?: ExternalHistory
     managed?: 'only' | 'mixed'
     review?: number
   }[] = []
-  for (const at of [...byTime.keys()].sort((a, b) => b - a)) {
-    const group = byTime.get(at)
+  for (const group of groups.reverse()) {
     if (!group) break
     if (!group.visible) continue
+    const { at } = group
     for (let i = group.ids.length - 1; i >= 0 && result.length < RECENT_LIMIT; i--) {
       const id = group.ids[i]
       result.push({
@@ -115,7 +151,8 @@ export function recentEvents(rows: ObservedVisits[], aggregate?: ExternalHistory
         at,
         host: group.host ?? undefined,
         managed: group.managed ? (group.host === undefined ? 'only' : 'mixed') : undefined,
-        review: repeated && id === '2.2' ? reviews-- : undefined,
+        review:
+          repeated && id === review ? (rounds ? rounds.get(at)?.pop() : reviews--) : undefined,
       })
     }
     if (result.length === RECENT_LIMIT) break

@@ -1,4 +1,4 @@
-import type { Host } from '../../model'
+import { isWorkflowHost, type Host } from '../../model'
 import { canLink, type TaskRow } from './model'
 import type { Thread } from './Sessions'
 
@@ -19,20 +19,26 @@ export function canManage(task: TaskRow) {
   return canLink(task) && task.status === 'in_progress' && !!task.generation
 }
 
-export function sessionKey(s: Existing) {
+export function sessionKey(s: Pick<Thread, 'host' | 'session'>) {
   return s.host + ':' + s.session
+}
+
+type ManagedThread = Thread & Existing
+
+function isManagedThread(s: Thread): s is ManagedThread {
+  return isWorkflowHost(s.host) && !s.unavailable && !!s.session
 }
 
 export function candidates(rows: Thread[], task?: TaskRow) {
   if (!task || !canManage(task)) return []
   return rows.filter(
-    (s) => !s.unavailable && !!s.session && s.task === task.id && s.generation === task.generation,
+    (s) => isManagedThread(s) && s.task === task.id && s.generation === task.generation,
   )
 }
 
 export const freshClients = ['new:codex', 'new:dsh'] as const
 
-function client(rows: Thread[], key: string): Client | undefined {
+function client(rows: ManagedThread[], key: string): Client | undefined {
   if (key === 'new:codex') return { host: 'codex' }
   if (key === 'new:dsh') return { host: 'dsh' }
   const row = rows.find((s) => sessionKey(s) === key)
@@ -41,7 +47,8 @@ function client(rows: Thread[], key: string): Client | undefined {
 
 // Resolve choices against the current index again rather than submitting
 // cached session objects. A refreshed or rebound choice must fail closed.
-export function roles(rows: Thread[], origin: string, implement: string, review: string) {
+export function roles(choices: Thread[], origin: string, implement: string, review: string) {
+  const rows = choices.filter(isManagedThread)
   const original = rows.find((s) => sessionKey(s) === origin)
   const author = implement || origin
   const worker = client(rows, author)

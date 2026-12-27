@@ -38,6 +38,9 @@ type Session struct {
 	Updated  int64           `json:"updated,omitempty"`
 	External json.RawMessage `json:"external,omitempty"`
 	Managed  []ManagedPhase  `json:"-"`
+	// Only native run history produces this aggregate. It remains a
+	// read-only source, never an addressable client in the editor.
+	RelaySnapshot bool `json:"relaySnapshot,omitempty"`
 }
 
 // Request is assembled by Go. Roots and Sessions must be supplied by the

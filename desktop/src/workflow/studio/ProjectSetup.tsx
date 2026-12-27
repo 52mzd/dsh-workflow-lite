@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Folder, FolderOpen, FolderPlus, GitBranch, GitFork, X } from 'lucide-react'
+import { clientNames as platformNames } from '../../clientHosts'
 import { base } from '../../model'
 import { invoke } from '../../shell'
 import {
@@ -23,13 +24,6 @@ const sources = [
   ['clone', '克隆仓库', GitFork],
 ] as const
 type Source = (typeof sources)[number][0]
-const platformNames = {
-  codex: 'Codex',
-  claude: 'Claude Code',
-  opencode: 'OpenCode',
-  pi: 'Pi',
-  dsh: 'DSH',
-}
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 function ProjectStatus({ info }: { info: ProjectInfo }) {

@@ -146,7 +146,8 @@ func (r *Reader) projection(root *os.Root, q Query) Evidence {
 		if stored != ref && (stored != active || !strings.HasPrefix(ref, ".specrune/tasks/archive/")) {
 			continue
 		}
-		if q.Session != "" && data.Session != "" && strings.TrimPrefix(q.Session, "session-") != strings.TrimPrefix(data.Session, "session-") {
+		if q.Session != "" && (data.Session != "" || q.MatchProjectionSession) &&
+			strings.TrimPrefix(q.Session, "session-") != strings.TrimPrefix(data.Session, "session-") {
 			continue
 		}
 		if data.Generation != nil {

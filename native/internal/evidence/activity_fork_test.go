@@ -42,3 +42,40 @@ func TestActivityForkRevalidatesInsteadOfTrustingDiscovery(t *testing.T) {
 		t.Fatal("session home changed")
 	}
 }
+
+func TestActivityTurnRechecksOnlyItsCursor(t *testing.T) {
+	q := workspace(t, "codex", "thread")
+	cwd := filepath.Join(q.Root, "src")
+	if err := os.Mkdir(cwd, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(os.Getenv("CODEX_HOME"), "sessions/thread.jsonl")
+	now := time.Now()
+	header := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"thread","cwd":%q}}`+"\n", cwd)
+	start := codexActivityLine(now, "task_started", "one")
+	end := codexActivityLine(now, "task_complete", "one")
+	appendBytes(t, file, []byte(header+start))
+	reader := NewActivityReader()
+	rows := reader.ScanTurns(t.Context(), now)
+	if len(rows) != 1 || rows[0].Turn == nil {
+		t.Fatal("missing native cursor")
+	}
+	turn := rows[0].Turn
+	index := reader.cache.Load()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if turn.Current(ctx, q.Root, now) || turn.Current(t.Context(), t.TempDir(), now) || turn.Current(t.Context(), q.Root, now.Add(activityTimeout+time.Second)) {
+		t.Fatal("accepted canceled, unrelated or expired turn")
+	}
+	appendBytes(t, file, []byte(end[:len(end)-1]))
+	if !turn.Current(t.Context(), q.Root, now) || turn.log.offset != int64(len(header+start)) {
+		t.Fatal("advanced over a partial event")
+	}
+	appendBytes(t, file, []byte("\n"+start))
+	if turn.Current(t.Context(), q.Root, now) || reader.cache.Load() != index {
+		t.Fatal("reused an ended turn or changed the discovery index")
+	}
+	if rows := reader.ScanTurns(t.Context(), now); len(rows) != 1 || !rows[0].Turn.Current(t.Context(), q.Root, now) {
+		t.Fatal("failed to discover the new turn with the same ID")
+	}
+}

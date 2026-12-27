@@ -118,7 +118,7 @@ func (w *Window) launcherAction(command, target string) {
 		if err := w.controlManagement(p.Root, p.JobID, command); err != nil {
 			l.notice(err.Error())
 		}
-	case "select", "remove", "open", "manage":
+	case "select", "remove", "open", "manage", "sessions":
 		root := target
 		i := slices.Index(l.prefs.Roots, root)
 		if root == "" {
@@ -151,12 +151,13 @@ func (w *Window) launcherAction(command, target string) {
 			} else {
 				l.notice("已取消添加，对话期间仍临时显示。")
 			}
-		case "open", "manage":
+		case "open", "manage", "sessions":
 			p := state.Current()
 			if root != p.Root || p.Temporary || p.Status == "offline" || p.Status == "loading" {
 				return
 			}
-			if command == "manage" && (w.job != nil || p.Status != "active" || p.Ref == "" || p.Generation == "") {
+			if command != "open" && (p.Status != "active" || p.Ref == "" || p.Generation == "" ||
+				(command == "sessions") != p.SessionShortcut() || command == "manage" && w.job != nil) {
 				return
 			}
 			l.main.Focus()

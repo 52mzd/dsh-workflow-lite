@@ -11,10 +11,10 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react'
-import { move, names, newNode, roleNames, uid, type Flow, type Node, type Role } from '../../model'
+import { move, names, newNode, relayHosts, roleNames, uid, type Role } from '../../model'
 import { Agent, IconButton } from '../../ui'
 import { TextArea, useFlip } from '../motion'
-import { MAX_STAGES, updateStage } from './relayPlans'
+import { MAX_STAGES, updateStage, type Flow, type Node } from './relayPlans'
 import { RelayRoleMark } from './RelayRoleMark'
 import css from './Relay.module.css'
 
@@ -230,8 +230,8 @@ export function RelaySteps({ flow, update, children }: Props) {
           </div>
           <div className={css.field}>
             {imported ? '整张图的执行客户端' : '执行客户端'}
-            <div className={css.segment} role="group" aria-label="执行客户端">
-              {(['dsh', 'codex'] as const).map((host) => (
+            <div className={css.segment + ' ' + css.clients} role="group" aria-label="执行客户端">
+              {relayHosts.map((host) => (
                 <button
                   key={host}
                   aria-pressed={current.host === host}

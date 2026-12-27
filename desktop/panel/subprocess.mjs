@@ -6,6 +6,7 @@ import {
   constants,
   copyFileSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -13,6 +14,8 @@ import {
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 
 const windows = process.platform === 'win32'
 const pathDirs = (process.env.PATH || '')
@@ -22,6 +25,26 @@ if (!pathDirs.includes(dirname(process.execPath))) pathDirs.push(dirname(process
 const cli = process.env.SPECRUNE_BIN_APP
 const programs = new Map()
 const active = new Set()
+const directInstaller = Symbol('verified desktop installer')
+const projectCodex = new URL('./vendor/codex/', import.meta.url)
+
+function codexPackage() {
+  const path = new URL('package.json', projectCodex)
+  const { version } = JSON.parse(readFileSync(path, 'utf8'))
+  return 'specrune-codex@' + version
+}
+
+// Project Codex keeps its desktop-specific Goal adapter. Global installs
+// combine the official adapter with the app's native plugin exporter.
+function installerPackage(scope, host, dir) {
+  return !scope.kit || (host === 'codex' && dir)
+    ? codexPackage()
+    : 'specrune-' + host + '@' + installerTools(scope.kit, host).version
+}
+
+function installerTools(kit, host) {
+  return host === 'codex' && kit.published ? kit.published : kit
+}
 
 function executable(file) {
   try {
@@ -96,7 +119,7 @@ function collect(stream, options) {
 }
 
 const installer =
-  /^specrune-(pi|opencode|claude|codex)@\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/
+  /^specrune-(pi|opencode|codex)@\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/
 function checkInstaller(args, scope) {
   const [yes, pkg, verb, flag, kind, ...rest] = args
   if (
@@ -121,12 +144,11 @@ function checkInstaller(args, scope) {
   )
     throw Error('无效的宿主操作')
   if (verb === 'status') {
-    // The upstream list checks Codex in the project and all other hosts
-    // globally. Reuse its exact package pins for the additional local checks.
+    // Reuse the upstream global package pins for the additional project checks.
     const host = installer.exec(pkg)[1]
     if (scope.hostStatus && kind === 'global' && host !== 'codex')
       scope.hostStatus.packages.set(host, pkg)
-    if ((dir || host === 'codex') && (scope.hostStatus || scope.hostAction))
+    if ((scope.kit || dir || host === 'codex') && (scope.hostStatus || scope.hostAction))
       return { pkg, args: args.slice(2), cli }
     return
   }
@@ -183,7 +205,7 @@ function prepare(scope, { argv, cwd }) {
   if (cwd !== process.cwd()) scope.check(cwd)
   const key = programs.get(file)
   let clean
-  if (file === cli && isAbsolute(file)) {
+  if ((file === cli || file === scope.kit?.cli) && typeof file === 'string' && isAbsolute(file)) {
     if (!['version', 'task', 'init', 'import', 'update', 'skills'].includes(args[0]))
       throw Error('不支持的 CLI 命令')
     if (args[0] === 'import') scope.check(args[1])
@@ -218,27 +240,47 @@ function prepare(scope, { argv, cwd }) {
     env.GIT_CONFIG_VALUE_0 = windows ? 'NUL' : '/dev/null'
     env.GIT_CONFIG_KEY_1 = 'core.fsmonitor'
     env.GIT_CONFIG_VALUE_1 = 'false'
-  } else if (key === 'npx' || key === 'npx.cmd') {
+  } else if (file === directInstaller || key === 'npx' || key === 'npx.cmd') {
     const plan = checkInstaller(args, scope)
+    const host = installer.exec(args[1])[1]
+    const project = args[4] === 'project'
+    if (file === directInstaller) {
+      if (!plan || plan.pkg !== installerPackage(scope, host, project))
+        throw Error('安装器与已校验的版本不匹配')
+      if (scope.kit) {
+        plan.cli = installerTools(scope.kit, host).cli
+        if (host !== 'codex') {
+          plan.published = scope.kit.published
+          env.SPECRUNE_AUTO_UPDATE = '0'
+        }
+        plan.root =
+          host === 'codex' && project ? fileURLToPath(projectCodex) : scope.kit.packages[host]
+        if (!plan.root || !isAbsolute(plan.root)) throw Error('缺少已校验的宿主安装器')
+      }
+    } else if (scope.kit || host === 'codex') throw Error('禁止从 npx 启动此安装器')
     // An installer is never resolved from the selected project's .npmrc,
     // package.json or node_modules/.bin, even for status or dry-run.
-    cwd = mkdtempSync(join(tmpdir(), 'workflow-panel-npx-'))
+    cwd = mkdtempSync(join(tmpdir(), 'workflow-panel-installer-'))
     clean = () => rmSync(cwd, { recursive: true, force: true })
     try {
-      writeFileSync(join(cwd, 'package.json'), '{"private":true}')
       if (plan) {
-        if (!cli || !isAbsolute(cli)) throw Error('找不到 SpecRune CLI')
-        if (plan.pkg.startsWith('specrune-codex@') && process.env.CODEX_HOME)
-          env.CODEX_HOME = process.env.CODEX_HOME
+        if (!plan.cli || !isAbsolute(plan.cli)) throw Error('找不到 SpecRune CLI')
+        const entry = new URL('installer.mjs', import.meta.url)
+        if (host === 'codex') {
+          if (process.env.CODEX_HOME) env.CODEX_HOME = process.env.CODEX_HOME
+          if (scope.kit && scope.codex) env.PATH = scope.codexPath ?? ''
+          plan.codex = scope.codex ?? codexExecutable()
+        }
+        writeFileSync(join(cwd, 'request.json'), JSON.stringify(plan), { mode: 0o600 })
+        if (file === directInstaller)
+          return { program: process.execPath, params: [fileURLToPath(entry)], env, cwd, clean }
         // npx resolves the same pinned package as the upstream panel. Only
         // constant command words and the validated package go through npm's
         // shell. Paths, including the chosen project, stay in this private dir.
-        for (const file of ['installer.mjs', 'codex-host.mjs', 'codex-plugin.mjs'])
-          copyFileSync(new URL(file, import.meta.url), join(cwd, file))
-        if (plan.pkg.startsWith('specrune-codex@')) plan.codex = codexExecutable()
-        writeFileSync(join(cwd, 'request.json'), JSON.stringify(plan), { mode: 0o600 })
+        copyFileSync(entry, join(cwd, 'installer.mjs'))
         args.splice(0, args.length, '--yes', '--package=' + plan.pkg, '--', 'node', 'installer.mjs')
       }
+      writeFileSync(join(cwd, 'package.json'), '{"private":true}')
     } catch (error) {
       clean()
       throw error
@@ -337,15 +379,93 @@ export function subprocess(current) {
   }
 }
 
-async function runPanelCommand(scope, argv, cwd) {
+// Diagnostics can come from a child process and may contain registry
+// credentials. Keep explicit file plans (needed for confirmation) separate.
+function hostOutput(message) {
+  const text = stripVTControlCharacters(String(message ?? '')).replace(
+    /[\0-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,
+    ' ',
+  )
+  // Other adapters and the Skills CLI can embed JSON exceptions in warning
+  // text. A quoted fragment may span lines and start in the middle of a key.
+  if (
+    /\bunexpected token\b|\b(?:unexpected end of|not valid|in) JSON\b|\bJSON\.parse\b|不是合法 JSON|JSON 解析失败/i.test(
+      text,
+    )
+  ) {
+    const file = [
+      'hooks.json',
+      '.install.json',
+      'settings.json',
+      'opencode.json',
+      'specrune-install.json',
+    ].find((name) => text.includes(name))
+    return '无法解析' + (file ? ' ' + file : '安装器数据') + '，请检查 JSON 格式后重试。'
+  }
+  return text
+    .replace(/(?:https?|git\+https?|ssh):\/\/[^\s"<>]+/gi, '[地址]')
+    .replace(/\b(?:bearer|basic)\s+\S+/gi, '[凭据]')
+    .replace(
+      /(?:token|password|passwd|secret|api[_-]?key|authorization|cookie|_auth|credential)[\w.-]{0,64}["']?\s*[:=][^\n]*/gi,
+      '[凭据]',
+    )
+    .replace(
+      /--(?:token|password|passwd|secret|api[_-]?key|_auth|credential)\s+(?:"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\\.|[^\s"'\\])+/gi,
+      '[凭据]',
+    )
+    .replace(/\b(?:sk-|gh[pousr]_|github_pat_|npm_)[a-zA-Z0-9_-]{12,}/g, '[凭据]')
+}
+
+export function hostDiagnostic(message) {
+  return hostOutput(message)
+    .replace(
+      /(^|[\s"'(（:：=])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\/(?!hooks(?=\s|$|[，。])))[^\r\n"'）)，。]*/gm,
+      '$1[本地路径]',
+    )
+    .trim()
+    .slice(0, 1600)
+}
+
+export function isHostVersion(version) {
+  if (typeof version !== 'string' || version.length > 80) return false
+  const match = version.match(
+    /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-([a-z\d-]+(?:\.[a-z\d-]+)*))?(?:\+[a-z\d-]+(?:\.[a-z\d-]+)*)?$/i,
+  )
+  return !!match && !match[1]?.split('.').some((id) => /^0\d+$/.test(id))
+}
+
+export function hostGoalStatus(goal) {
+  if (!goal || typeof goal !== 'object') return
+  return {
+    supported: goal.supported === true,
+    installed: goal.installed === true,
+    hook: goal.hook === true,
+    ...([null, 'go', 'python'].includes(goal.runtime) && { runtime: goal.runtime }),
+    ...(goal.error && {
+      error: (typeof goal.error === 'string' && hostDiagnostic(goal.error)) || 'Goal 检查失败。',
+    }),
+  }
+}
+
+async function runPanelCommand(scope, argv, cwd, limit = 60000) {
   const child = launch(scope, {
     argv,
     cwd,
     stdio: { stdout: { maxBytes: 1024 * 1024 }, stderr: { maxBytes: 16384 } },
   })
-  const timeout = setTimeout(child.terminate, 60000)
+  let timedOut = false
+  const timeout = setTimeout(() => {
+    timedOut = true
+    child.terminate()
+  }, limit)
   try {
     const { exitCode } = await child.done
+    if (timedOut)
+      return {
+        exitCode: -1,
+        out: '',
+        err: '命令超时（' + limit / 1000 + ' 秒），已停止。请重新检测后重试。',
+      }
     return {
       exitCode,
       out: child.collected.stdout.readFrom(0).text,
@@ -356,90 +476,124 @@ async function runPanelCommand(scope, argv, cwd) {
   }
 }
 
+function incompleteHost(host, dir, status) {
+  if (status.incomplete) return true
+  if (!status.installed) return false
+  // Shared Hook files aren't part of the adapter's file hash list.
+  if (host === 'codex' && dir && status.hooks?.hook === false) return true
+  return (
+    Array.isArray(status.files) &&
+    status.files.some((file) => file.state === 'missing' || file.state === 'modified')
+  )
+}
+
 // A host directory can contain only user files or retained Skills. Let each
 // adapter read its own state before offering install or uninstall again.
 async function inspectHost(scope, host, pkg, dir = '') {
   const row = { host, dir, scope: dir ? 'project' : 'global', manageable: true }
+  if (pkg && (host === 'codex' || scope.kit)) row.localVersion = pkg.split('@')[1]
+  if (scope.kit && host !== 'codex') {
+    row.onlineVersion = scope.kit.published?.version ?? scope.kit.version
+    row.receiptKit = !!scope.kit.published
+  }
   try {
     if (!pkg) throw Error('无法确定宿主安装器版本，请检查 SpecRune CLI 和 npx')
-    const args = [locate('npx'), '--yes', pkg, 'status', '--scope', row.scope]
+    const program = host === 'codex' || scope.kit ? directInstaller : locate('npx')
+    const args = [program, '--yes', pkg, 'status', '--scope', row.scope]
     if (dir) args.push('--dir', dir)
     args.push('--json')
-    const { exitCode, out, err } = await runPanelCommand(scope, args, dir || process.cwd())
-    if (exitCode !== 0) throw Error(err || '无法检查宿主')
-    const status = JSON.parse(out)
+    const { exitCode, out, err } = await runPanelCommand(
+      scope,
+      args,
+      dir || process.cwd(),
+      scope.kit || host === 'codex' ? 6000 : 60000,
+    )
+    if (exitCode !== 0) throw Error(err || '无法检查宿主，退出码 ' + exitCode)
+    let status
+    try {
+      status = JSON.parse(out)
+    } catch {
+      throw Error('宿主状态返回格式错误，请重新检测。')
+    }
     if (typeof status?.installed !== 'boolean' || status.scope !== row.scope)
       throw Error('无法确认宿主状态')
     return {
       ...row,
       installed: status.installed,
-      ...(status.incomplete && { incomplete: true }),
+      ...(row.receiptKit !== undefined && {
+        receiptInstalled: row.receiptKit && status.receiptInstalled === true,
+      }),
+      ...(status.installed &&
+        isHostVersion(status.version) && { installedVersion: status.version }),
       ...(host === 'codex' &&
         !dir &&
-        ['legacy', 'ready', 'repair', 'missing'].includes(status.hookPlugin) && {
+        isHostVersion(status.pluginVersion) && { pluginVersion: status.pluginVersion }),
+      ...(host === 'codex' && { goal: hostGoalStatus(status.goal) }),
+      ...(incompleteHost(host, dir, status) && { incomplete: true }),
+      ...(host === 'codex' &&
+        !dir &&
+        ['legacy', 'ready', 'repair', 'update', 'missing'].includes(status.hookPlugin) && {
           hookPlugin: status.hookPlugin,
         }),
     }
   } catch (error) {
-    return { ...row, installed: false, error: error.message }
+    return { ...row, installed: false, error: hostDiagnostic(error.message) || '无法检查宿主' }
   }
 }
 
 export function inspectAdditionalHosts(scope) {
-  const { dir, packages, codex } = scope.hostStatus
-  const checks = dir ? [...packages].map(([host, pkg]) => inspectHost(scope, host, pkg, dir)) : []
-  if (codex) {
-    // The upstream panel already pinned the same release for every host.
-    const version = packages.values().next().value?.split('@')[1]
-    checks.push(inspectHost(scope, 'codex', version && 'specrune-codex@' + version))
-  }
+  const { dir, packages, codex, project, selected } = scope.hostStatus
+  const checks = project
+    ? [...packages].map(([host, pkg]) => inspectHost(scope, host, pkg, dir))
+    : []
+  if (scope.kit) for (const [host, pkg] of packages) checks.push(inspectHost(scope, host, pkg))
+  if (dir && (!selected || selected === 'codex'))
+    checks.push(inspectHost(scope, 'codex', codexPackage(), dir))
+  if (codex) checks.push(inspectHost(scope, 'codex', installerPackage(scope, 'codex')))
   return Promise.all(checks)
 }
 
-// Upstream only dispatches Codex to a project. Resolve the local CLI's
-// release exactly as pinInstaller does, without accepting package names,
-// versions or destination paths from the WebView.
-async function codexPackage(scope) {
-  if (!cli || !isAbsolute(cli)) throw Error('找不到 SpecRune CLI')
-  const { exitCode, out } = await runPanelCommand(scope, [cli, 'version'], process.cwd())
-  const version = out.match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/)?.[0]
-  if (exitCode !== 0 || !version) throw Error('无法确定 SpecRune CLI 版本')
-  return 'specrune-codex@' + version.replace(/-\d+-g[0-9a-f]{4,}(?:\+[0-9A-Za-z.-]+)?$/i, '')
-}
-
-export async function runGlobalCodex(scope) {
-  const { host, verb, dry, force } = scope.hostAction
-  const pkg = await codexPackage(scope)
-  const args = [locate('npx'), '--yes', pkg, verb, '--scope', 'global']
+// Neither the webview nor the installed CLI selects the Codex package.
+export async function runHost(scope) {
+  const { host, dir, verb, dry, force } = scope.hostAction
+  const pkg = installerPackage(scope, host, dir)
+  const args = [directInstaller, '--yes', pkg, verb, '--scope', dir ? 'project' : 'global']
+  if (dir) args.push('--dir', dir)
   if (force) args.push('--force')
   if (dry) args.push('--dry-run')
-  const { exitCode, out, err } = await runPanelCommand(scope, args, process.cwd())
+  const { exitCode, out, err } = await runPanelCommand(scope, args, dir || process.cwd()).catch(
+    (error) => ({ exitCode: -1, out: '', err: error.message }),
+  )
   // The stock npx hint would direct the user to the project-only CLI.
   const report = {
     ok: exitCode === 0,
-    out: out.slice(-4000),
-    err: err
-      .replace(/^安装器经 npx 取用.*$/gm, '')
-      .trim()
-      .slice(-2000),
+    out:
+      dry && exitCode === 0
+        ? hostOutput(
+            scope.kit && host !== 'codex' ? out.replaceAll(scope.kit.cli, '应用内置 CLI') : out,
+          )
+        : hostDiagnostic(out),
+    err: hostDiagnostic(err.replace(/^安装器经 npx 取用.*$/gm, '')),
   }
   return {
     host,
     exitCode,
     ...report,
-    steps: [{ step: scope.installerCommand, ...report }],
-    ...(dry ? { dry } : { status: await inspectHost(scope, host, pkg) }),
+    steps: [{ step: scope.installerCommand || pkg, ...report }],
+    ...(dry ? { dry } : { status: await inspectHost(scope, host, pkg, dir || '') }),
   }
 }
 
 // Standalone skill installation never needs an adapter package, a project
 // directory, force, or access to the CLI's migration/removal commands.
 export async function installGlobalSkills(scope, host, dry) {
-  if (!cli || !isAbsolute(cli)) throw Error('找不到 SpecRune CLI')
+  const program = scope.kit?.cli ?? cli
+  if (!program || !isAbsolute(program)) throw Error('找不到 SpecRune CLI')
   const args = ['skills', 'install', '--adapter', host, '--scope', 'global', '--json']
   if (dry) args.push('--dry-run')
-  const { exitCode, out, err } = await runPanelCommand(scope, [cli, ...args], process.cwd())
-  if (exitCode !== 0) return { ok: false, err: err || out || '全局 Skills 安装失败' }
+  const { exitCode, out, err } = await runPanelCommand(scope, [program, ...args], process.cwd())
+  if (exitCode !== 0)
+    return { ok: false, exitCode, err: hostDiagnostic(err || out) || '全局 Skills 安装失败' }
   let result
   try {
     result = JSON.parse(out)
@@ -462,15 +616,17 @@ export async function installGlobalSkills(scope, host, dry) {
     throw Error('CLI 返回的 Skills 安装清单不完整，请核对 SpecRune 版本')
   return {
     ok: true,
-    out: [
-      result.sharedRoot,
-      ...extraRoots.map((extra) => extra.root),
-      `新增 ${result.created.length} · 更新 ${result.updated.length} · 跳过 ${result.skipped.length} · 保留 ${result.kept.length}`,
-      ...result.created,
-      ...result.updated,
-      ...result.warnings,
-    ].join('\n'),
-    err,
+    out: hostOutput(
+      [
+        result.sharedRoot,
+        ...extraRoots.map((extra) => extra.root),
+        `新增 ${result.created.length} · 更新 ${result.updated.length} · 跳过 ${result.skipped.length} · 保留 ${result.kept.length}`,
+        ...result.created,
+        ...result.updated,
+        ...result.warnings,
+      ].join('\n'),
+    ),
+    err: hostDiagnostic(err),
   }
 }
 

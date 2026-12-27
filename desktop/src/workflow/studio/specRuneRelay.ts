@@ -3,9 +3,9 @@ import {
   type WorkflowStep,
 } from '../../../../src/sources/specrune/stepDefinitions'
 import { displayStepTitle } from '../../../shared/specRuneSteps'
-import { newNode, uid, type Flow, type Role, type Stage } from '../../model'
+import { newNode, uid, type Role } from '../../model'
 import { invoke } from '../../shell'
-import { checkPlan } from './relayPlans'
+import { checkPlan, type Flow, type Stage } from './relayPlans'
 import type { TaskRow } from './model'
 
 export type RelayPlan = { name: string; stages: Stage[]; guideRevision?: string }

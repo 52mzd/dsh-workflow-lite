@@ -10,9 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
-	"github.com/52mzd/dsh-workflow-lite/native/internal/projects"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/ring"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -40,25 +38,21 @@ func monitorTask(p launcher.Project) ring.StepRequest {
 
 func (w *Window) newMonitorSession(task ring.StepRequest) *monitorSession {
 	var feed *ring.MonitorFeed
-	var discovery *evidence.ActivityReader
-	if w.monitor != nil {
-		discovery = w.monitor.activity
-	}
 	if l := w.monitor; l != nil && l.sources != nil {
 		if s := l.sources.GetUntracked()[task.Root]; s != nil && s.generation == task.Generation && s.ref == task.Ref {
 			feed = &s.feed
 		}
 	}
 	return &monitorSession{
-		ringReader: ringReader{service: ring.New(w.host, projects.New(w.data)), activity: discovery.Fork()},
+		ringReader: w.newRingReader(),
 		task:       task,
 		slot:       make(chan struct{}, 1),
 		feed:       feed,
 	}
 }
 
-func (r *monitorSession) scope(ws *workspace, reg launcherRegistry, runs, host string) ring.Scope {
-	scope := r.ringReader.scope(ws, reg, runs, host)
+func (r *monitorSession) scope(ws *workspace, reg launcherRegistry, runs string) ring.Scope {
+	scope := r.ringReader.scope(ws, reg, runs)
 	scope.Monitor = r.feed
 	return scope
 }
@@ -70,6 +64,11 @@ func (r *monitorSession) read(ctx context.Context, fn func()) {
 	case r.slot <- struct{}{}:
 		if ctx.Err() == nil {
 			fn()
+			// A preview borrows the monitor's lifetime only for this read.
+			// Its reader may be passed to another pane or dropped afterwards.
+			if r.receipts != nil {
+				r.receipts.Select(context.Background(), nil)
+			}
 		}
 		<-r.slot
 	case <-ctx.Done():
@@ -116,7 +115,7 @@ func readPreview[T any](w *Window, owner *core.Scope, reader *monitorSession, in
 			return
 		}
 		ws, reg := w.ws, w.ringRegistry()
-		scope := reader.scope(ws, reg, filepath.Join(w.data, "runs"), w.engine)
+		scope := reader.scope(ws, reg, filepath.Join(w.data, "runs"))
 		scope.Recent = w.recentProjects()
 		// The host has a timeout, but discovery and log I/O also take time.
 		// End loading on the UI clock even if a filesystem call is blocked.

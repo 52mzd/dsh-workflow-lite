@@ -137,6 +137,122 @@ func TestReadOnlyRouteAndCache(t *testing.T) {
 	}
 }
 
+func TestTaskRefreshRetainsOnlyAuthorizedIdentity(t *testing.T) {
+	h := &mockHost{result: []byte(graph)}
+	db, scope := fixture(t, h)
+	dir, item := documentFixture(t, db, &scope)
+	task := request{Route: "task", ID: item.ID}
+	initial := read[snapshot](t, db, scope, task)
+	refresh := request{Route: "task-refresh", ID: item.ID}
+	check := func(scope Scope, want string) {
+		t.Helper()
+		raw, err := json.Marshal(read[any](t, db, scope, refresh))
+		var reply struct {
+			State string
+			Task  *struct{ ID, Root, Revision string }
+		}
+		if err != nil || json.Unmarshal(raw, &reply) != nil || reply.State != want {
+			t.Fatalf("refresh should report %s, got %s, %v", want, raw, err)
+		}
+		if want != "ready" {
+			if string(raw) != fmt.Sprintf(`{"state":%q}`, want) {
+				t.Fatalf("unexpected payload on failed refresh: %s", raw)
+			}
+		} else if reply.Task == nil || reply.Task.ID != item.ID || reply.Task.Root != item.Root ||
+			reply.Task.Revision == "" || reply.Task.Revision == initial.Revision {
+			t.Fatalf("did not recover the same task after a change: %s", raw)
+		}
+	}
+	reject(t, db, scope, request{Route: "task-refresh"}, invalid)
+	putDocument(t, dir, docTask+"/review.md", "edit")
+	h.result = nil
+	check(scope, "unavailable")
+	check(scope, "unavailable")
+	reject(t, db, scope, task, unavailable)
+	h.result = []byte(graph)
+	check(scope, "ready")
+	check(Scope{}, "missing")
+	check(scope, "missing")
+	reject(t, db, scope, task, missing)
+	// A new inventory may authorize the same directory again. Replacing
+	// the task at its original path must never reuse that issued identity.
+	items := read[[]card](t, db, scope, request{Route: "list", Root: item.Root})
+	if len(items) != 1 || items[0].ID != item.ID {
+		t.Fatal(items)
+	}
+	if err := os.Rename(filepath.Join(dir, docTask), filepath.Join(dir, "old")); err != nil {
+		t.Fatal(err)
+	}
+	putDocument(t, dir, docTask+"/task.json", `{"title":"Fixture","status":"in_progress"}`)
+	check(scope, "missing")
+}
+
+func TestTaskRefreshRechecksIdentityDuringProjection(t *testing.T) {
+	for _, change := range []string{"archive", "replacement", "disabled", "temporary", "failed-disabled", "failed-temporary"} {
+		t.Run(change, func(t *testing.T) {
+			h := &mockHost{result: []byte(graph)}
+			db, scope := fixture(t, h)
+			dir, item := documentFixture(t, db, &scope)
+			root := scope.Current
+			var active []Target
+			if strings.HasSuffix(change, "temporary") {
+				putDocument(t, dir, ".runtime/sessions/codex_s.json", `{"current_task":"12-22-data"}`)
+				active = []Target{{Path: root, Sessions: []string{"codex_s"}}}
+				scope = Scope{Active: func(context.Context) []Target { return active }}
+				live := read[liveList](t, db, scope, request{Route: "live"})
+				if len(live.Items) != 1 || !db.known[live.Items[0].ID].temporary {
+					t.Fatal("missing temporary selection")
+				}
+				item = live.Items[0]
+			}
+			if strings.HasPrefix(change, "failed-") {
+				h.result = nil
+			}
+			h.beforeReturn = func() {
+				h.beforeReturn = nil
+				switch change {
+				case "archive", "replacement":
+					to := filepath.Join(dir, "removed")
+					if change == "archive" {
+						to = filepath.Join(dir, "tasks/archive/2026-12/12-22-data")
+						if err := os.MkdirAll(filepath.Dir(to), 0700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := os.Rename(filepath.Join(dir, docTask), to); err != nil {
+						t.Fatal(err)
+					}
+					putDocument(t, dir, docTask+"/task.json", `{"title":"Fixture","status":"in_progress"}`)
+				case "disabled", "failed-disabled":
+					putDocument(t, root, ".specrune-disabled", "")
+				case "temporary", "failed-temporary":
+					active = nil
+				}
+			}
+			req := request{Route: "task-refresh", ID: item.ID}
+			first := read[TaskRefresh](t, db, scope, req)
+			want := "missing"
+			if change == "archive" {
+				want = "unavailable"
+			}
+			if h.beforeReturn != nil || first.State != want || first.Task != nil {
+				t.Fatalf("want %s without data during %s, got %+v", want, change, first)
+			}
+			if db.cache[item.ID] != nil {
+				t.Fatal("kept stale projection")
+			}
+			if change == "archive" {
+				next := read[TaskRefresh](t, db, scope, req)
+				if next.State != "ready" || next.Task == nil || next.Task.ID != item.ID || !next.Task.Archived {
+					t.Fatal("did not recover the original archived generation", next)
+				}
+			} else if _, ok := db.known[item.ID]; ok {
+				t.Fatal("retained a revoked selection")
+			}
+		})
+	}
+}
+
 func TestRegisteredProjectRevocationDuringRead(t *testing.T) {
 	h := &mockHost{result: []byte(graph)}
 	db, scope := fixture(t, h)
@@ -224,6 +340,47 @@ func TestTemporaryLiveAndVisitAuthority(t *testing.T) {
 	}
 	if rows := read[liveList](t, db, scope, request{Route: "live"}); len(rows.Items) != 0 || len(db.known) != 0 || len(db.cache) != 0 {
 		t.Fatal("temporary grant retained", rows)
+	}
+}
+
+func TestLiveConversationsStaySeparateFromTaskAccess(t *testing.T) {
+	h := new(mockHost)
+	db, scope := fixture(t, h)
+	root, disabled, plain := tempDir(t), tempDir(t), tempDir(t)
+	for _, dir := range []string{root, disabled} {
+		putDocument(t, dir, ".specrune/workflow.md", "guide")
+	}
+	putDocument(t, disabled, ".specrune-disabled", "")
+	putDocument(t, root, ".specrune/tasks/closed/task.json", `{"title":"Previous","status":"completed"}`)
+	putDocument(t, root, ".specrune/.runtime/sessions/codex_one.json", `{"current_task":"closed"}`)
+	active := []Target{
+		{Path: disabled, Sessions: []string{"codex_ignore"}},
+		{Path: plain, Sessions: []string{"dsh_ignore"}},
+		{Path: root, Sessions: []string{"dsh_two", "codex_one", "codex_other"}},
+	}
+	scope.Active = func(context.Context) []Target { return active }
+	live := func() liveChat {
+		t.Helper()
+		rows := read[liveList](t, db, scope, request{Route: "live"})
+		if len(rows.Items) != 0 || len(rows.Chats) != 1 || len(db.known) != 0 || len(db.cache) != 0 {
+			t.Fatal(rows)
+		}
+		return rows.Chats[0]
+	}
+	initial := live()
+	if initial.Name != filepath.Base(root) || initial.Activity != "" || !slices.Equal(initial.Hosts, clients{"codex", "dsh"}) {
+		t.Fatal(initial)
+	}
+	active[2].Activity = "创建任务"
+	updated := live()
+	if updated.ID != initial.ID || updated.Activity != "创建任务" {
+		t.Fatal(updated)
+	}
+	for _, route := range []string{"task", "workflow", "chat", "task-docs", "list"} {
+		reject(t, db, scope, request{Route: route, ID: updated.ID, Root: updated.ID, Visit: "visit"}, missing)
+	}
+	if len(h.requests) != 0 {
+		t.Fatal("conversation metadata triggered a task projection")
 	}
 }
 
@@ -366,4 +523,38 @@ func TestRegisteredLiveTaskDowngradesToTemporary(t *testing.T) {
 		t.Fatal("re-registration lost the historical task ID")
 	}
 	revoked(second)
+}
+
+func TestLiveReleasesExpiredProjectsButKeepsRegisteredHistory(t *testing.T) {
+	db, scope := fixture(t, &mockHost{result: []byte(graph)})
+	_, registered := documentFixture(t, db, &scope)
+	var active []Target
+	scope.Active = func(context.Context) []Target { return active }
+	for i := range 12 {
+		path := tempDir(t)
+		active = []Target{{Path: path, Sessions: []string{"codex_a"}}}
+		if i%3 != 0 {
+			putDocument(t, path, ".specrune/workflow.md", "guide")
+		}
+		if i%3 == 2 {
+			putDocument(t, path, ".specrune/"+docTask+"/task.json", `{"title":"temporary"}`)
+			putDocument(t, path, ".specrune/.runtime/sessions/codex_a.json", `{"current_task":"12-22-data"}`)
+		}
+		live := read[liveList](t, db, scope, request{Route: "live"})
+		if i%3 == 2 && len(live.Items) != 1 {
+			t.Fatal("missing temporary task")
+		}
+	}
+	active = nil
+	read[liveList](t, db, scope, request{Route: "live"})
+	if len(db.projects) != 1 || len(db.known) != 1 || db.projects[registered.Root] == nil {
+		t.Fatalf("retained %d projects and %d tasks after discovery ended", len(db.projects), len(db.known))
+	}
+	if items := read[[]card](t, db, scope, request{Route: "list", Root: registered.Root}); len(items) != 1 || items[0].ID != registered.ID {
+		t.Fatal("lost history")
+	}
+	read[[]directory](t, db, Scope{}, request{Route: "roots"})
+	if len(db.projects) != 0 || len(db.known) != 0 {
+		t.Fatal("retained revoked registration")
+	}
 }

@@ -104,14 +104,14 @@ func TestCodexIncrementalTaskSwitch(t *testing.T) {
 
 func TestDSHFramedAppendAndSeed(t *testing.T) {
 	q := workspace(t, "dsh", "session-test")
-	if got := projectKey(`C:\项目\a 🌱`); got != "--C-~9879~76EE-a~0020~D83C~DF31--" {
+	if got := DSHProjectKey(`C:\项目\a 🌱`); got != "--C-~9879~76EE-a~0020~D83C~DF31--" {
 		t.Fatal(got)
 	}
 	cwd := filepath.Join(q.Root, "subdir")
 	if err := os.Mkdir(cwd, 0700); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(os.Getenv("DSH_HOME"), "sessions", projectKey(cwd), q.Session, "session.v4.jsonl.zstd")
+	file := filepath.Join(os.Getenv("DSH_HOME"), "sessions", DSHProjectKey(cwd), q.Session, "session.v4.jsonl.zstd")
 	w, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		t.Fatal(err)

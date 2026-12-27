@@ -3,14 +3,16 @@ import { useLayoutEffect, useRef, type ReactNode, type ButtonHTMLAttributes } fr
 import {
   Bot,
   Box,
+  CircleHelp,
   CheckCheck,
   Command,
+  Pi,
   ScanSearch,
   SquareCode,
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { names, labels, type Role } from './model'
+import { isRelayHost, names, labels, type Role } from './model'
 
 export const glyphs = { research: ScanSearch, implement: SquareCode, check: CheckCheck }
 export function Badge({ role }: { role: Role }) {
@@ -26,8 +28,10 @@ export function Badge({ role }: { role: Role }) {
     </span>
   )
 }
+const clientIcons = { codex: Command, dsh: Bot, opencode: Box, pi: Pi }
+export const clientIcon = (host: string) => (isRelayHost(host) ? clientIcons[host] : CircleHelp)
 export function Agent({ host }: { host: string }) {
-  const Icon = host === 'codex' ? Command : host === 'dsh' ? Bot : Box
+  const Icon = clientIcon(host)
   return (
     <span className={'agent ' + host}>
       <Icon size={14} strokeWidth={2} />

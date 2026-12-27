@@ -31,28 +31,64 @@ type Window struct {
 	didSpring  bool
 	projectState
 	panelState
-	tasks      []follow.Entry
-	chrome     *core.Signal[chromeState]
-	showSearch func()
-	cx         *core.Scope
-	view       core.Ref
-	actions    *web.Actions
-	host       service
-	ws         *workspace
-	engine     string
-	data       string
-	closing    *closeAttempt
-	job        *runner.Job
-	launching  bool
-	run        *output
+	tasks           []follow.Entry
+	receiptSerial   uint64
+	receiptVersions map[string]receiptRevision
+	chrome          *core.Signal[chromeState]
+	showSearch      func()
+	cx              *core.Scope
+	view            core.Ref
+	actions         *web.Actions
+	host            service
+	receipts        receiptObserver
+	ws              *workspace
+	engine          string
+	data            string
+	closing         *closeAttempt
+	job             *runner.Job
+	launching       bool
+	run             *output
 }
 
 type state struct {
-	Cached bool           `json:"cached,omitempty"`
-	Root   string         `json:"root"`
-	Host   string         `json:"host"`
-	Tasks  []follow.Entry `json:"tasks"`
-	Run    *output        `json:"run,omitempty"`
+	Cached bool         `json:"cached,omitempty"`
+	Root   string       `json:"root"`
+	Host   string       `json:"host"`
+	Tasks  []studioTask `json:"tasks"`
+	Run    *output      `json:"run,omitempty"`
+}
+
+type studioTask struct {
+	follow.Entry
+	ReceiptRevision uint64 `json:"receiptRevision,omitempty"`
+}
+
+type receiptRevision struct {
+	version string
+	serial  uint64
+}
+
+// The header names only one client. Invalidate a mixed graph when any
+// contributor changes, without exposing its identity or fingerprint.
+// Keep revisions only for active sources from the last studio snapshot.
+func (w *Window) studioTasks(entries []follow.Entry) []studioTask {
+	rows := make([]studioTask, len(entries))
+	next := make(map[string]receiptRevision)
+	for i, e := range entries {
+		rows[i].Entry = e
+		if e.ReceiptVersion == "" {
+			continue
+		}
+		rev := w.receiptVersions[e.Generation]
+		if rev.version != e.ReceiptVersion {
+			w.receiptSerial++
+			rev = receiptRevision{version: e.ReceiptVersion, serial: w.receiptSerial}
+		}
+		next[e.Generation] = rev
+		rows[i].ReceiptRevision = rev.serial
+	}
+	w.receiptVersions = next
+	return rows
 }
 
 func (w *Window) Root(cx *core.Scope) core.Node {
@@ -102,10 +138,11 @@ func (w *Window) mount(cx *core.Scope, p paths) (core.WebView, error) {
 	}
 	w.host, w.data, w.cx, w.actions = h, p.data, cx, web.NewActions(cx)
 	w.panel = panel.New(p.node, filepath.Join(filepath.Dir(p.ui), "panel", "host.mjs"), p.data)
+	w.receipts = localReceipts(p)
 	w.ws = &workspace{}
 	if path := w.lastProject(); path != "" {
 		if ws, err := openWorkspace(path); err == nil && ws.path == path {
-			w.ws = ws
+			w.useWorkspace(ws)
 		}
 	}
 	w.ws.setHistoryDir(filepath.Join(w.data, "runs"))
@@ -126,6 +163,13 @@ func (w *Window) mount(cx *core.Scope, p paths) (core.WebView, error) {
 
 func (w *Window) Close() {
 	w.monitor.stop()
+	w.stopRing()
+	if w.ws != nil && w.ws.stop != nil {
+		w.ws.stop()
+	}
+	if w.receipts != nil {
+		w.receipts.Close()
+	}
 	if w.job != nil {
 		w.job.Cancel()
 		<-w.job.Done()
@@ -198,13 +242,13 @@ func (w *Window) handle(r web.Request, respond answer) {
 		s := state{Root: ws.path, Host: w.engine}
 		go func() {
 			rows, err := ws.entries()
-			s.Tasks = append([]follow.Entry{}, rows...)
 			cx.Post(func() {
 				if ws != w.ws {
 					respond(nil, errors.New("工作区已切换。"))
 					return
 				}
-				w.tasks = s.Tasks
+				w.tasks = rows
+				s.Tasks = w.studioTasks(rows)
 				// The renderer already owns this immutable snapshot. Avoid
 				// serializing every previous stage on every task list refresh.
 				if w.run != nil && cursor.Revision != 0 && w.run.ID == cursor.ID && w.run.Revision == cursor.Revision {
@@ -224,7 +268,13 @@ func (w *Window) handle(r web.Request, respond answer) {
 		ctx := cx.Context()
 		go func() {
 			result, err := ws.request(ctx, w.host, req)
-			cx.Post(func() { respond(result, err) })
+			cx.Post(func() {
+				if ws != w.ws {
+					respond(nil, errors.New("工作区已切换，请重试。"))
+					return
+				}
+				respond(result, err)
+			})
 		}()
 	case "set_host":
 		if w.job != nil || w.launching {

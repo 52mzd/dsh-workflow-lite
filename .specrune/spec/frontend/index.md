@@ -110,6 +110,16 @@ file that no row links is reported as an `index-orphan`.
 
 来源：native-specrune-ring（2026-12-22）。与 req:frontend/index#studio-appearance 中的桌面监控偏好相互独立。
 
+展示 Pi 和 OpenCode 时，分别说明内置组件是否已校验、安装文件是否匹配、客户端加载与信任如何核实、当前绑定是否收到活动、步骤是否有确认结果。用文字显示失效原因和评审轮次，不能只靠颜色。自动模式沿用原生层选定的任务，手动查看按工作区和任务代次固定，不能按同名目录或标题切换。隐藏时停止轮询，返回先核实任务再更新原图。断线或权限变化后不得显示旧对话，外部回执不提供会话控制。回归见 `Tasks.spec.tsx`、`ProjectHosts.spec.tsx`、`workbenchPoll.spec.ts` 和 `monitorProjection.spec.ts`。
+
+工作台的任务列表与图列表分开读取。手选、自动跟随、启动器和恢复入口均须核对图来源对应的工作区、目录引用和实际代次。只按路径匹配会把重建的任务当作原任务。归档时按原代次重新确定图来源。回归见 `goTasks.spec.ts` 和 `projection.test.mjs`。
+
+回执版本变化或消失时，保留手选并遮住未复核的进度，直至同一来源的当前图读取成功。主宿主仍为 Codex 或 DSH、另一端只发送心跳时也要核验次要来源。重选已挂载的实例不能确认其下层缓存图。断线返回、读取失败或旧请求迟到不能恢复旧进度。复核后保留独立宿主的原有权限。回归见 `Tasks.spec.tsx` 和 `workflowChoice.spec.tsx`。
+
+星环用 `task-refresh` 复核手选任务。活动列表或请求通道暂时中断，或原生返回 `unavailable` 时，保留任务和访次标识，遮住详情、清空对话、拒绝迟到回复并继续重试。只有 `ready` 返回原项目和任务标识后才能恢复详情，重新读取对话前还要核对步骤和访次。收到 `missing` 或身份不一致时清空选择，不能跟到同名任务。回归见 `monitorRefresh.spec.js`。
+
+来源为 12-26-app-follow-integration（2026-12-27），活动判定见 req:backend/desktop-sessions#receipt-source。
+
 ## 透明浮窗的悬停边界 {#monitor-hover}
 
 **Trigger** 监听桌面监控的指针进出或在多块玻璃之间共享悬停状态。

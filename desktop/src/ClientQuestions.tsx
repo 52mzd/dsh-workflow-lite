@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { names, type Answer, type Host, type InputQuestion, type InputReply } from './model'
+import { names, type Answer, type RelayHost, type InputQuestion, type InputReply } from './model'
 import { TextArea } from './workflow/motion'
 import styles from './ClientQuestions.module.css'
 
@@ -29,7 +29,7 @@ export function ClientQuestions({
   items,
   reply,
 }: {
-  host: Host
+  host: RelayHost
   items: InputQuestion[]
   reply: (answer: InputReply) => Promise<void>
 }) {

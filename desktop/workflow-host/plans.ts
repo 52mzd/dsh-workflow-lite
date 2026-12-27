@@ -13,6 +13,7 @@ import { assetsDir, memoriesDir } from '../../src/host/store/paths.ts'
 import { originOfFire } from '../../src/host/triggers/message.ts'
 import type { FireDetail, TriggerStore } from '../../src/host/triggers/store.ts'
 import { planIdOf } from '../../src/shared/compile.ts'
+import { isTrigger } from '../../src/shared/model.ts'
 import { INSTANCE_VAR } from '../../src/shared/pathVars.ts'
 import type { PlanFacts } from '../../src/shared/types.ts'
 import type { GraphLoadResponse } from '../../src/shared/wire/graph.ts'
@@ -327,6 +328,14 @@ export class Plans {
     const load = await this.deps.repository.load(workflow)
     if (!load.loadable || !load.document || load.document.workflowId !== workflowId)
       throw new Error('触发时工作流已改变，请重新检查卡片')
+    const trigger = load.document.nodes.find((node) => node.id === detail.record.node)
+    if (
+      trigger &&
+      isTrigger(trigger) &&
+      trigger.data.workspace &&
+      this.roots.require(trigger.data.workspace) !== cwd
+    )
+      throw new Error('触发会话工作区不匹配')
     const prepared = await this.deps.runs.prepare({
       workflow,
       // Background launches have no task selection. Resolve only the stock

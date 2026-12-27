@@ -1,15 +1,22 @@
 import { useEffect, useState } from 'react'
 import { FolderOpen, RefreshCw, RotateCcw, ShieldCheck, Check } from 'lucide-react'
-import type { Host } from '../../model'
+import {
+  isRelayHost,
+  isWorkflowHost,
+  names,
+  workflowHosts,
+  type Host,
+  type RelayHost,
+} from '../../model'
 import { invoke } from '../../shell'
 import { ClientMark } from './ClientMark'
 import css from './Clients.module.css'
 
 type SDK = { model: string; provider: string }
-type SDKSettings = SDK & { source: 'sdk' | 'override'; sdkError?: string }
+type SDKSettings = SDK & { source: 'sdk' | 'override'; sdkError?: string; sdkNotice?: string }
 
 type Client = {
-  host: Host
+  host: RelayHost
   available: boolean
   custom: boolean
   path: string
@@ -17,13 +24,14 @@ type Client = {
   provider?: string
   source?: SDKSettings['source']
   sdkError?: string
+  sdkNotice?: string
   error?: string
 }
 
 type Change =
   | { command: 'studio_clients' }
-  | { command: 'studio_pick_client' | 'studio_reset_client'; host: Host }
-  | { command: 'studio_set_model'; host: 'codex'; model: string }
+  | { command: 'studio_pick_client' | 'studio_reset_client'; host: RelayHost }
+  | { command: 'studio_set_model'; host: Exclude<RelayHost, 'dsh'>; model: string }
   | ({ command: 'studio_sdk' } & SDK)
 
 type Props = {
@@ -33,8 +41,13 @@ type Props = {
   notify(message: string): void
 }
 
-function inspect() {
-  return Promise.all([invoke<Client[]>('studio_clients'), invoke<SDKSettings>('studio_sdk')])
+async function inspect() {
+  // Refresh desktop installation records before probing the selected DSH.
+  const clients = await invoke<Client[]>('studio_clients')
+  return [
+    clients.filter((client) => isRelayHost(client.host)),
+    await invoke<SDKSettings>('studio_sdk'),
+  ] as const
 }
 
 export function Clients({ host, running, changeHost, notify }: Props) {
@@ -80,10 +93,12 @@ export function Clients({ host, running, changeHost, notify }: Props) {
         setClients(rows)
         setSDK(config)
       } else {
-        setClients(await invoke<Client[]>(command, args))
+        const rows = await invoke<Client[]>(command, args)
+        setClients(rows.filter((client) => isRelayHost(client.host)))
         if ('host' in change && change.host === 'dsh')
           setSDK(await invoke<SDKSettings>('studio_sdk'))
-        if (command === 'studio_set_model') notify('已保存 Codex 模型设置')
+        if (change.command === 'studio_set_model')
+          notify('已保存 ' + names[change.host] + ' 模型设置')
       }
       return true
     } catch (err) {
@@ -99,10 +114,14 @@ export function Clients({ host, running, changeHost, notify }: Props) {
         <section className={css.preference}>
           <div>
             <h2>默认执行客户端</h2>
-            <p>{running ? '本次执行结束后可更改设置。' : '工作流和接力步骤中指定的客户端优先。'}</p>
+            <p>
+              {running
+                ? '本次执行结束后可更改设置。'
+                : '画布执行和会话托管仅支持 Codex 和 DSH。多端接力可为每一步单独选择客户端。'}
+            </p>
           </div>
           <div className={css.segment} role="group" aria-label="默认执行客户端">
-            {(['codex', 'dsh'] as const).map((value) => (
+            {workflowHosts.map((value) => (
               <button
                 key={value}
                 disabled={running || pending}
@@ -111,7 +130,7 @@ export function Clients({ host, running, changeHost, notify }: Props) {
                   if (value !== host) changeHost(value)
                 }}
               >
-                {value === 'codex' ? 'Codex' : 'DSH'}
+                {names[value]}
               </button>
             ))}
           </div>
@@ -167,21 +186,21 @@ export function ClientGroup({
   update(change: Change): Promise<boolean>
 }) {
   const { host, path, custom, available, model, provider = '', error } = client
-  const codex = host === 'codex'
-  const name = codex ? 'Codex' : 'DSH'
+  const dsh = host === 'dsh'
+  const name = names[host]
   const [edits, edit] = useState<SDK>()
   const draft = edits ?? { model, provider }
   const dirty = draft.model.trim() !== model || draft.provider.trim() !== provider
-  const incomplete = !codex && (!draft.model.trim() || !draft.provider.trim())
+  const incomplete = dsh && (!draft.model.trim() || !draft.provider.trim())
   const followsSDK = client.source === 'sdk'
 
   async function save(reset = false) {
     if (disabled || (!reset && (!dirty || incomplete))) return
     const model = reset ? '' : draft.model.trim()
     const ok = await update(
-      codex
-        ? { command: 'studio_set_model', host: 'codex', model }
-        : { command: 'studio_sdk', model, provider: reset ? '' : draft.provider.trim() },
+      dsh
+        ? { command: 'studio_sdk', model, provider: reset ? '' : draft.provider.trim() }
+        : { command: 'studio_set_model', host, model },
     )
     if (ok) edit(undefined)
   }
@@ -215,6 +234,7 @@ export function ClientGroup({
             {available ? (custom ? '已指定' : '已检测到') : '不可用'}
           </span>
         </div>
+        {!isWorkflowHost(host) && <span className={css.scope}>接力与接管</span>}
       </div>
       <div className={css.row}>
         <div className={css.path}>
@@ -245,6 +265,11 @@ export function ClientGroup({
         </div>
       </div>
       {error && <p className={css.error}>{error}</p>}
+      {host === 'opencode' && (
+        <div className={css.sdk}>
+          <p>自动注入 SpecRune 请使用 OpenCode 2.x。1.x 仍可参与接力。</p>
+        </div>
+      )}
       <form
         className={css.fields}
         onSubmit={(event) => {
@@ -252,23 +277,33 @@ export function ClientGroup({
           void save()
         }}
       >
-        {!codex && (
-          <p className={css.sdk} role="status">
-            {client.sdkError
-              ? client.sdkError
-              : followsSDK
-                ? '跟随本机 SDK，每次启动前自动读取。'
-                : '已手动指定，仅在本应用中生效。'}
-          </p>
+        {dsh && (
+          <div className={css.sdk} role="status">
+            {client.sdkNotice && <p>{client.sdkNotice}</p>}
+            <p className={client.sdkError ? css.error : undefined}>
+              {client.sdkError ||
+                (followsSDK
+                  ? '跟随本机 SDK，每次启动前自动读取。'
+                  : '已手动指定，仅在本应用中生效。')}
+            </p>
+          </div>
         )}
-        {control('model', '模型', codex ? '沿用客户端配置' : '填写模型标识')}
-        {!codex && control('provider', '提供方', '填写提供方标识')}
+        {control(
+          'model',
+          '模型',
+          dsh
+            ? '填写模型标识'
+            : host === 'codex'
+              ? '沿用客户端配置'
+              : '提供方/模型，留空沿用客户端配置',
+        )}
+        {dsh && control('provider', '提供方', '填写提供方标识')}
         <div className={css.actions}>
           <button
             type="button"
-            aria-label={codex ? 'Codex 恢复默认模型' : 'DSH 恢复跟随本机 SDK'}
-            title={codex ? '沿用客户端配置' : '清除手动设置，跟随本机 DSH SDK'}
-            disabled={disabled || (!dirty && (codex ? !model : followsSDK && !client.sdkError))}
+            aria-label={dsh ? 'DSH 恢复跟随本机 SDK' : name + ' 恢复默认模型'}
+            title={dsh ? '清除手动设置，跟随本机 DSH SDK' : '沿用客户端配置'}
+            disabled={disabled || (!dirty && (dsh ? followsSDK && !client.sdkError : !model))}
             onClick={() => void save(true)}
           >
             恢复默认

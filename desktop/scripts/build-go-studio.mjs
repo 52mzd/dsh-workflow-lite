@@ -4,6 +4,8 @@ import { build } from 'vite'
 import { cpSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { installHosts, localTarget } from './go-hosts.mjs'
+import { copyCodex } from './specrune-codex.mjs'
 import './build-host.mjs'
 import './workflow-tokens.mjs'
 
@@ -97,15 +99,19 @@ rmSync(panel, { force: true, recursive: true })
 for (const name of [
   'host.mjs',
   'installer.mjs',
+  'host-ownership.mjs',
   'codex-host.mjs',
   'codex-plugin.mjs',
   'subprocess.mjs',
   'vendor/LICENSE',
+  'vendor/codex/GO_LICENSE',
   'vendor/package.json',
   'vendor/state-dir.mjs',
   'vendor/panel/lib/index.js',
 ])
   cpSync(join(root, 'panel', name), join(panel, name), { recursive: true })
+copyCodex(join(panel, 'vendor/codex'))
+await installHosts(localTarget, panel)
 
 // The ring's renderer has separate noncommercial terms. Include them with
 // the desktop files as well as in the locally readable About sheet.

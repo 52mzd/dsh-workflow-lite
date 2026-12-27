@@ -173,6 +173,8 @@ func detail(p Project) string {
 	switch {
 	case p.Issue != "":
 		return p.Issue
+	case p.Status == "chat" && p.SpecRune != "":
+		return "SpecRune · " + p.SpecRune
 	case p.Status == "chat":
 		return "未绑定 SpecRune 任务"
 	case p.Temporary && p.Status == "uninitialized":
@@ -286,6 +288,8 @@ func hint(p Project) string {
 	switch {
 	case p.Status == "offline":
 		return "重新连接后会自动刷新"
+	case p.Status == "chat" && p.SpecRune != "":
+		return "尚未绑定任务，启动后自动显示工作流"
 	case p.Status == "chat":
 		return "当前对话绑定任务后自动显示工作流"
 	case p.Temporary && p.Status == "uninitialized":
@@ -293,7 +297,7 @@ func hint(p Project) string {
 	case p.Status == "uninitialized":
 		return "接入后，在项目中启动 SpecRune 任务"
 	case p.Ref == "":
-		return "在 Codex 或 DSH 中启动 SpecRune 任务"
+		return "在当前对话中启动 SpecRune 任务"
 	default:
 		return "等待会话执行步骤"
 	}
@@ -304,9 +308,9 @@ func (h hud) empty(p Project) core.Node {
 		sub := hudLabel("", 12, ui.Medium, h.muted)
 		sub.ContentFunc = func() string {
 			if h.State().RegisteredOnly {
-				return "仅显示已添加项目中的 Codex 和 DSH 对话"
+				return "仅显示已添加项目中正在进行的对话"
 			}
-			return "在 Codex 或 DSH 开始对话后，项目会自动出现"
+			return "支持 Codex、DSH、OpenCode 和 Pi"
 		}
 		return core.Box("flex-1 items-center justify-center gap-[10px]", glyph(lucide.Radar, 32, h.tint),
 			hudLabel("暂无活跃项目", 14, ui.Semibold, h.ink), sub)

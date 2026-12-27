@@ -18,16 +18,23 @@ export async function saveBeforeLeaving(editor: EditorActions | null) {
   return editor
 }
 
-export function taskSource(entries: WorkflowEntry[], root: string, ref: string): TaskSource {
+export function taskSource(
+  entries: (WorkflowEntry & { sourceGeneration?: string })[],
+  root: string,
+  ref: string,
+  generation: string,
+): TaskSource {
   const entry = entries.find(
     (row) =>
       row.readonly &&
       !row.invalid &&
       row.workspace === root &&
       row.sourceRef === ref &&
+      row.sourceGeneration === generation &&
       row.sourceKey,
   )
-  if (!entry?.sourceKey) throw Error('未找到对应的 SpecRune 任务，请检查工作区和任务目录。')
+  if (!generation || !entry?.sourceKey)
+    throw Error('未找到对应的 SpecRune 任务，请检查工作区和任务目录。')
   return { name: entry.name, key: entry.sourceKey, ref, hasDefinition: !!entry.hasDefinition }
 }
 
@@ -54,8 +61,8 @@ export async function showProgress(
   const row = instances.find((item) => item.cwd === root && item.sourceKey === source.key)
   // A client that has moved to a different project only owns the history.
   // Keep probing the preview so that an explicit return resumes live updates.
-  if (row && !row.restored && current() && (await editor.openInstance(row.id, current))) return
-  if (preview && current()) await editor.openTemplate(source.name, source.key, 'progress')
+  if (row && !row.restored && current() && (await editor.openInstance(row.id, current))) return true
+  return preview && current() && editor.openTemplate(source.name, source.key, 'progress', current)
 }
 
 export async function returnToEditor(editor: EditorActions, previous?: string) {

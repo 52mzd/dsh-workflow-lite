@@ -25,7 +25,7 @@ func dialogueHarness(t *testing.T) (clientScreen, string, string, int64) {
 	ws, entry := bindingProject(t)
 	bindingFile(t, filepath.Join(ws.path, ".specrune/workflow.md"), launcherGuide)
 	bindingFile(t, filepath.Join(ws.path, ".specrune/.runtime/sessions/dsh_worker.json"), `{"current_task":"demo"}`)
-	key := "--" + strings.ReplaceAll(strings.Trim(ws.path, "/"), "/", "-") + "--"
+	key := evidence.DSHProjectKey(ws.path)
 	log := filepath.Join(os.Getenv("DSH_HOME"), "sessions", key, "session-worker/session.v4.jsonl")
 	at := time.Now().UnixMilli() - 1000
 	rows := fmt.Sprintf(`{"type":"session","id":"session-worker","cwd":%q,"version":4}

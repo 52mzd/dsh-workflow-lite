@@ -41,6 +41,7 @@ function mountCanvas(host: HTMLElement, task: Task, graph: Snapshot, { get, onSt
   const root = createRoot(element)
   const embedded: EmbeddedView = {
     actions,
+    followSource: null,
     displayScope: key,
     fitSmall: true,
     workspace: { cwd: undefined, unchosen: true, choosable: false, choices: [], choose() {} },

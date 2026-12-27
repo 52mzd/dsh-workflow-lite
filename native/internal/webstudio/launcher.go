@@ -220,11 +220,16 @@ func (l *monitorWindow) save(cx *core.Scope) {
 }
 
 func (l *monitorWindow) syncRoots(w *Window) {
-	next := launcherRegistry{roots: slices.Clone(l.prefs.Roots), registeredOnly: l.prefs.RegisteredOnly}
+	next := launcherRegistry{roots: slices.Clone(l.prefs.Roots), registeredOnly: l.prefs.RegisteredOnly, receipts: w.receipts}
 	if liveRun(w.run) {
 		next.runRoot, next.generation = w.ws.path, w.run.Generation
 	}
 	if !reflect.DeepEqual(next, l.requested) || l.requested.roots == nil {
+		if next.registeredOnly != l.requested.registeredOnly || !slices.Equal(next.roots, l.requested.roots) {
+			// Revoke the old live scope without dropping independently
+			// authorized history when changing the monitor's project list.
+			w.switchRingWorkspace(w.ws)
+		}
 		l.requested = next
 		// Coalesce back-to-back updates, including changes while the main window is hidden.
 		select {

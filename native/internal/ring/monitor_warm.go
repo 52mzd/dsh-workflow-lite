@@ -5,6 +5,7 @@ package ring
 import (
 	"context"
 	"os"
+	"strings"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
@@ -20,6 +21,22 @@ type MonitorFeed struct {
 
 func (m *MonitorFeed) matches(p *project) bool {
 	return m != nil && m.Events != nil && m.Root == p.Path && m.Identity != nil && os.SameFile(p.identity, m.Identity)
+}
+
+// SameTask reopens only the previously selected directory. A session
+// pointer can still name the same path after its task was recreated.
+func (m *MonitorFeed) SameTask(ref, generation string) bool {
+	id, ok := strings.CutPrefix(ref, ".specrune/tasks/")
+	if !ok || m.Identity == nil {
+		return false
+	}
+	p := project{directory: directory{Path: m.Root}, identity: m.Identity}
+	base := p.open()
+	if base == nil {
+		return false
+	}
+	defer base.Close()
+	return sameTask(base, follow.Entry{ID: id, Generation: generation})
 }
 
 // WarmMonitor prepares only live clients, even for a registered project.
@@ -38,7 +55,20 @@ func (db *Service) warmBound(ctx context.Context, scope Scope, s source, e follo
 	if !s.temporary || len(s.sessions) == 0 || e.Ref != s.entry.Ref || ctx.Err() != nil {
 		return false, missing
 	}
-	keys := s.sessions[:min(len(s.sessions), evidence.DialogueFileLimit)]
+	// A receipt proves a visit, never permission to read the user's chat.
+	var keys []string
+	for _, key := range s.sessions {
+		host, _, _ := strings.Cut(key, "_")
+		if !receiptHost(host) {
+			keys = append(keys, key)
+			if len(keys) == evidence.DialogueFileLimit {
+				break
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return true, nil
+	}
 	// Both an event scan and the preceding dialogue can outlast a binding.
 	check := func() error {
 		if !db.allowed(ctx, scope, s) || ctx.Err() != nil {
@@ -54,7 +84,9 @@ func (db *Service) warmBound(ctx context.Context, scope Scope, s source, e follo
 				return false, missing
 			}
 			found, _, err := s.project.feed.ReadBoundContext(ctx, s.project.Path, e.Generation, keys[i:i+1])
-			if err != nil || len(found) != 1 || found[0] != e {
+			// Reading just one client excludes sibling receipt metadata.
+			// Verify the task identity here and the complete grant in check.
+			if err != nil || len(found) != 1 || found[0].Generation != e.Generation || found[0].Ref != e.Ref || found[0].Status != e.Status {
 				return false, missing
 			}
 		}

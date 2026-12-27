@@ -16,9 +16,12 @@ func (o observatory) unboundProject(p Project, title core.View) core.View {
 		status.Content += "  ·  临时项目 · 只读"
 	}
 	summary := hint(p)
+	if p.Status == "chat" && p.SpecRune != "" {
+		summary = detail(p) + "\n" + summary
+	}
 	body := o.lettering(summary, 14, ui.Medium, o.muted)
 	if p.Root == "" {
-		body.Content = "开始 Codex 或 DSH 对话后自动显示"
+		body.Content = "在客户端开始对话后自动显示"
 	}
 	body.TestID, body.MaxLines = "launcher-hint", 2
 	body.Style.LineHeight = 21

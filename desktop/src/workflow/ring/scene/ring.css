@@ -24,9 +24,10 @@ Adapted for SpecRune Ring. See ../LICENSE.txt.
   --good: #3ce69a;
   --bad: #ff4d5e;
   --pink: #ff3f8e;
-  --display: 'Ring Michroma', 'Noto Sans SC', system-ui, sans-serif;
-  --mono: 'Ring Mono', 'Noto Sans SC', 'PingFang SC', ui-monospace, Menlo, monospace;
-  --cjk: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --display: 'Ring Michroma', var(--cjk);
+  --mono: 'Ring Mono', var(--cjk);
+  --cjk:
+    'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
 }
 :host {
   display: block;
@@ -82,6 +83,7 @@ Adapted for SpecRune Ring. See ../LICENSE.txt.
   height: 100%;
 }
 .board {
+  container: instruments / size;
   position: absolute;
   left: 50%;
   top: 50%;
@@ -396,28 +398,6 @@ Adapted for SpecRune Ring. See ../LICENSE.txt.
 .cl.foc {
   border-color: var(--ice);
 }
-.conn {
-  position: absolute;
-  left: 386px;
-  top: 0;
-  width: 60px;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-.conn path {
-  fill: none;
-  stroke-width: 1.5;
-  stroke-dasharray: 3 5;
-  animation: dash 1s linear infinite;
-  transition: opacity 0.6s;
-}
-@keyframes dash {
-  to {
-    stroke-dashoffset: -16;
-  }
-}
-
 /* ---------- 右列 ---------- */
 .rc {
   position: absolute;
@@ -577,7 +557,7 @@ Adapted for SpecRune Ring. See ../LICENSE.txt.
   bottom: 20px;
   height: 92px;
   display: grid;
-  grid-template-columns: 1.05fr 1.5fr 1.45fr 1fr 1.15fr 1fr;
+  grid-template-columns: 1.35fr 1.5fr 1.5fr repeat(4, 1fr) 1.25fr;
   border-top: 1px solid var(--hair2);
   background: linear-gradient(0deg, rgba(3, 5, 10, 0.86), rgba(3, 5, 10, 0.4));
 }
@@ -818,9 +798,6 @@ Adapted for SpecRune Ring. See ../LICENSE.txt.
   background: rgba(4, 7, 13, 0.85);
 }
 @media (prefers-reduced-motion: reduce) {
-  .conn path {
-    animation: none;
-  }
   .cl .bar i {
     transition: none;
   }
@@ -828,9 +805,6 @@ Adapted for SpecRune Ring. See ../LICENSE.txt.
 /* Keep the original NEURAL board at its native proportions. */
 :host {
   --muted: #91a1b4;
-}
-:host(.paused) .conn path {
-  animation-play-state: paused;
 }
 button {
   cursor: pointer;
@@ -1683,6 +1657,7 @@ input {
   letter-spacing: 0.04em;
 }
 #switch button {
+  min-height: 32px;
   white-space: nowrap;
   padding: 5px;
 }
@@ -1730,4 +1705,276 @@ input {
   color: var(--mute);
   background: var(--bg);
   animation: none;
+}
+:host(.offline[data-checking]:not([inert]))::after {
+  content: '连接中断，正在重连…　按 Esc 返回';
+}
+
+/* The 1920-wide board can reach its lower scale limit on a laptop or at
+   high Windows display scaling. Use the board's actual dimensions so that
+   scaling the window and moving to a denser monitor share the same layout. */
+@container instruments (width < 1920px) or (height < 1080px) {
+  .hd,
+  #switch,
+  .lt,
+  .rc {
+    width: min(384px, 20.5%);
+  }
+  .hd,
+  #switch,
+  .lt {
+    left: 1%;
+  }
+  .rc,
+  .tools {
+    right: 1%;
+  }
+  .hd h1 {
+    font-size: clamp(21px, 2.22cqw, 43px);
+    margin: 0.24em 0 0;
+  }
+  .hd h1 em {
+    font-size: 0.65em;
+    margin-left: 0.55em;
+    vertical-align: 0.12em;
+  }
+  .hd .sub {
+    margin-top: 8px;
+    font-size: 13px;
+    letter-spacing: 0;
+  }
+  .hd .sub2 {
+    margin-top: 3px;
+    color: var(--muted);
+    letter-spacing: 0;
+    overflow: hidden;
+  }
+  #switch {
+    top: calc(98px + 5.2cqw);
+    gap: 4px;
+  }
+  #switch button {
+    padding: 4px 2px;
+    letter-spacing: 0;
+  }
+  .lt {
+    top: calc(145px + 5.2cqw);
+  }
+  .lt,
+  .rc {
+    bottom: 114px;
+  }
+  .rc {
+    top: 74px;
+    gap: 10px;
+  }
+  .pnl {
+    padding: 10px;
+  }
+  .p-heat {
+    height: clamp(145px, 27cqh, 300px);
+    display: flex;
+    flex-direction: column;
+  }
+  .heat {
+    height: auto;
+    flex: 1;
+  }
+  .p-crawl {
+    height: 98px;
+  }
+  .sec-h {
+    gap: 4px;
+  }
+  .sec-h h2,
+  .sec-h h2 i,
+  .sec-h span {
+    letter-spacing: 0.05em;
+    font-size: 12px;
+  }
+  .sec-h h2 i,
+  .sec-h span,
+  .bc .l,
+  .bc .s {
+    color: var(--muted);
+  }
+  .feed .log-entry {
+    grid-template-columns: 66px 48px 42px minmax(0, 1fr);
+  }
+  .tools {
+    gap: 4px;
+  }
+  .tools .tb {
+    padding: 7px;
+  }
+  .cap {
+    width: min(380px, 23%);
+    left: 50%;
+  }
+  .bs {
+    height: 80px;
+    left: 1%;
+    right: 1%;
+    bottom: 12px;
+  }
+  .bc {
+    padding: 8px;
+    row-gap: 3px;
+  }
+  .bc .l,
+  .bc .s {
+    font-size: 11.5px;
+    letter-spacing: 0.02em;
+  }
+  .bc .v {
+    font-size: 24px;
+  }
+  .spark {
+    width: min(56%, 190px);
+    height: 30px;
+    top: 21px;
+    right: 9px;
+  }
+  .prog {
+    left: 64px;
+    right: 9px;
+    bottom: 41px;
+  }
+  :host([data-view='live']) #cls .cl[role='button'] {
+    grid-template-columns: 3px minmax(0, 1fr) auto;
+  }
+  :host([data-view='live']) .cl .k {
+    display: none;
+  }
+  :host([data-view='live']) .cl :is(.st, .bar) {
+    grid-column: 2 / -1;
+  }
+  :host([data-view='history']) #cls .cl[role='button'] {
+    grid-template-columns: 3px auto minmax(0, 1fr) auto;
+  }
+  #cls .cl[role='button'] {
+    column-gap: 6px;
+    padding-right: 6px;
+    grid-template-rows: 18px 2px 16px;
+    min-height: 53px;
+  }
+  #cls .cl .st {
+    line-height: 16px;
+  }
+}
+@container instruments (width < 1510px) {
+  .tools .perspective [data-viewmode='ring'] {
+    display: none;
+  }
+  .cap {
+    width: 24%;
+  }
+  .tools .perspective [data-viewmode='classic'] {
+    font: 14px var(--cjk);
+    padding-inline: 10px;
+  }
+  .feed .log-entry {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1px 4px;
+    padding: 4px 0;
+    line-height: 16px;
+    border-bottom: 1px solid var(--hair);
+  }
+  .feed .log-entry time {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .feed .log-entry em {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: right;
+  }
+  .feed .log-entry span {
+    grid-column: 1;
+  }
+  .p-heat .sec-h span,
+  .p-feed .sec-h span {
+    display: none;
+  }
+}
+@container instruments (width < 1200px) {
+  .cap,
+  .hd .eb,
+  .hd .sub {
+    display: none;
+  }
+  .hd h1 {
+    margin-top: 0;
+  }
+  #switch {
+    top: 103px;
+  }
+  .lt {
+    top: 150px;
+  }
+  #switch button {
+    font-size: 13px;
+  }
+  .hd .sub2 {
+    margin-top: 8px;
+    font-size: 11px;
+  }
+  :host(.in-task) .lt #ltMeta {
+    display: none;
+  }
+  .cw span {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .cw-now {
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .sec-h h2,
+  .sec-h h2 i {
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .bc .l {
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+}
+@container instruments (height < 740px) {
+  .rc {
+    gap: 7px;
+    top: 65px;
+  }
+  .pnl {
+    padding: 7px;
+  }
+  .sec-h {
+    margin-bottom: 5px;
+    padding-bottom: 5px;
+  }
+  .p-crawl {
+    height: 75px;
+  }
+  .p-crawl .cw-now {
+    display: none;
+  }
+  .p-heat {
+    height: max(150px, 27cqh);
+  }
+}
+@media (forced-colors: active) {
+  #switch button[aria-pressed='true'],
+  .tb[aria-pressed='true'],
+  :host(.in-task) #cls .cl[aria-pressed='true'],
+  #dialogue #readerTabs button[aria-pressed='true'],
+  #playback .trail-step[aria-current] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  button:focus-visible,
+  [role='button']:focus-visible {
+    outline: 2px dashed ButtonText;
+    outline-offset: -3px;
+  }
 }

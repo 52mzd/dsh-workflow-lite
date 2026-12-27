@@ -1,18 +1,24 @@
 import {
   documentOf,
   imported,
+  isRelayHost,
   newNode,
   stagesOf,
   starter,
   uid,
-  type Flow,
-  type Node,
+  type Flow as ClientFlow,
+  type Node as ClientNode,
+  type RelayHost,
+  type Stage as ClientStage,
 } from '../../model'
 import { parsePackage, parseWorkflow } from '..'
 import { maxDocumentBytes } from '../document'
 import { PACK_MAX_BYTES } from '../../../../src/shared/pack'
 
 export const MAX_STAGES = 32
+export type Flow = ClientFlow<RelayHost>
+export type Node = ClientNode<RelayHost>
+export type Stage = ClientStage<RelayHost>
 
 // A draft may have empty fields. Persist only the editable plan and the
 // selected plan ID. A workspace, task or consent never belongs in a template.
@@ -76,7 +82,7 @@ function validDraft(flow: Flow) {
             /^\d+\.\d+$/.test(node.phase.id) &&
             typeof node.phase.title === 'string' &&
             node.phase.title.trim() !== '')) &&
-        (node.host === 'codex' || node.host === 'dsh') &&
+        isRelayHost(node.host) &&
         ['research', 'implement', 'check'].includes(node.role),
     ) &&
     new Set(nodes.map((n) => n.id)).size === nodes.length
@@ -115,6 +121,7 @@ export function checkPlan(flow: Flow) {
   if (!flow.name.trim() || bytes(flow.name) > 1024) throw Error('请填写方案名称，最多 1,024 字节。')
   if (!flow.nodes.length || (!flow.source && flow.nodes.length > MAX_STAGES))
     throw Error('接力方案需要 1 到 32 个步骤。')
+  if (!flow.nodes.every((node) => isRelayHost(node.host))) throw Error('请重新选择执行客户端。')
   if (!flow.source) {
     const incomplete = flow.nodes.findIndex(
       (s) => !s.title.trim() || !s.prompt.trim() || bytes(s.title) > 1024,

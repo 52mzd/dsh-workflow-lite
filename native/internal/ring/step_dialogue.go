@@ -104,7 +104,7 @@ func (db *Service) monitorReadWith(ctx context.Context, scope Scope, q StepReque
 		return nil, ErrInactive
 	}
 	scope.boundOnly = q.Temporary
-	for _, src := range db.active(ctx, scope, q.Root) {
+	for _, src := range db.active(ctx, scope, q.Root).tasks {
 		if src.entry.Generation != q.Generation || src.entry.Ref != q.Ref {
 			continue
 		}
@@ -121,7 +121,7 @@ func (db *Service) monitorReadWith(ctx context.Context, scope Scope, q StepReque
 		// readSource already revalidates live bindings for temporary
 		// projects. A registered history grant alone cannot keep this view open.
 		if !src.temporary {
-			now, ok := db.active(ctx, scope, q.Root)[src.ID]
+			now, ok := db.active(ctx, scope, q.Root).tasks[src.ID]
 			if !ok || now.project != src.project || now.entry.Ref != q.Ref {
 				return nil, ErrInactive
 			}

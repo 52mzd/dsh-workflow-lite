@@ -10,9 +10,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 type Folder struct {
@@ -64,6 +68,37 @@ func canonical(path string) (string, error) {
 		return "", errors.New("请选择版本库元数据和依赖缓存以外的目录。")
 	}
 	return base, nil
+}
+
+// AliasKey groups possible case and Unicode variants before a filesystem
+// lookup. Always confirm directory identity with os.SameFile. Never open a
+// transformed path or use this key to grant access.
+func AliasKey(path string) string {
+	for i := 0; i < len(path); i++ {
+		if path[i] >= utf8.RuneSelf {
+			return norm.NFD.String(cases.Fold().String(norm.NFD.String(path)))
+		}
+	}
+	return strings.ToLower(path)
+}
+
+// DirectoryInfo captures the identity of a resolved project at selection
+// time. Windows Lstat can defer opening the path until the first SameFile
+// call. By then another directory could have taken the original's name.
+func DirectoryInfo(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || !plain(info) {
+		return nil, errUnavailable
+	}
+	if runtime.GOOS != "windows" {
+		return info, nil
+	}
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Stat(".")
 }
 
 // The .specrune directory and marker are independent link boundaries.

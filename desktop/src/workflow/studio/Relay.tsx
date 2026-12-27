@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { toBase64 } from '../../../../src/client/model/pack'
 import { errorMessage } from '../../../../src/client/rpc'
-import { names, roleNames, uid, type Flow, type Stage } from '../../model'
+import { names, roleNames, uid } from '../../model'
 import { invoke } from '../../shell'
 import { IconButton } from '../../ui'
 import { serializeWorkflow, type Workflow } from '..'
@@ -37,12 +37,20 @@ import {
   readFlow,
   removeCurrent,
   restoreLibrary,
+  type Flow,
   type Library,
+  type Stage,
 } from './relayPlans'
 import css from './Relay.module.css'
 
 const OriginalView = lazy(() => import('../OriginalView'))
 const storageKey = 'workflow-lite.relay.v1'
+
+function savedPlanLabel(flow: Flow) {
+  const stages = flow.source ? flow.nodes.slice(0, 1) : flow.nodes
+  const clients = new Set(stages.map((stage) => names[stage.host]))
+  return (flow.name || '未命名方案') + ' · ' + [...clients].join(' / ')
+}
 
 // Keep an unsaved draft across page switches if the WebView runs out of
 // local storage. Never overwrite an unreadable library on initial mount.
@@ -191,7 +199,7 @@ export function Relay({ root, tasks, linked, busy, start, choose, manage }: Prop
             >
               {library.flows.map((f) => (
                 <option value={f.id} key={f.id}>
-                  {f.name || '未命名方案'}
+                  {savedPlanLabel(f)}
                 </option>
               ))}
             </select>

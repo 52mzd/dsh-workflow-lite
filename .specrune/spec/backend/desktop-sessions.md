@@ -2,15 +2,27 @@
 
 ## 自动预览与工作区授权分离 {#preview-authority}
 
-**Trigger** 桌面监控或符文星环从外部 Codex 或 DSH 对话发现项目。
+**Trigger** 桌面监控或符文星环从外部 Codex、DSH、OpenCode 或 Pi 对话发现项目。
 
 **Constraint** 沿用宿主查找最近 SpecRune 项目根目录的规则，允许从项目子目录启动。只有当前活跃会话的绑定可以选择任务。临时项目只可在浮窗或星环只读预览，不持久化目录、不授予工作区权限。星环区分已登记与临时会话的身份，降级时撤销旧读取标识和缓存。范围切换或活动结束时取消相应订阅。否则可能把空闲会话的历史进度展示给无关对话。
 
 ## 接管以确认归属为准 {#confirmed-resume}
 
-**Trigger** 续接已有 Codex 会话，原客户端仍持有写入权。
+**Trigger** 接管已绑定的原生会话，或通过应用历史继续原会话。
 
-**Constraint** 仅在原会话的恢复请求被明确拒绝、尚未发出指令时，允许检查当前用户的本机共享服务。核实线程已加载、工作区和授权相符，绑定后发送前再查空闲。服务可能将同时提交的输入合入已有轮次，因此须核对新轮次和首条用户消息的归属后才建立本机运行区间、响应审批或发送中断。未确认时保留提醒，不重发，不屏蔽外部进度。实现与回归测试见 `native/internal/runner/codex_shared.go` 和 `native/internal/runner/relay.go`。
+**Constraint** 续接 Codex 时，仅在原会话的恢复请求被明确拒绝、尚未发出指令时，允许检查当前用户的本机共享服务。核实线程已加载、工作区和授权相符，绑定后发送前再查空闲。服务可能将同时提交的输入合入已有轮次，因此须核对新轮次和首条用户消息的归属后才建立本机运行区间、响应审批或发送中断。未确认时保留提醒，不重发，不屏蔽外部进度。实现与回归测试见 `native/internal/runner/codex_shared.go` 和 `native/internal/runner/relay.go`。
+
+OpenCode 与 Pi 可以在新进程中恢复仍由另一端使用的会话。发起接管前须核对项目根目录、任务、原生会话创建时间及当前分支的完成状态。创建时间晚于原绑定或应用记录的阶段时，不能让同 ID 新会话承接旧指令。确认后至发送前再次核验，失败时保留原会话，不改发到新会话。见 `native/internal/webstudio/relay_resume_identity_test.go`、`native/internal/evidence/pi_store_test.go` 和 `native/internal/evidence/relay_session_test.go`。
+
+接力与接管中的工具审批只授权一次。若工具参数或扩展确认文本含可识别的凭据、完整聊天记录，或者缺少能说明操作的参数，拒绝请求。不能把敏感原文交给界面，也不能隐去关键动作让用户批准。见 `native/internal/runner/interactive_approval_test.go`。
+
+## DSH 工作流的客户端选择 {#dsh-runtime-choice}
+
+**Trigger** 检测、审批或启动 DSH 工作流，包含续接已有会话。
+
+**Constraint** 命令行和桌面版可能报告相同的初始化版本而支持不同的会话操作。检测必须隔离配置写入，不能触碰实际会话。仅在自动选择且能确认缺少所需能力时，才可在审批前选择经验证的桌面版程序。手选程序、未知结果、超时和审批后变化均不可静默换用其他程序。实际进程在绑定或续接前还要核对一次。发送后即使没有回执也不自动补发，否则同一任务可能重复执行。验证见 `native/internal/runner/dsh_sdk_test.go`、`native/internal/webstudio/dsh_sdk_test.go` 与 `native/internal/webstudio/execution_test.go`。
+
+来源为 dsh-legacy-host-compat（2026-12-26）。
 
 ## 派发的终态回执 {#codex-spawn-receipt}
 
@@ -28,7 +40,7 @@
 
 **Trigger** 任务已创建或激活但尚未读阶段指南，或同一张卡片被反复访问。
 
-**Constraint** `desktop/workflow-host/follow.ts` 把有效会话命令计入最近轨迹，文档推断和调度意图不算执行。按真实时序选择连线。复审后直接汇总时，从审查连向汇总，按卡片位置连接会误报成修复失败。时间戳相同且指向不同步骤时不得猜测顺序。仅当同一条成功命令内有串行分段的证据时，最近轨迹可按分段顺序展示，原始时间和审查分支判定不变。旧版日志缺少派发回执时，最近轨迹不显示该请求。
+**Constraint** `desktop/workflow-host/follow.ts` 把有效会话命令计入最近轨迹，文档推断和调度意图不算执行。按真实时序选择连线。复审后直接汇总时，从审查连向汇总，按卡片位置连接会误报成修复失败。时间戳相同且指向不同步骤时不得猜测顺序。同一条成功命令的串行分段可按分段顺序展示。工作流回执在同一核验窗口内可按序号还原先后，其他来源仍按原时间判断并列。旧版日志缺少派发回执时，最近轨迹不显示该请求。
 
 ## 从监控轨迹打开步骤对话 {#monitor-visit}
 
@@ -41,3 +53,53 @@
 切换轮次或监控视图时，完整记录里可能包含最近轨迹已过滤的单独派发。按总轮数倒推「上一步 / 下一步」会跳到另一轮的相邻步骤。各视图应等执行时间唯一匹配后再开放相邻导航。只有旧宿主整条轨迹都不提供时间，且本轮已成功读完时，才能按轮次定位。筛选规则见 `desktop/workflow-host/launcherVisits.ts`，跨视图验证见 `native/internal/launcher/observatory_folio_test.go`。
 
 来源：ring-frosted-surfaces（2026-12-24）。沿用本节的任务身份和授权约束。
+
+## 只读回执与控制权限 {#readonly-receipts}
+
+**Trigger** 工作流服务接收 Pi 或 OpenCode 的外部回执，或外部标识与受管会话重名。
+
+**Constraint** 观察来源只参与已授权工作区和当前任务代次内的进度计算。控制请求须独立核实受管目标和工作区。丢失来源或更换运行后，应从仍然有效的记录重算进度和流水，不能让同一任务的其他会话续用已撤销记录。重启后按明确的修复和复审顺序还原轮次，缺少顺序证据时不能推断轮次、评审结论或跨会话的活动步骤。见 `desktop/workflow-host/observedSessions.test.mjs`、`observedRounds.test.mjs`。
+
+来源为 app-readonly-sessions（2026-12-26）。
+
+同一条原生会话可以先后处理多个任务。无法确认结果的复合命令也可能中途切换任务，须停止把后续步骤归给前一个任务。跨轮刷新以原生会话的创建时间区分重建与追加，避免同名新记录继承旧进度。见 `native/internal/webstudio/relay_external_integration_test.go` 与 `native/internal/follow/relay_integration_test.go`。
+
+同一项目中并发对话要分别核验任务绑定。未绑定的对话不能继承同目录其他会话的步骤。当某一端结束时，只移除它的活动状态。见 `native/internal/webstudio/relay_concurrent_integration_test.go`。
+
+补充自 desktop-relay-hosts（2026-12-27）。
+
+工作台的 `studio_state` 仅为具有有效回执的任务行附加窗口内的数字版本 `receiptRevision`。版本涵盖同一任务代次的所有有效来源和步骤记录。任一来源退出、重新绑定或贡献变化时，即使主宿主和步骤文字未变，版本也要变化。最后一个来源退出时移除版本。仅刷新心跳时保持版本稳定。原始会话、运行、操作标识和内部指纹不得传给工作台。版本不能用于授予权限。回归见 `native/internal/webstudio/receipt_studio_state_test.go`。
+
+补充自 12-26-app-follow-integration（2026-12-27）。
+
+## 工作流回执的来源核验 {#receipt-source}
+
+**Trigger** 原生层通过 SpecRune 工作流回执发现活动、恢复步骤或更新已有监控。
+
+**Constraint** 先确定有权查看的项目范围。临时预览需要独立可信的活动来源，回执不能自行授予目录权限。仅用经过应用校验的 CLI 读取版本化窗口。按仓库、工作树、当前指针、任务目录身份和运行核对归属，活跃状态还需本次运行未过期的心跳。耗时读取后重新核对每个来源，撤销或更换的来源不得借同一任务的其他会话保留旧记录。仅有旧指针或无法核验窗口时保留已有权限内的静态内容。
+
+**Constraint** Pi 和 OpenCode 自动跟随只接受核心的工作流回执 v1。自动选图和展示 Pi、OpenCode 执行步骤都需要当前绑定及同一运行的有效心跳。已登记项目仍可查询原本有权查看的历史文档。原生活动可提供独立核实的项目根，不能用原生命令、项目链接当前的目标、旧版指针或日志补回绑定、步骤或心跳。没有可用的 CLI、没有回执或读取失败时，保留授权内的静态任务图，其他有据可查的会话仍可显示。
+
+**Constraint** 工作台、浮窗和星环各自管理授权。同一物理工作树连续观察期间，共享序号进度及已退出的窗口代次。单个视图退出、授权交接或切换同一目录的路径拼写都不能使旧快照重新生效。最后一处授权结束时释放缓存和读取名额，下一次授权重新核对目录。大小写相近但实际目录不同的项目保持隔离。每个窗口最多记住 256 个代次，每个读取器最多同时保留 64 个根路径。满额时不得淘汰已核实来源来接纳新数据。两个视图同时持有原路径时，其中一个切换到同一目录的别名，另一个随后退出，仍属连续观察。
+
+**Constraint** 同一会话重新绑定原任务，任务代次可能不变。显式绑定会重写指针。检查新运行的绑定时，若指针早于同一会话上一次运行仍可见的绑定证据，其他会话写入同一目录也无法消除这个矛盾。仅有新心跳时不要求改写指针，窗口裁剪掉的信息不作推断。公开窗口和当前指针已经互相矛盾时，撤下该会话的自动选择和执行进度。待核心重新确认后按实际运行恢复。文件时间只能用于排除冲突，不能用来认领步骤。保留其他仍可核验的会话。
+
+**Constraint** 复用缓存和确认会话时也要核对关联工作树所属的仓库。主工作树丢失、被替换或无法核验时撤回旧结果。恢复原仓库后可以重新核验，仍要遵守已确认的停止和撤销记录。
+
+**Constraint** 回执文件只用来发现变化。即使文件大小和修改时间未变，原位更正或损坏也要触发重新核验。其余来源身份有效且文件未变时共享已有读取结果。文件变化时，通过 CLI 核对当前窗口与上次窗口仍然重叠的每个事件。同代同序号的内容一旦冲突，撤回依赖它的展示。恢复与原记录一致的窗口后可继续跟随。新增事件或心跳不能使有冲突的记录重新生效。
+
+**Constraint** 已有手动接力单独核验用户指定的会话、项目和受管记录。手动轮询可延续同源的部分步骤。自动跟随取得的是当前完整回执窗口，按仍有效的来源重算步骤、当前节点和评审轮次。切换、撤销或更正后不得沿用已失效的记录。自动观察不能授予接力或控制权限。
+
+**Constraint** 星环在已登记项目中分别核实实时来源和历史读取范围。打开详情、刷新列表时保留仍有效的当前步骤，停止后清除活跃状态。无论先打开活动、目录、列表还是详情，交接时都要核对已观察工作树仍有的授权。切换项目也要保留连续授权期间的停止序号。独立活动可以延续观察，不能延续已撤销的历史标识。历史权限不能触发活动发现。切换项目时取消旧请求，保留仍有权读取的历史任务标识，切回时重新核验。临时预览和撤权后的标识不能沿用。
+
+**Constraint** 以同一窗口的序号去重和排序，保留原始毫秒时间。只在同一任务、同一份已核验快照内比较相对顺序，其他任务的事件不得推移本任务的时间。请求、阅读指南或失败不足以证明阶段成功。按项目完整指南识别评审步骤，评审还需配对结果和该轮账本结论。其他来源同毫秒出现不同步骤时，不推断它们的先后和连线，保留有独立证据的评审顺序与结论。没有步骤编号的操作不得恢复旧步骤的活跃状态。裁剪后的窗口重新计算可见轮次，不补写丢失的修复经过。只向工作流服务传递限定到当前任务代次的步骤、时间、快照内相对顺序、状态和已核验结论，原始会话键和操作参数留在来源侧。
+
+**Constraint** 星环和浮窗在首次通知绑定、交付实时内容或复用缓存前，须确认项目仍在显式监控范围内，或原有独立活动仍指向同一工作树。最后一次回执查询也可能跨过活动结束的时刻，查询后须复核目录权限。历史权限不能延续实时标记。一端退出时，当次仅用原先已确认且仍有效的来源重算，不接纳同名的新任务或同会话的新运行。
+
+来源为 app-host-evidence（2026-12-27）。验证见 `native/internal/receipts`、`native/internal/follow/{receipt_source,receipt_live,receipt_boundary_integration,receipt_integration,receipt_order_integration}_test.go`、`native/internal/webstudio/{receipt_authority,receipt_direct_history,receipt_handoff,receipt_legacy_integration}_test.go` 和 `desktop/workflow-host/{receiptWindow,receiptRoles,receiptOrder}.test.mjs`。沿用本页的临时预览和只读权限约束。
+
+星环通过 `studio_ring` 的 `task-refresh` 复核已签发的任务标识，沿用 `task` 的授权和代次检查。只有 `state=ready` 携带 `task` 快照。读图暂时失败，或读取期间步骤、有效来源、原生轮次发生变化时，丢弃旧图并复核原授权和任务代次。仍有权读取同一任务时返回 `unavailable`，下一次刷新重新取图。已登记的同代任务移入归档后可以继续查看。临时预览仍须核对原活动授权。
+
+传输失败或活动列表未列出某任务都不能证明权限已撤销。最后一次回执查询返回后也要核对历史权限。标识失效、权限撤销或请求交付前范围改变返回 `missing`，不得用同名新任务接续。见 `TestTaskRefreshRetainsOnlyAuthorizedIdentity`、`TestRingTaskRefreshRejectsInFlightScopeChange`、`TestRingTaskRefreshDuringProjection`、`TestTaskRefreshRechecksIdentityDuringProjection` 和 `TestRingTaskRefreshRevokedDuringFinalReceipt`。
+
+来源为 12-26-app-follow-integration（2026-12-27），重试和遮罩见 req:frontend/index#studio-mode-parity。

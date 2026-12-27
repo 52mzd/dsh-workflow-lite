@@ -30,10 +30,11 @@ function fallbacks(choice: SessionChoice = {}) {
 
 export function sessionPorts(workspaces: Workspaces, emit: Emit) {
   const pending = new Map<string, { cwd: string; id: string; host?: Client }>()
-  const bindings = new Map<string, string>()
+  const bindings = new Map<string, { id: string; cwd: string }>()
 
   function managed(id: string) {
-    const session = workspaces.sessions.get(bindings.get(id) ?? id)
+    const bound = bindings.get(id)
+    const session = workspaces.target(id) ?? (bound && workspaces.target(bound.id, bound.cwd))
     if (!session) throw new Error('找不到已由桌面端管理的会话')
     workspaces.require(session.cwd)
     return session
@@ -99,9 +100,9 @@ export function sessionPorts(workspaces: Workspaces, emit: Emit) {
         return resume(session, prompt)
       },
     },
-    bind(previous: string, id: string) {
+    bind(previous: string, id: string, cwd: string) {
       if (id === previous || workspaces.sessions.has(previous)) return
-      bindings.set(previous, id)
+      bindings.set(previous, { id, cwd })
       const oldest = bindings.keys().next().value
       if (bindings.size > 512 && oldest) bindings.delete(oldest)
     },
