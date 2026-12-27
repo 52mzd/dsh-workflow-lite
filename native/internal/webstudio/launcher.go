@@ -107,6 +107,16 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 		Constraints: core.WindowConstraints{NoResize: true, NoMinimize: true, NoMaximize: true},
 	}, func(child *core.Scope) core.Node {
 		l.cx = child
+		// Painted hit testing polls the desktop pointer even while hidden.
+		// Follow actual visibility so Show and Focus both restore passthrough.
+		monitor := desktop.CurrentWindow(child)
+		child.Effect(func() {
+			mode := desktop.WindowPointerNone
+			if monitor.Visible() {
+				mode = desktop.WindowPointerPainted
+			}
+			desktop.SetWindowPointerEvents(child, mode)
+		})
 		child.Effect(func() {
 			s := l.state.GetUntracked()
 			if available := launcher.CanDesktop(child); available != s.CanDesktop {
@@ -140,21 +150,6 @@ func (w *Window) startLauncher(p paths) {
 	l.activity = evidence.NewActivityReader()
 	w.bindLauncherWarm()
 	w.bindLauncherDialogue()
-	// A window close keeps the editor, its unsaved history, and the job alive.
-	// An explicit app quit still travels through onQuit and the save barrier.
-	l.main.OnClosing(cx, func(c *desktop.WindowClosing) {
-		if c.Canceled() || w.closing != nil {
-			return
-		}
-		c.Cancel()
-		if !l.window.Visible() {
-			l.setPage("compact")
-			l.window.Show()
-		}
-		l.main.Hide()
-	})
-	l.window.OnClosing(cx, func(c *desktop.WindowClosing) { c.Cancel(); w.launcherAction("hide", "") })
-	desktop.OnReopen(cx, func() { l.main.Focus() })
 	ctx, cancel := context.WithCancel(cx.Context())
 	l.cancel = cancel
 	l.done = make(chan struct{})

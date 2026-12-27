@@ -3,7 +3,9 @@
 package webstudio
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,7 +45,11 @@ func TestProjectCommandsKeepShortcutsSeparateFromOpenedWorkspaces(t *testing.T) 
 	}
 	call := func(cmd, root string, succeeds bool) any {
 		t.Helper()
-		data, err := json.Marshal(map[string]string{"root": root})
+		args := map[string]string{"root": root}
+		if cmd == "project_times" {
+			args["field"] = "modified"
+		}
+		data, err := json.Marshal(args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +77,7 @@ func TestProjectCommandsKeepShortcutsSeparateFromOpenedWorkspaces(t *testing.T) 
 	}
 	// Renderer arguments must not turn an indexed metadata lookup into a path grant.
 	times := call("project_times", group, true).(map[string]projects.DirectoryTimes)
-	if len(times) != 2 || times[project].Modified == 0 || times[previous.path].Modified == 0 {
+	if _, ok := times[previous.path]; !ok || len(times) != 2 || times[project].Modified == 0 || times[project].Created != 0 {
 		t.Fatal("expected times for only the recent and scanned projects", times)
 	}
 	call("open_project", group, false)
@@ -104,5 +110,42 @@ func TestProjectCommandsKeepShortcutsSeparateFromOpenedWorkspaces(t *testing.T) 
 	app.PickDirectories = func(nsgotest.DirectoryPick) []core.Directory { return nil }
 	if path := call("choose_project", "", true); path != nil || w.ws.path != group || w.openingProject {
 		t.Fatal("picker cancellation changed the workspace or kept it locked", path)
+	}
+}
+
+func TestProjectTimesCancellationOnlyAffectsTheCurrentTimeRequest(t *testing.T) {
+	w := &Window{data: t.TempDir()}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		w.cx = cx
+		return core.Text{}
+	})
+	scan, stop := context.WithCancel(t.Context())
+	defer stop()
+	w.cancelScan = stop
+	var finished int
+	cancelled := func(v any, err error) {
+		if v != nil || !errors.Is(err, context.Canceled) {
+			t.Errorf("expected cancelled time request, got %v, %v", v, err)
+		}
+		finished++
+	}
+	success := func(v any, err error) {
+		if err != nil {
+			t.Errorf("unexpected time command error: %v", err)
+		}
+		finished++
+	}
+	modified := web.Request{Cmd: "project_times", Args: json.RawMessage(`{"field":"modified"}`)}
+	created := web.Request{Cmd: "project_times", Args: json.RawMessage(`{"field":"created"}`)}
+	// Run in one window turn so an old response can only arrive after replacement.
+	app.Post(func() {
+		w.handle(modified, cancelled)
+		w.handle(modified, cancelled)
+		w.handle(web.Request{Cmd: "cancel_project_times"}, success)
+		w.handle(created, success)
+	})
+	app.WaitUntil(3*time.Second, func() bool { return finished == 4 })
+	if scan.Err() != nil || w.cancelTimes != nil {
+		t.Fatal("time request changed project discovery or left a handle behind")
 	}
 }

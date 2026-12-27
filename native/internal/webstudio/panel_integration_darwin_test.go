@@ -33,7 +33,9 @@ func TestWKWebViewProjectPanel(t *testing.T) {
 
 func seedProjectPanel(cx *core.Scope, project string) error {
 	other := filepath.Join(filepath.Dir(project), "Other")
+	source := filepath.Join(other, "src", "cmd", "main.go")
 	for file, body := range map[string]string{
+		source: "package main",
 		filepath.Join(project, ".specrune/tasks/alpha/prd.md"):                  "# Current document",
 		filepath.Join(other, ".specrune/workflow.md"):                           "# Other guide",
 		filepath.Join(other, ".specrune/tasks/archive/2026-12/alpha/task.json"): `{"title":"Archived alpha","status":"completed"}`,
@@ -44,8 +46,13 @@ func seedProjectPanel(cx *core.Scope, project string) error {
 			return err
 		}
 	}
-	stamp := time.Date(2025, 3, 4, 11, 23, 0, 0, time.UTC)
-	if err := os.Chtimes(other, stamp, stamp); err != nil {
+	// Sorting by the directory itself would reverse the expected order.
+	latest := time.Date(2099, 3, 4, 11, 23, 0, 0, time.UTC)
+	if err := os.Chtimes(source, latest, latest); err != nil {
+		return err
+	}
+	old := time.Date(2025, 3, 4, 11, 23, 0, 0, time.UTC)
+	if err := os.Chtimes(other, old, old); err != nil {
 		return err
 	}
 	recent, _ := json.Marshal([]string{project, other})
@@ -68,10 +75,21 @@ const exerciseProjectPanel = `
  await wait(()=>q('[aria-label="项目详情"]'))
  if(q('.sp-page') || q('.wl-panel'))throw Error("Unexpected second project manager")
  const order=()=>q('[aria-label="项目排序"]')
+ const sortBy=value=>{
+    order().value=value
+    order().dispatchEvent(new Event("change",{bubbles:true}))
+ }
  const first=()=>q('[data-grid] button:enabled')
+ const projects=()=>Array.from(document.querySelectorAll('[data-grid="false"] button:enabled'))
+ const checkList=()=>{
+    const [a,b]=projects().map(row=>row.getBoundingClientRect())
+    if(!a || !b || !a.height || a.left!==b.left || b.top<a.bottom)throw Error("列表应逐行排列")
+    if(!q('[aria-label="项目详情"]') && Math.max(a.height,b.height)>46)throw Error("宽列表行高超限")
+ }
+ const singleTime=()=>projects().length===2 && projects().every(row=>row.querySelectorAll('time[datetime]').length===1)
  const width=()=>Number(q('[role="separator"]')?.getAttribute('aria-valuenow'))
  await wait(()=>first() && width()>0)
- await wait(()=>first().querySelectorAll('time').length===2)
+ if(q('[data-grid] time'))throw Error("最近打开排序不应显示时间")
  // Both layouts should keep the active workspace distinct from a preview.
  const checkFolders=()=>{
     const active=q('[data-grid] button[aria-current="true"]')
@@ -92,16 +110,17 @@ const exerciseProjectPanel = `
  checkFolders()
  await click('[aria-label="列表视图"]')
  await wait(()=>q('[data-grid="false"]'))
- order().value="modified-asc"
- order().dispatchEvent(new Event("change",{bubbles:true}))
- await wait(()=>first()?.title.endsWith("/Other"))
- if(first().querySelectorAll("time")[1]?.dateTime!=="2025-03-04T11:23:00.000Z")throw Error("未显示项目根目录的修改时间")
- order().value="modified-desc"
- order().dispatchEvent(new Event("change",{bubbles:true}))
- await wait(()=>first()?.title.endsWith("/Project"))
- order().value="name"
- order().dispatchEvent(new Event("change",{bubbles:true}))
- await wait(()=>first()?.title.endsWith("/Other"))
+ sortBy("modified-desc")
+ await wait(()=>singleTime() && first()?.title.endsWith("/Other"))
+ const latest="2099-03-04T11:23:00.000Z"
+ if(first().querySelector("time").dateTime!==latest)throw Error("未显示子目录中文件的最新修改时间")
+ checkList()
+ sortBy("modified-asc")
+ await wait(()=>singleTime() && first()?.title.endsWith("/Project"))
+ sortBy("created-desc")
+ await wait(()=>singleTime() && projects().every(row=>row.querySelector("time").dateTime!==latest))
+ sortBy("name")
+ await wait(()=>first()?.title.endsWith("/Other") && !q('[data-grid] time'))
  if(q('[aria-label="项目详情"] h2').innerText!=="Project")throw Error("排序切换了预览")
  first().dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",altKey:true,bubbles:true}))
  await wait(()=>order().value==="custom" && first()?.title.endsWith("/Project"))
@@ -110,6 +129,7 @@ const exerciseProjectPanel = `
  const adjusted=await wait(()=>width()>before && width())
  await click('[aria-label="隐藏项目详情"]')
  await wait(()=>!q('[aria-label="项目详情"]'))
+ checkList()
  native("home")
  await wait(()=>q('[data-testid="home-new"]'))
  native("projects")

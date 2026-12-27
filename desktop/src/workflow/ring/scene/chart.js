@@ -1,3 +1,8 @@
+// The bundler's stylesheet preload listeners can outlive the first import.
+// Keep their closure outside the scene so they cannot pin a detached ring,
+// its session, or the geometry buffers when returning to the workbench.
+const loadSurface = () => import('../surface')
+
 // The workbench owns ordinary workflow edits. This slot is exclusively for
 // one authorized SpecRune snapshot and its linked, read-only documents.
 export function createSurface(state) {
@@ -10,7 +15,7 @@ export function createSurface(state) {
     displayed,
     request = 0
   function lazy() {
-    return (loading ??= import('../surface')
+    return (loading ??= loadSurface()
       .then(({ connect }) => {
         if (signal.aborted) throw Error()
         studio = connect({

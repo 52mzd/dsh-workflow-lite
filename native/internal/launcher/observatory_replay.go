@@ -159,7 +159,7 @@ func (o observatory) folioTitle(p Project, size core.Size) core.View {
 		return fmt.Sprintf("/  %02d", s.Selected+1)
 	}
 	back := o.button("directory", "所有项目", o.command("directory"), glyph(lucide.ArrowLeft, 14, o.muted), o.lettering("所有项目", 12, ui.Medium, o.muted), serial)
-	back.Class = "self-start h-[26px] rounded-[5px]"
+	back.Class = "self-start min-w-[112px] h-[26px] rounded-[5px]"
 	back.Style.JustifyContent = core.JustifyStart
 	title := o.names.Get()[p.Root]
 	if p.Root == "" {

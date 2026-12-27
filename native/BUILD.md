@@ -47,13 +47,55 @@ node desktop/scripts/go-hosts-prepare.mjs /path/to/SpecRune
 
 ## 节日开屏
 
-正式桌面程序按本机日期播放《恭贺新年》。每年 12 月 25、26 日合计前三次冷启动播放，1 月 1 日独立计算前三次。两段日期沿用各自的启动记录，升级不重置次数。其余日期和各时段第四次起直接进入工作区。唤回已隐藏的窗口、切换外观和项目都不占用次数。
+正式桌面程序按本机日期播放《恭贺新年》。每年 12 月 25、26 日合计前三次冷启动播放，1 月 1 日独立计算前三次。两段日期沿用各自的启动记录，升级不重置次数。其余日期和各时段第四次起直接进入工作区。托盘唤回、切换外观和项目都不占用次数。
 
 按任意普通键或点击即可进入，播完停在贺图。系统开启减少动态效果或视频无法解码时显示当期静态贺图。没有可用媒体时直接进入。次数按用户记录在配置目录的 `app.workflowlite.studio/holidays/<年份>/<节日>/`，保留旧版 `spring/` 记录，独立计数。
 
 构建时仅从 `media/holidays/new-year/` 复制 `film.mp4` 与 `poster.jpg` 到 `.studio/holidays/new-year/`。圣诞影片暂时保留在源码仓库，不随应用分发。正式包的 `holidays/` 与 `ui/` 平级，供原生播放器离线读取。更新片源时同步替换对应的末帧贺图，保留 16:9 比例和内嵌音轨。
 
 `make run` 是开发模式，跳过开屏。运行 `go test -count=1 -run '^TestSpring' ./internal/webstudio` 可以用模拟日期和临时目录检查次数、按键、转场和降级行为。验收实际播放器时使用 `make packages` 生成的程序，在对应节日用独立测试账户连续启动四次，每次用「退出」完全关闭。
+
+## Windows 主程序与桌面监控验收
+
+Windows 以 NSGo 多窗口方式启动。应用在首次创建 WebView2 前为当前进程设置 `WEBVIEW2_DEFAULT_BACKGROUND_COLOR=00000000`，主工作台单独指定不透明底色。该变量可能由子进程继承，不写入系统设置。监控窗口复用 macOS 的星环页面、节点投影和手势处理。
+
+主窗口请求系统 Acrylic。监控窗口的玻璃面板由 NSGo 绘制，依赖图形后端的混合能力，与 macOS 原生材质有差异。窗口启动时会用一张离屏小图检查叠加效果，不读取桌面。若混合异常，使用中性半透明面板和可复用光点纹理。启用高对比度时检查实色面板和文本对比度。
+
+主程序的经典工作台和完整符文星环共用项目、编辑器与命令。星环优先使用 WebGL，显卡或系统策略不支持时使用 Canvas 2D 绘制同一份点、线和文字，保留旋转、缩放和点选，省略辉光后处理。打开其他页面或流程图超过 1.5 秒会释放星环的临时绘图缓冲，回到星环时重新生成。桌面监控有独立的透明窗口与降级路径。
+
+主窗口运行中若丢失 WebGL 上下文，先等待 3 秒。期间恢复时沿用原画布并按最新窗口尺寸重绘。超过 3 秒且 Canvas 2D 可用时，本次星环改用软件绘制，保留镜头、已选步骤和暂停状态。再次进入星环会重新尝试 WebGL。验收时分别检查短暂丢失和持续丢失，确认恢复后只有一张星环画布，能继续旋转、打开流程图并返回。
+
+在可见的 Windows 桌面完成 `make studio` 后，从 `native/` 运行以下命令。保留测试窗口在前台。两个检查各用一个独立的临时目录，无需打开个人项目或连接真实会话。
+
+```sh
+go test -count=1 -v -tags=integration -run '^TestWebView2Studio$' ./internal/webstudio
+go test -count=1 -v -tags=integration -run '^TestWebView2Orbit$' ./internal/webstudio
+```
+
+也可在构建机设置目标 `GOOS=windows` 和 `GOARCH=amd64` 或 `arm64`，执行 `go test -c -trimpath -tags integration -o Verify-WebView2.exe ./internal/webstudio`。将它放到对应架构的 `SpecRune.exe` 旁，保留 `wl-node.exe` 和整个 `resources` 目录，在目标机运行以下命令。
+
+```powershell
+.\Verify-WebView2.exe -test.run=TestWebView2Studio -test.v -test.timeout=70s
+.\Verify-WebView2.exe -test.run=TestWebView2Orbit -test.v -test.timeout=70s
+```
+
+主程序检查经典工作台、星环首帧、窄窗操作区、历史任务、文档、原版工作流图、项目管理和编辑器。返回星环时再次检查画面和步骤选择，最后退出到经典。输出中的 `first webgl frame` 或 `first canvas frame` 表示实际绘制路径。macOS 可用 `go test -count=1 -v -tags=integration -run '^TestWKWebViewStudio' ./internal/webstudio` 检查相同路径和禁用 WebGL 的场景。
+
+要观察多次往返后的内存，在便携目录的命令提示符里运行以下命令。测试在同一窗口完成 8 轮，记录首次打开经典界面、每次返回和最后静置 15 秒后的结果。
+
+```bat
+set "WL_STUDIO_MEMORY=1"
+Verify-WebView2.exe -test.run=TestWebView2Studio -test.v -test.timeout=210s
+set "WL_STUDIO_MEMORY="
+```
+
+每条记录累加自检进程及其内置 Node 和 WebView2 子进程的[私有提交量](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex)。该指标与物理内存、显存和 macOS 的内存占用口径不同。缺少子进程或无法读取计数器时会报样本不完整，不能按零计算。通过表示流程跑通且取得样本，是否持续增长需要结合多轮趋势判断。
+
+监控检查星环预览、回溯中的项目和步骤刻字的投影与点选，并交替改变后方窗口的颜色，检查星环四角透明、中心可见。还需在正式应用中核对主工作台底色、主窗口关闭后继续监控、月相拖动与吸附、缩放与旋转、不同缩放比例下的定位，以及空白区域能否点击其他程序。
+
+主程序和监控均依赖 WebView2 和 DirectComposition。若 WebView2 启动阶段超时，先检查运行时、图形驱动及远程桌面或兼容层的合成支持。此时网页尚未运行，Canvas 2D 也无法接管。交叉编译和浏览器截图无法验证 Windows 桌面合成。
+
+要检查退出星环后任务文档和画布能否释放，在 `desktop/` 运行 `node tests/ring-memory.mjs 9222`，端口指向启用了 DevTools 的 Chrome。脚本在独立的浏览器上下文运行生产构建，加载后移除三个任务界面并执行垃圾回收。结果检查已退出的页面对象是否仍被引用，进程总内存和显存需要另行测量。
 
 ## 同步 SpecRune 服务
 

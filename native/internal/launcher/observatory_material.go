@@ -47,7 +47,7 @@ func (o observatory) materialInk(cx *core.Scope) observatory {
 	o.nativeBlur = mac && !o.glass
 	// Native regular glass follows the window appearance, unlike the
 	// always-dark dial. Use neutral ink and leave the material untinted.
-	o.dark = !mac || cx.Dark()
+	o.dark = (!mac && !o.windows) || cx.Dark()
 	if o.dark {
 		o.sheet, o.ink = core.RGB(0x1c1c1e), core.RGB(0xffffff)
 		o.muted, o.tint = core.RGB(0xe4e4ea), core.RGB(0xadd6ff)
@@ -66,7 +66,9 @@ func (o observatory) materialStyle(radius core.Points) core.Style {
 	case o.contrast:
 		style.BorderWidth, style.BorderColor, style.Background = 1, o.edge, o.sheet
 	case o.glass:
-		style.GlassEffect = core.GlassRegular
+		o.regularGlass(&style)
+	case o.basicEffects:
+		style.BorderWidth, style.BorderColor, style.Background = 1, o.edge, o.sheet.Faded(.8)
 	case o.nativeBlur:
 		// A non-default material asks AppKit to sample behind our
 		// transparent window. A radius by itself only sees the window.
@@ -85,6 +87,11 @@ func (o observatory) panel(v core.View, id string, dx, dy, radius core.Points) c
 		return v
 	}
 	style := o.materialStyle(radius)
+	if o.windows && o.glass {
+		// The Windows glass pass writes opaque pixels. Blend only this
+		// decoration, never a text label or the transparent desktop root.
+		style.Opacity = core.Alpha(.87)
+	}
 	style.Position = core.Absolute
 	style.Left, style.Right = core.Pt(-dx), core.Pt(-dx)
 	style.Top, style.Bottom = core.Pt(-dy), core.Pt(-dy)
@@ -115,6 +122,8 @@ func (o observatory) panelPicker(cx *core.Scope) core.Node {
 	switch {
 	case o.contrast:
 		name = "高对比度"
+	case o.windows && o.glass:
+		name = "玻璃"
 	case o.glass:
 		name = "液态玻璃"
 	case cx.Env().OS() == core.OSMacOS:

@@ -57,11 +57,15 @@ func newStellarMotion(cx *core.Scope) stellarMotion {
 	}
 }
 
-func (m stellarMotion) animate(cx *core.Scope) {
+// An unfocused overlay can still be visible over another application.
+func sceneVisible(cx *core.Scope) bool {
 	win, env := desktop.CurrentWindow(cx), cx.Env()
+	return !env.Minimized() && env.Lifecycle() != core.LifecycleBackground && (win == nil || win.Visible())
+}
+
+func (m stellarMotion) animate(cx *core.Scope) {
 	cx.Effect(func() {
-		if m.paused.Get() || env.ReduceMotion() || env.Minimized() ||
-			env.Lifecycle() == core.LifecycleBackground || win != nil && !win.Visible() {
+		if m.paused.Get() || cx.Env().ReduceMotion() || !sceneVisible(cx) {
 			return
 		}
 		// Only the mesh needs new frames. Cap its redraw rate without
@@ -80,6 +84,7 @@ func (m stellarMotion) animate(cx *core.Scope) {
 }
 
 func (m stellarMotion) field(h hud, sky *stellarSky) core.Node {
+	sky.basicEffects = h.basicEffects
 	v := m.gestures(h, func() *stellarSky { return sky }, core.Point{})
 	v.Class, v.TestID = "flex-1 min-h-0", "launcher-stellar-field"
 	v.Children = []core.Node{m.stars(sky)}

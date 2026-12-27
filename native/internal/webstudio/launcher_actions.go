@@ -187,7 +187,7 @@ func (w *Window) launcherAction(command, target string) {
 		if state.Skin.Stellar() {
 			l.setPage("compact")
 		}
-		if !l.main.Visible() {
+		if !l.main.Visible() && !w.hasSystemEntry() {
 			l.main.Focus()
 		}
 		l.prefs.Hidden = true

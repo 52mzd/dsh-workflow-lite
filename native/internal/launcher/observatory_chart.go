@@ -5,6 +5,7 @@ package launcher
 import (
 	"math"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/desktopui"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -105,7 +106,7 @@ func (o observatory) flowLinks(m flowMap, cursor flowCursor, motion *flowMotion)
 						w = 38
 					}
 					fillBox(d, x-w/2, y-7, w, 14, 4, o.sheet.Faded(opacity))
-					d.SetFillColor(ink).FillText(condition, x-w/2+4, y, core.Font{Size: 10, Weight: ui.Semibold})
+					d.SetFillColor(ink).FillText(condition, x-w/2+4, y, desktopui.Font(10, ui.Semibold))
 				}
 				d.Restore()
 			}

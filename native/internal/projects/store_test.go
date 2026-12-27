@@ -22,6 +22,14 @@ func temp(t *testing.T) string {
 	return path
 }
 
+// Unlink fixtures before TempDir recursively removes their parent directories.
+func removeTestLink(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Error(err)
+	}
+}
+
 func project(t *testing.T, root string, dirs ...string) string {
 	t.Helper()
 	path := filepath.Join(root, filepath.Join(dirs...))
@@ -128,17 +136,21 @@ func TestCancelledOfflineAndLateRefresh(t *testing.T) {
 func TestIgnoresLinksAndChecksTheMarkerAgainBeforeOpening(t *testing.T) {
 	store, root := New(temp(t)), temp(t)
 	other := project(t, temp(t))
-	if err := os.Symlink(other, filepath.Join(root, "alias")); err != nil {
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(other, alias); err != nil {
 		t.Skip("symlink unavailable", err)
 	}
-	if _, err := store.Scan(t.Context(), filepath.Join(root, "alias"), false); err == nil {
+	defer removeTestLink(t, alias)
+	if _, err := store.Scan(t.Context(), alias, false); err == nil {
 		t.Fatal("followed symlink root")
 	}
 	owner := filepath.Join(root, "owner")
 	real := project(t, owner, "app")
-	if err := os.Symlink(filepath.Join(other, ".specrune"), filepath.Join(owner, ".specrune")); err != nil {
+	marker := filepath.Join(owner, ".specrune")
+	if err := os.Symlink(filepath.Join(other, ".specrune"), marker); err != nil {
 		t.Fatal(err)
 	}
+	defer func() { removeTestLink(t, marker) }()
 	snapshot, err := store.Scan(t.Context(), root, false)
 	if err != nil || !slices.Equal(snapshot.Projects, []string{real}) {
 		t.Fatal(snapshot, err)
@@ -159,10 +171,12 @@ func TestIgnoresLinksAndChecksTheMarkerAgainBeforeOpening(t *testing.T) {
 	if err := os.Rename(owner, owner+".moved"); err != nil {
 		t.Fatal(err)
 	}
+	marker = filepath.Join(owner+".moved", ".specrune")
 	project(t, other, "app")
 	if err := os.Symlink(other, owner); err != nil {
 		t.Fatal(err)
 	}
+	defer removeTestLink(t, owner)
 	if store.CheckListed(real) == nil {
 		t.Fatal("followed a replaced ancestor")
 	}

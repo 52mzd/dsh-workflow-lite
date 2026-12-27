@@ -191,8 +191,6 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		o.projection.Set(nil)
 		o.menu.previewReady.Set(true)
 	}
-	cancel := cx.AfterFunc(8*time.Second, fail)
-	cx.Cleanup(func() { cancel() })
 	send := func(payload any) {
 		if !failed.GetUntracked() && ready.GetUntracked() {
 			if raw, err := json.Marshal(payload); err == nil {
@@ -200,6 +198,26 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 			}
 		}
 	}
+	// WebView2 and WebKit may defer the first frame when hidden. Only
+	// count visible startup time, and never turn OS hiding into a user pause.
+	projected := core.NewSignal(cx, false)
+	visible := true
+	cx.Effect(func() {
+		if failed.Get() {
+			return
+		}
+		shown := sceneVisible(cx)
+		if !projected.Get() {
+			if shown {
+				cx.AfterFunc(8*time.Second, fail)
+			}
+			return
+		}
+		if shown != visible {
+			visible = shown
+			send(map[string]any{"type": "visibility", "visible": shown})
+		}
+	})
 	pending := 0
 	receive := func(data string) {
 		if len(data) > 12288 || failed.GetUntracked() {
@@ -213,6 +231,9 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		case "ready":
 			if ready.GetUntracked() {
 				send(last)
+				if !visible {
+					send(map[string]any{"type": "visibility", "visible": false})
+				}
 			} else {
 				ready.Set(true)
 			}
@@ -221,8 +242,8 @@ func (o observatory) orbitLayer(cx *core.Scope, mode func() string, now func() o
 		case "projection":
 			if last.Rev > 0 {
 				if p := last.projected(msg); p != nil {
-					cancel()
-					if o.projection.GetUntracked() == nil {
+					if !projected.GetUntracked() {
+						projected.Set(true)
 						// Projection is sent immediately before WebGL draws.
 						// Hand off on the next native display frame.
 						cx.RequestAnimationFrame(func(time.Time) { o.menu.previewReady.Set(true) })

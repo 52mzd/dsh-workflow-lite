@@ -9,8 +9,18 @@ const grid = 'document.querySelector("[data-grid]")'
 const items = `Array.from(${grid}.children, button => button.title)`
 const sort = 'document.querySelector("[aria-label=项目排序]")'
 const divider = 'document.querySelector("[role=separator]")'
-const width = `Number(${divider}.ariaValueNow)`
+const width = `Number(${divider}?.ariaValueNow)`
 const columns = `getComputedStyle(${grid}).gridTemplateColumns.split(" ").length`
+const firstTime = `${grid}.firstElementChild.querySelector("time")`
+const noDates = `!${grid}.querySelector("time") && !${grid}.parentElement.dataset.date`
+async function checkList() {
+  assert.equal(await evaluate(columns), 1)
+  assert.ok(
+    await evaluate(`Array.from(${grid}.children).every(button =>
+    button.scrollWidth <= button.clientWidth && button.offsetHeight <= 46 &&
+    button.scrollHeight <= button.clientHeight)`),
+  )
+}
 const ready = () =>
   until(`!window.reloadingProjects && ${grid}?.querySelector("button:enabled")?.title`)
 const size = (width) =>
@@ -54,15 +64,9 @@ try {
   await ready()
   const initial = await evaluate(items)
   assert.equal(initial.length, 34)
-  await until(`${grid}.firstElementChild.querySelectorAll('time').length === 2`)
-  const dates = await evaluate(
-    `Array.from(${grid}.firstElementChild.querySelectorAll('time'), t => t.innerText)`,
-  )
-  assert.match(dates[0], /2026.11.01.*09:30/)
-  assert.match(dates[1], /2026.12.20.*16:55/)
-  assert.match(await evaluate(`${grid}.children[4].innerText`), /创建\s*—/)
-  assert.match(await evaluate(`${grid}.children[5].innerText`), /修改\s*—/)
-  await shot('split')
+  await checkList()
+  assert.ok(await evaluate(noDates))
+  assert.deepEqual(await evaluate('window.timeRequests'), [])
   for (const [mode, first, missing] of [
     ['created-desc', 33, 4],
     ['created-asc', 0, 4],
@@ -70,13 +74,55 @@ try {
     ['modified-desc', 0, 5],
   ]) {
     await select(mode)
+    const created = mode.startsWith('created')
+    const label = created ? '创建时间' : '修改时间'
+    await until(`${firstTime}?.ariaLabel?.startsWith('${label}')`)
+    await checkList()
+    assert.equal(await evaluate(`${grid}.parentElement.scrollTop`), 0)
+    assert.ok(
+      await evaluate(
+        `Array.from(${grid}.children).every(b => b.querySelectorAll('time').length <= 1)`,
+      ),
+    )
+    assert.equal(await evaluate(`${grid}.querySelectorAll('time').length`), 33)
+    assert.match(await evaluate(`${grid}.lastElementChild.innerText`), /—/)
+    const active = await evaluate(`${grid}.querySelector('[aria-current=true] time').innerText`)
+    assert.match(active, created ? /2026.11.01.*09:30/ : /2026.12.20.*16:55/)
     const ordered = await evaluate(items)
     assert.equal(ordered[0], initial[first])
     assert.equal(ordered.at(-1), initial[missing])
     assert.equal(await evaluate('document.querySelector("article h2").innerText'), 'Workflow Lite')
   }
+  assert.deepEqual(await evaluate('window.timeRequests'), ['created', 'modified'])
+  await shot('split')
+  await click('[aria-label="隐藏项目详情"]')
+  await checkList()
+  assert.ok(await evaluate(`${grid}.children[15].getBoundingClientRect().bottom <= innerHeight`))
+  await shot('list')
+  await click('[aria-label="显示项目详情"]')
+  // Returning from the editor during a long walk must also pick up the new edit.
+  await evaluate('window.delayTimes = true')
+  await click('[aria-label="刷新修改时间"]')
+  await until('!!window.releaseTimes')
+  assert.match(await evaluate(`${firstTime}.innerText`), /2026.12.20.*16:55/)
+  await evaluate('window.edited = 2; window.dispatchEvent(new Event("focus"))')
+  await until(`${items}[0] === ${JSON.stringify(initial[2])}`)
+  assert.match(await evaluate(`${firstTime}.innerText`), /2026.12.21.*10:00/)
+  await evaluate('window.edited = undefined; window.releaseTimes(); delete window.releaseTimes')
+  await click('[aria-label="刷新修改时间"]')
+  await until(`${items}[0] === ${JSON.stringify(initial[0])}`)
+  // A slow response from a previous sort must not replace the current dates.
+  await evaluate('window.delayTimes = true')
+  await click('[aria-label="刷新修改时间"]')
+  await until('!!window.releaseTimes')
+  await select('created-asc')
+  await until(`window.cancellations === 2 && ${firstTime}?.ariaLabel.startsWith("创建时间")`)
+  await evaluate(
+    'window.releaseTimes(); new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+  )
+  assert.match(await evaluate(`${firstTime}.innerText`), /2026.11.01.*09:30/)
   await select('recent')
-  assert.equal(await evaluate('window.timeRequests'), 1)
+  assert.ok(await evaluate(noDates))
   await drag(0, 2, true)
   assert.deepEqual(await evaluate(items), initial)
   await drag(2, 0)
@@ -84,6 +130,7 @@ try {
   const manual = [initial[2], initial[0], initial[1], ...initial.slice(3)]
   assert.deepEqual(await evaluate(items), manual)
   await select('name')
+  assert.ok(await evaluate(noDates))
   assert.equal(await evaluate(`${items}.filter(p=>p.includes('Project'))[0]`), initial[2])
   assert.equal(await evaluate('document.querySelector("article h2").innerText'), 'Workflow Lite')
   await select('custom')
@@ -95,7 +142,7 @@ try {
   await mouse('mouseMoved', end)
   await mouse('mouseReleased', end)
   await until(`${width} === 660`)
-  assert.ok((await evaluate(columns)) > 1)
+  await checkList()
   await evaluate(`${divider}.focus()`)
   await key('ArrowLeft')
   const adjusted = await evaluate(width)
@@ -117,8 +164,8 @@ try {
   await click('[aria-label="隐藏项目详情"]')
   assert.equal(await evaluate('!!document.querySelector("article")'), false)
   const stride = await evaluate(columns)
-  assert.ok(stride > 2)
-  await shot('list')
+  assert.equal(stride, 1)
+  assert.ok(await evaluate(noDates))
   await click('[data-grid] button:first-child')
   await key('ArrowDown')
   assert.equal(await evaluate('document.activeElement.title'), manual[stride])
@@ -129,9 +176,9 @@ try {
   assert.ok((await evaluate(columns)) > 2)
   assert.equal(await evaluate(`${grid}.querySelectorAll('time').length`), 0)
   await select('created-desc')
-  assert.equal(await evaluate(`${items}[0]`), initial.at(-1))
+  await until(`${items}[0] === ${JSON.stringify(initial.at(-1))}`)
+  assert.equal(await evaluate(`${grid}.querySelectorAll('time').length`), 0)
   await select('custom')
-  assert.equal(await evaluate('window.timeRequests'), 1)
   await drag(0, 10)
   const moved = await evaluate(items)
   assert.equal(moved[10], manual[0])
@@ -147,20 +194,29 @@ try {
   await click('[aria-label="显示项目详情"]')
   await until(`${width} === ${adjusted}`)
   await click('[aria-label="列表视图"]')
+  await select('modified-desc')
   await until(`${grid}.querySelector('time') !== null`)
-  for (const w of [615, 560, 450, 1150]) {
+  for (const [w, expected] of [
+    [615, 265],
+    [560, 210],
+    [450, null],
+    [1150, adjusted],
+  ]) {
     await size(w)
+    // ResizeObserver updates the split after the viewport has changed.
+    await until(expected === null ? `!${divider}` : `${width} === ${expected}`)
     await until(
       `innerWidth === ${w} && document.body.scrollWidth === innerWidth && ${grid}.parentElement.scrollWidth === ${grid}.parentElement.clientWidth`,
     )
-    assert.equal(
-      await evaluate(
-        `Array.from(${grid}.children).every(button => button.scrollWidth <= button.clientWidth)`,
-      ),
-      true,
-    )
+    await checkList()
   }
-  await until(`${width} === ${adjusted}`)
+  await click('[aria-label="搜索项目"]')
+  await send('Input.insertText', { text: 'Studio' })
+  await until(`${items}.length === 28`)
+  await key('Escape')
+  await until(`${items}.length === 34`)
+  assert.deepEqual(await evaluate('window.timeRequests'), ['modified'])
+  await select('custom')
   await click('[aria-label="搜索项目"]')
   await send('Input.insertText', { text: '文档站' })
   await until(`${items}.length === 2`)

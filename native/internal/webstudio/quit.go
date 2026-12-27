@@ -24,12 +24,11 @@ func (w *Window) onQuit(q *desktop.QuitRequest) {
 	if q.Forced() {
 		return
 	}
+	// Bring back even a minimized editor before saving or asking to stop.
+	desktop.CurrentWindow(w.cx).Focus()
 	if w.closing != nil || w.launching {
 		q.Cancel()
 		return
-	}
-	if l := w.monitor; l != nil && !l.main.Visible() {
-		l.main.Show()
 	}
 	attempt := &closeAttempt{id: rand.Text(), done: q.Defer()}
 	w.closing = attempt

@@ -5,6 +5,7 @@ package webstudio
 import (
 	"math"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/desktopui"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -43,7 +44,7 @@ func springFrame(size core.Size) core.Style {
 func (s *springScreen) artwork(image, movie core.Node) core.Node {
 	text := core.Style{FontSize: 13, FontWeight: ui.Medium, LetterSpacing: 1.5, Color: core.RGB(0xfff1cf)}
 	if s.cx.Env().OS() == core.OSWindows {
-		text.FontFamily = "Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, Noto Sans SC, Heiti SC, Arial Unicode MS, Segoe UI"
+		text.FontFamily = desktopui.WindowsFamily
 	}
 	rule := func(angle float32) core.Node {
 		return core.View{Style: core.Style{
@@ -103,12 +104,10 @@ func drawSpringStroke(d *core.Drawing, size core.Size, t float64) {
 	p := float32(core.EaseInOut.At(t)*1.4 - .08)
 	y := func(x float32) float32 { return h * (.78 - .10*x - .5*x*x) }
 	d.Save().Translate(p*w, y(p))
-	radius := .32 * h
-	d.SetFillGradient(core.CanvasRadial(0, 0, 0, 0, 0, radius,
+	drawGlow(d, .32*h,
 		core.GradientStop{Color: core.RGB(0xffefb2)},
 		core.GradientStop{Offset: .06, Color: core.RGBA(0xffbf66, .54)},
-		core.GradientStop{Offset: 1, Color: core.RGBA(0xff8854, 0)})).
-		FillRect(-radius, -radius, 2*radius, 2*radius)
+		core.GradientStop{Offset: 1, Color: core.RGBA(0xff8854, 0)})
 	d.Restore()
 	d.Save().SetStrokeGradient(core.CanvasLinear((p-.52)*w, 0, (p+.03)*w, 0,
 		core.GradientStop{Color: core.RGBA(0xf6bb55, 0)},

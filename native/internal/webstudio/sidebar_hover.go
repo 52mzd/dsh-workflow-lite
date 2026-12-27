@@ -82,7 +82,8 @@ func sidebarFeedback(cx *core.Scope, original func() core.Style, selected func()
 			style = original()
 		}
 		hover, press := float32(.11), float32(.19)
-		if selected != nil && selected() {
+		on := selected != nil && selected()
+		if on {
 			hover, press = .17, .24
 		}
 		ink, glass := colors.Text(), supportsSidebarGlass(cx)
@@ -99,14 +100,22 @@ func sidebarFeedback(cx *core.Scope, original func() core.Style, selected func()
 		}
 		style.Hover = feedback(style.Hover, hover)
 		style.Active = feedback(style.Active, press)
-		if !glass {
-			// A rim distinguishes hover from a neighboring selected row. A
-			// keyboard focus ring takes precedence over the hover outline.
-			rim := ui.Alpha(ink, .16)
-			if cx.Env().IncreaseContrast() {
-				rim = ink
+		if glass {
+			return style
+		}
+		// A rim distinguishes hover from a neighboring selected row. A
+		// keyboard focus ring takes precedence over the hover outline.
+		rim := ui.Alpha(ink, .16)
+		if cx.Env().IncreaseContrast() {
+			rim = ink
+		}
+		style.Hover.OutlineWidth, style.Hover.OutlineColor, style.Hover.OutlineOffset = 1, rim, -1
+		if cx.Env().OS() == core.OSWindows && cx.Env().IncreaseContrast() {
+			// Keep selection and focus visible even with a low-contrast accent.
+			if on {
+				style.OutlineWidth, style.OutlineColor, style.OutlineOffset = 1, ink, -1
 			}
-			style.Hover.OutlineWidth, style.Hover.OutlineColor, style.Hover.OutlineOffset = 1, rim, -1
+			style.FocusVisible = &core.Style{OutlineWidth: 2, OutlineColor: ink, OutlineOffset: -2}
 		}
 		return style
 	}

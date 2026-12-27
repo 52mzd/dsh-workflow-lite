@@ -74,22 +74,12 @@
   overflow-y: auto;
   container-type: inline-size;
 }
-.directory h2 {
-  padding-left: 10px;
-}
-.dragHint {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted);
-  padding-right: 8px;
+.manager .directory[data-list='true'] {
+  padding-top: 0;
 }
 .directory button[aria-pressed] {
   position: relative;
   background: transparent;
-  gap: 11px;
-  padding: 13px 10px;
   justify-content: flex-start;
 }
 .directory button[aria-pressed='true'] {
@@ -119,16 +109,14 @@
   left: auto;
   right: -3px;
 }
-@container (max-width: 495px) {
-  .directory [data-grid='false'] button[data-drop]::after {
-    inset: -3px 4px auto;
-    width: auto;
-    height: 3px;
-  }
-  .directory [data-grid='false'] button[data-drop='after']::after {
-    top: auto;
-    bottom: -3px;
-  }
+.directory [data-grid='false'] button[data-drop]::after {
+  inset: -3px 4px auto;
+  width: auto;
+  height: 3px;
+}
+.directory [data-grid='false'] button[data-drop='after']::after {
+  top: auto;
+  bottom: -3px;
 }
 .directory [data-grid='true'] button[aria-pressed] {
   padding: 17px 5px 10px;
@@ -136,14 +124,6 @@
 }
 .directory [data-grid='true'] button[aria-pressed] > span:first-child {
   width: min(70px, 65%);
-}
-.directory [data-grid='true'] button[aria-pressed] > span:last-child {
-  position: absolute;
-  right: 7px;
-  top: 9px;
-}
-.directory [data-grid='true'] small {
-  display: none;
 }
 .detail {
   --inset: clamp(20px, 3.1cqw, 48px);

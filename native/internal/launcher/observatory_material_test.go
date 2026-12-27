@@ -151,3 +151,37 @@ func TestPanelInkFollowsMacAppearance(t *testing.T) {
 		t.Fatal("older macOS needs a behind-window material without a tint")
 	}
 }
+
+func TestWindowsMonitorAppearance(t *testing.T) {
+	env := core.Environment{OS: core.OSWindows, OSVersion: core.OSVersion{Major: 10}, PixelRatio: 1.5}
+	s := State{Page: preview, Skin: SkinDesktop, CanDesktop: true, Projects: []Project{folioProject()}}
+	app, _ := directoryApp(t, core.Size{Width: 1280, Height: 672}, s, nsgotest.Environment(env))
+	web := app.Find(lunarSurface).ID
+	name := "id:launcher-tag-0 >> App"
+	frame := app.Find(name).WindowFrame()
+	for _, dark := range []bool{false, true} {
+		env.Dark = dark
+		app.SetEnvironment(env)
+		app.Advance(time.Second)
+		panel := app.Find(materialID + "projects").Style
+		ink, sheet := core.RGB(0x111114), core.RGB(0xf7f7f9)
+		if dark {
+			ink, sheet = core.RGB(0xffffff), core.RGB(0x1c1c1e)
+		}
+		if got := app.Find(name).TextStyle.Color; got != ink {
+			t.Errorf("dark=%v: project ink = %v, want %v", dark, got, ink)
+		}
+		if panel.Glass != core.GlassRegular || panel.Background>>8 != sheet>>8 || panel.Background&255 == 0 {
+			t.Errorf("dark=%v: missing Windows lens or matching fallback color: %v %v", dark, panel.Glass, panel.Background)
+		}
+		if panel.Opacity <= 0 || panel.Opacity >= 1 || app.Find(name).WindowFrame() != frame || app.Find(lunarSurface).ID != web {
+			t.Errorf("dark=%v opacity=%v, moved: %v -> %v, web ID %v -> %v", dark, panel.Opacity, frame, app.Find(name).WindowFrame(), web, app.Find(lunarSurface).ID)
+		}
+	}
+	env.IncreaseContrast = true
+	app.SetEnvironment(env)
+	app.Advance(time.Second)
+	if panel := app.Find(materialID + "projects").Style; panel.Glass != 0 || panel.Background&255 != 255 || panel.Opacity != 1 {
+		t.Error("contrast mode needs an opaque panel without a lens")
+	}
+}

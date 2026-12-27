@@ -169,18 +169,21 @@ it('prefers the nearest projected label when an edge-on view collapses the strip
   expect(o.sectorAt).not.toHaveBeenCalled()
 })
 
-it('rejects stale host previews without restarting the camera, replay or pick route', async () => {
+async function withMonitor(check) {
   const { scene, positions, o } = fixture('replay')
   const sent = []
   const page = Object.assign(new EventTarget(), {
     nsgo: { postMessage: (data) => sent.push(JSON.parse(data)) },
   })
-  const host = { querySelector: () => new EventTarget() }
+  const host = { style: {}, querySelector: () => new EventTarget() }
   const doc = Object.assign(new EventTarget(), { getElementById: () => host })
   const send = (m) => page.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(m) }))
   Object.assign(o, {
     glOK: true,
     paused: false,
+    action: vi.fn((name) => {
+      if (name === 'pause') o.paused = !o.paused
+    }),
     play: vi.fn(),
     chooseCamera: vi.fn(),
     clearPulses: vi.fn(),
@@ -189,9 +192,26 @@ it('rejects stale host previews without restarting the camera, replay or pick ro
   o.sectorAt.mockReturnValue(positions.slots[0])
   vi.stubGlobal('window', page)
   vi.stubGlobal('document', doc)
-  vi.doMock('./orbit.js', () => ({ createOrbit: () => o }))
-  try {
+  vi.stubGlobal('performance', { now: () => 0 })
+  vi.doMock('./orbit.js', () => ({
+    createOrbit: (_, __, { desktop }, signal) => Object.assign(o, { desktop, signal }),
+  }))
+  async function mount() {
+    vi.resetModules()
     await import('./desktopOrbit.js')
+  }
+  try {
+    await mount()
+    await check({ scene, positions, o, sent, send, doc, page, mount })
+  } finally {
+    page.dispatchEvent(new Event('pagehide'))
+    vi.doUnmock('./orbit.js')
+    vi.unstubAllGlobals()
+  }
+}
+
+it('rejects stale host previews without restarting the camera, replay or pick route', async () => {
+  await withMonitor(({ scene, positions, o, sent, send }) => {
     send({ type: 'scene', ...scene })
     o.drawRing.mockClear()
     const hover = { type: 'hover', x: 0.3, y: 0.8 }
@@ -226,8 +246,64 @@ it('rejects stale host previews without restarting the camera, replay or pick ro
     show('projects')
     show('replay')
     expect(o.chooseCamera.mock.calls).toEqual([[2], [0], [2]])
-  } finally {
-    vi.doUnmock('./orbit.js')
-    vi.unstubAllGlobals()
-  }
+  })
+})
+
+it('waits for both visibility signals and projects the latest paused scene immediately', async () => {
+  await withMonitor(({ scene, o, sent, send, doc, page }) => {
+    const visible = (value) => send({ type: 'visibility', visible: value })
+    const hidden = (value) => {
+      doc.hidden = value
+      doc.dispatchEvent(new Event('visibilitychange'))
+    }
+    const project = () => o.desktop.onProjection({ setViewOffset() {} })
+    send({ type: 'scene', ...scene, paused: true })
+    project()
+    expect(sent.at(-1)).toMatchObject({ type: 'projection', rev: 8 })
+    visible(false)
+    expect(o.play).toHaveBeenLastCalledWith(false)
+    send({ type: 'hover', rev: 8, x: 0.4, y: 0.4 })
+    expect(sent.at(-1).type).toBe('projection')
+    const rows = [{ title: '2.3 修复', detail: 'Codex' }]
+    send({ type: 'scene', ...scene, rows, rev: 9, visit: 4, paused: true })
+    expect(o.play).toHaveBeenLastCalledWith(false)
+    hidden(true)
+    visible(true)
+    expect(o.play).toHaveBeenLastCalledWith(false)
+    hidden(false)
+    expect(o.play).toHaveBeenLastCalledWith(true)
+    expect(o.AG[1].zh).toBe('2.3 修复')
+    expect(o.paused).toBe(true)
+    expect(o.sendSignal).not.toHaveBeenCalled()
+    project()
+    expect(sent.at(-1)).toMatchObject({ type: 'projection', rev: 9 })
+    visible(false)
+    visible(true)
+    project() // same revision and clock, still need a fresh hit region
+    expect(sent.filter((m) => m.type === 'projection')).toHaveLength(3)
+    expect(o.action.mock.calls).toEqual([['pause']])
+    expect(o.chooseCamera).toHaveBeenCalledOnce()
+    page.dispatchEvent(new Event('pagehide'))
+    expect(o.signal.aborted).toBe(true)
+    visible(false)
+    expect(o.play).toHaveBeenLastCalledWith(true)
+  })
+})
+
+it('releases the old monitor before remounting into the same window', async () => {
+  await withMonitor(async ({ scene, o, sent, send, doc, page, mount }) => {
+    for (let rev = 1; rev <= 5; rev++) {
+      const { signal } = o
+      o.play.mockClear()
+      send({ type: 'scene', ...scene, rev })
+      expect(o.play.mock.calls).toEqual([[true]])
+      page.dispatchEvent(new Event('pagehide'))
+      expect(signal.aborted).toBe(true)
+      send({ type: 'visibility', visible: false })
+      doc.dispatchEvent(new Event('visibilitychange'))
+      expect(o.play).toHaveBeenCalledOnce()
+      if (rev < 5) await mount()
+    }
+    expect(sent.filter((m) => m.type === 'ready')).toHaveLength(5)
+  })
 })

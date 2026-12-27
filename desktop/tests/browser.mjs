@@ -7,6 +7,41 @@ import { waitFor } from '../../tests/lib/cdp-session.mjs'
 const url = 'http://127.0.0.1:1420/'
 const port = Number(process.argv[2] || CDP_PORT)
 
+// The real shell asks the editor to flush before it destroys the WebView.
+// Keep this stub inside each isolated test page, including after reloads.
+export function installEvents() {
+  const bridge = window.__TAURI_INTERNALS__
+  if (!bridge) return
+  let id = 0
+  const handlers = new Map()
+  const listeners = new Map()
+  const request = bridge.invoke
+  bridge.transformCallback = (fn) => {
+    handlers.set(++id, fn)
+    return id
+  }
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: (event, handler) => {
+      handlers.delete(handler)
+      listeners.delete(event)
+    },
+  }
+  window.testNativeEvent = (event, payload) =>
+    handlers.get(listeners.get(event))?.({ event, payload })
+  bridge.invoke = async (command, args) => {
+    if (command === 'plugin:event|listen') {
+      listeners.set(args.event, args.handler)
+      return args.handler
+    }
+    if (command === 'plugin:event|unlisten') return
+    if (command === 'workflow_close_result') {
+      window.testCloseResult = args
+      return false
+    }
+    return request(command, args)
+  }
+}
+
 // openPage() defaults to the first page in the browser. Attach by target ID here
 // so that another concurrent desktop smoke test keeps its own page and fixture.
 export async function newTab(prefix, onBinding) {
@@ -124,7 +159,14 @@ function controls(page, prefix) {
 
   async function visit(fixture, params = null) {
     await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: '(' + fixture.toString() + ')(' + JSON.stringify(params) + ')',
+      source:
+        '(' +
+        fixture.toString() +
+        ')(' +
+        JSON.stringify(params) +
+        ');(' +
+        installEvents.toString() +
+        ')()',
     })
     await send('Emulation.setDeviceMetricsOverride', {
       width: 1320,

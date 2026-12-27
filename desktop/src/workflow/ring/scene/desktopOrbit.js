@@ -1,5 +1,6 @@
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { createOrbit } from './orbit.js'
+import { watchPage } from './orbitLifecycle.js'
 import { placements, paintRows, projectLabels, pulseVisit } from './desktopOrbitModel.js'
 import { createRim } from './desktopOrbitRim.js'
 import template from './template.html?raw'
@@ -43,6 +44,8 @@ function mount() {
     cameraPreset,
     rim,
     lastVisit,
+    nativeVisible = true,
+    active = false,
     lastProjection = -Infinity
   const o = createOrbit(
     host,
@@ -117,13 +120,18 @@ function mount() {
     paintRows(o, mode, rows, positions, scene.trail)
     lastVisit = pulseVisit(o, positions, scene, lastVisit)
     lastProjection = -Infinity
-    o.play(!document.hidden)
+    refresh()
   }
 
   function receive(message) {
     const { type, x, y, delta } = message
+    if (type === 'visibility') {
+      if (typeof message.visible !== 'boolean' || message.visible === nativeVisible) return
+      nativeVisible = message.visible
+      return refresh()
+    }
     if (type === 'scene') return update(message)
-    if (!rim || (message.rev != null && message.rev !== rev)) return
+    if (!active || (message.rev != null && message.rev !== rev)) return
     if (type === 'focus' || type === 'hover') {
       if (message.rev === rev) rim.receive(message)
       return
@@ -174,15 +182,19 @@ function mount() {
     },
     { signal },
   )
-  document.addEventListener(
-    'visibilitychange',
-    () => {
-      if (document.hidden) rim?.receive({ type: 'focus', index: -1, rank: -1 })
-      o.play(!!rim && !document.hidden)
+  const refresh = watchPage(
+    signal,
+    (visible) => {
+      // Native occlusion and document visibility are independent. Neither
+      // should change the user's pause setting or discard the latest scene.
+      const next = !!rim && visible && nativeVisible
+      if (next && !active) lastProjection = -Infinity
+      active = next
+      o.play(active)
+      if (!active) rim?.receive({ type: 'focus', index: -1, rank: -1 })
     },
-    { signal },
+    () => life.abort(),
   )
-  window.addEventListener('pagehide', () => life.abort(), { signal })
   post({ type: 'ready' })
 }
 window.addEventListener('error', fail, { signal })

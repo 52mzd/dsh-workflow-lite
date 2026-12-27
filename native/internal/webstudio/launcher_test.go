@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/nsgo-dev/nsgo/core"
@@ -166,10 +167,13 @@ func TestLauncherSidebarToggle(t *testing.T) {
 	env.CanSetWindowLevel, env.WindowCapabilities.Level = true, true
 	w := Window{ws: &workspace{}}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		w.cx = cx
 		w.prepareLauncher(cx)
-		w.monitor.window.Show()
-		return w.shell(cx, core.WebView{TestID: "editor", Ref: &w.view, Style: core.Style{FlexGrow: 1}})
+		return core.Func(func(editor *core.Scope) core.Node {
+			w.cx = editor
+			editor.ProvideAccess(web.LocalAccess{})
+			w.monitor.window.Show()
+			return w.shell(editor, core.WebView{TestID: "editor", Ref: &w.view, Style: core.Style{FlexGrow: 1}})
+		})
 	}, nsgotest.Environment(env), nsgotest.Size(1100, 780))
 	l, widget := w.monitor, app.Surface("id:launcher")
 	if l.state.GetUntracked().LivePreview {
@@ -221,9 +225,15 @@ func TestLauncherSidebarToggle(t *testing.T) {
 		t.Fatalf("must leave the desktop level before focusing: %+v", requests)
 	}
 	selected(true)
+	beforeHide := len(widget.Window())
 	widget.Press("id:launcher-hide")
 	selected(false)
-	press("list")
+	if !slices.Contains(widget.Window()[beforeHide:], nsgotest.WindowRequest{Action: nsgotest.WindowSetPointerEvents, PointerEvents: desktop.WindowPointerNone}) {
+		t.Fatal("hidden launcher still polls the desktop pointer")
+	}
+	if !slices.Contains(press("list"), nsgotest.WindowRequest{Action: nsgotest.WindowSetPointerEvents, PointerEvents: desktop.WindowPointerPainted}) {
+		t.Fatal("restoring the launcher did not restore painted hit testing")
+	}
 	selected(true)
 	raw, _ := w.cx.Storage().GetItem(launcherKey)
 	var saved launcherPrefs

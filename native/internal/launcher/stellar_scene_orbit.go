@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"strings"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/desktopui"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -258,8 +259,8 @@ func (s *stellarSky) fitLabels(d *core.Drawing, arc float32) sectorLabels {
 	if s.labels.r == s.r {
 		return s.labels
 	}
-	font := core.Font{Size: core.Points(max(8, min(15, s.r*.036))), Weight: ui.Semibold}
-	small := core.Font{Size: font.Size * .78, Weight: ui.Medium}
+	font := desktopui.Font(core.Points(max(8, min(15, s.r*.036))), ui.Semibold)
+	small := desktopui.Font(font.Size*.78, ui.Medium)
 	labels := sectorLabels{r: s.r, font: font, small: small, entries: make([]stellarSector, len(s.sectors))}
 	width := min(.48*s.r, .78*s.r*(arc-2)*math.Pi/180)
 	fit := func(text string, f core.Font) string {

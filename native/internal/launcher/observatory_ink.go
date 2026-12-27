@@ -32,6 +32,9 @@ func (o observatory) lettering(text string, size core.Points, weight core.FontWe
 	label.Style.TextShadowColor = core.RGB(0x000000)
 	label.Style.TextShadowOffset = core.Point{Y: 1}
 	label.Style.TextShadowRadius = 1.15
+	if o.basicEffects {
+		return label
+	}
 	label.Style.Filters = []core.Filter{
 		core.DropShadow(core.Point{}, 1, core.RGB(0x000000)),
 		core.DropShadow(core.Point{}, 2.75, core.RGBA(0x000000, .98)),
@@ -51,6 +54,11 @@ func (o observatory) masthead() core.Node {
 	title := o.lettering("SPECRUNE RING", 12, ui.Semibold, o.ink)
 	title.Style.LetterSpacingEm = .13
 	note := o.lettering("", 12, ui.Medium, o.muted)
+	if o.windows {
+		title.Style.FlexShrink = core.NoShrink
+		title.Style.LetterSpacingEm = .08
+		note.AdjustsFontSizeToFit, note.MinimumFontScale = true, .84
+	}
 	note.ContentFunc = func() string {
 		s := o.State()
 		if s.Notice != "" {

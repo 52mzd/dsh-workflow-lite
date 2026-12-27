@@ -18,7 +18,7 @@ func workflowView(read func() Project, render func(Project) core.Node) core.Node
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		project := core.NewMemoFunc(cx, read, func(a, b Project) bool {
 			return a.Root == b.Root && a.Ref == b.Ref && a.Generation == b.Generation &&
-				a.Host == b.Host && a.Managed == b.Managed && a.JobID == b.JobID &&
+				a.Host == b.Host && a.SpecRune == b.SpecRune && a.Managed == b.Managed && a.JobID == b.JobID &&
 				a.Status == b.Status && a.Paused == b.Paused && a.Temporary == b.Temporary && a.Current == b.Current && a.Task == b.Task && a.Issue == b.Issue &&
 				slices.Equal(a.Steps, b.Steps) && slices.Equal(a.Recent, b.Recent) &&
 				slices.Equal(a.RecentAt, b.RecentAt) && slices.Equal(a.RecentMeta, b.RecentMeta) &&

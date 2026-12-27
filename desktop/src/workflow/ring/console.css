@@ -22,7 +22,8 @@ body[data-ring-shell] {
   --tint: rgb(133 233 255 / 10%);
   --glass: rgb(8 14 23 / 95%);
   --shadow: 0 0 0 1px var(--hairline);
-  --ring-cjk: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --ring-cjk:
+    'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --ring-mono: 'Ring Mono', var(--ring-cjk);
   --ring-display: 'Ring Michroma', var(--ring-cjk);
   --ring-rule: color-mix(in srgb, var(--accent) 44%, transparent);

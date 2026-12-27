@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { findProjects, projectIndex, type Project } from './catalog'
 import {
-  isTimeSort,
+  projectTimeField,
   moveProject,
   readProjectOrder,
   saveProjectOrder,
@@ -52,13 +52,14 @@ it('orders both timestamps independently, breaking ties by name and path with mi
     ['modified-asc', [2, 3, 4, 0, 1]],
     ['modified-desc', [0, 3, 4, 2, 1]],
   ] as const) {
-    expect(isTimeSort(sort)).toBe(true)
+    expect(projectTimeField(sort)).toBe(sort.split('-')[0])
+    expect(sortProjects(all, { sort, paths: [] })).toBe(all)
     const result = sortProjects(all, { sort, paths: [] }, times)
     expect(roots(result)).toEqual(indices.map((i) => paths[i]))
     indices.forEach((i, pos) => expect(result[pos]).toBe(all[i]))
   }
   expect(roots(all)).toEqual(paths)
-  expect(isTimeSort('name-desc')).toBe(false)
+  expect(projectTimeField('name-desc')).toBeUndefined()
 })
 
 it('keeps invalid timestamps behind readable dates in both directions', () => {

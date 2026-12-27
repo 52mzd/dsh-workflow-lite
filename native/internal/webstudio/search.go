@@ -52,7 +52,7 @@ func (w *Window) searchDialog(cx *core.Scope) (core.Node, func()) {
 	var items []base.CommandItem
 	show := func() {
 		s := w.chrome.Get()
-		if w.closing != nil || s.Busy || s.Root != w.ws.path || open.Get() {
+		if w.closing != nil || s.Busy || s.Eclipse || s.Root != w.ws.path || open.Get() {
 			return
 		}
 		items = searchItems(s, w.tasks)

@@ -249,3 +249,45 @@ func TestOrbitSecondaryLabelsHaveHitRegions(t *testing.T) {
 		t.Fatal("invalid hit points accepted")
 	}
 }
+
+func TestOrbitWindowVisibility(t *testing.T) {
+	env := core.Environment{OS: core.OSWindows, OSVersion: core.OSVersion{Major: 10}}
+	app, _ := directoryApp(t, core.Size{Width: 1280, Height: 672}, State{Page: "list", Skin: SkinDesktop, CanDesktop: true}, nsgotest.Environment(env))
+	id := app.Find(lunarSurface).ID
+	commands := func() []bool {
+		var visible []bool
+		for _, cmd := range app.Find(lunarSurface).WebCommands {
+			var msg struct {
+				Type    string
+				Visible bool
+			}
+			if json.Unmarshal([]byte(cmd.Value), &msg) == nil && msg.Type == "visibility" {
+				visible = append(visible, msg.Visible)
+			}
+		}
+		return visible
+	}
+	// The WebView may defer its very first frame when the OS hides it.
+	env.Minimized = true
+	app.SetEnvironment(env)
+	app.Advance(10 * time.Second)
+	if !app.Exists(lunarSurface) || len(commands()) > 0 {
+		t.Fatal("hidden startup must not time out or suppress first projection")
+	}
+	env.Minimized = false
+	app.SetEnvironment(env)
+	app.PostMessage(lunarSurface, firstProjection(1))
+	app.Advance(time.Second)
+	app.Press("id:launcher-stellar-pause")
+	for _, lc := range []core.Lifecycle{core.LifecycleInactive, core.LifecycleBackground, core.LifecycleActive} {
+		env.Lifecycle = lc
+		app.SetEnvironment(env)
+		app.Advance(time.Second)
+	}
+	if got := commands(); !slices.Equal(got, []bool{false, true}) {
+		t.Fatalf("visibility changes %v", got)
+	}
+	if app.Find(lunarSurface).ID != id || app.Find("id:launcher-stellar-pause").Props.Label != "继续星环动画" {
+		t.Fatal("visibility lost the renderer or the user's pause")
+	}
+}

@@ -1,28 +1,51 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useReducer, useState } from 'react'
 import { invoke } from '../../shell'
 import type { Project } from '../../projects/catalog'
 import { validTimestamp, type ProjectTimes } from '../../projects/order'
 import css from './Library.module.css'
 
-// Request once per catalog revision, not on every search, reorder or workspace preview.
-// The host chooses the paths. A slow or offline volume must not block the directory UI.
-export function useProjectTimes(catalog?: Project[]) {
-  const [times, setTimes] = useState<ProjectTimes>({})
+type Field = keyof ProjectTimes[string]
+interface Snapshot {
+  catalog: Project[]
+  field: Field
+  revision: number
+  times: ProjectTimes
+}
+
+// The host chooses the paths. Flipping the direction, searching and previewing
+// reuse the same dates. A refresh keeps them visible until the new scan finishes.
+export function useProjectTimes(catalog: Project[] | undefined, field?: Field) {
+  const [snapshot, setSnapshot] = useState<Snapshot>()
+  const [revision, refresh] = useReducer((n: number) => n + 1, 0)
   useEffect(() => {
-    if (!catalog?.length) return
-    let disposed = false
-    invoke<ProjectTimes>('project_times')
-      .then((result) => {
-        if (!disposed) setTimes(result ?? {})
-      })
-      .catch(() => {
-        if (!disposed) setTimes({})
+    if (field !== 'modified') return
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [field])
+
+  useEffect(() => {
+    if (!catalog?.length || !field) {
+      setSnapshot(undefined)
+      return
+    }
+    let pending = true
+    invoke<ProjectTimes>('project_times', { field })
+      .catch(() => ({}))
+      .then((times) => {
+        if (!pending) return
+        pending = false
+        setSnapshot({ catalog, field, revision, times: times ?? {} })
       })
     return () => {
-      disposed = true
+      if (!pending) return
+      pending = false
+      void invoke('cancel_project_times').catch(() => {})
     }
-  }, [catalog])
-  return times
+  }, [catalog, field, revision])
+  const current =
+    snapshot && snapshot.catalog === catalog && snapshot.field === field ? snapshot : undefined
+  const loading = !!catalog?.length && !!field && current?.revision !== revision
+  return { times: current?.times, loading, refresh }
 }
 
 const localDate = new Intl.DateTimeFormat('zh-CN', {
@@ -34,20 +57,22 @@ const localDate = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 })
 
-function stamp(value?: number) {
-  if (!validTimestamp(value)) return '—'
-  return <time dateTime={new Date(value).toISOString()}>{localDate.format(value)}</time>
-}
-
-export const ProjectDates = memo(function ProjectDates({
-  times,
+export const ProjectDate = memo(function ProjectDate({
+  field,
+  value,
 }: {
-  times?: ProjectTimes[string]
+  field: Field
+  value?: number
 }) {
+  if (!validTimestamp(value)) return <span className={css.projectDate}>—</span>
+  const formatted = localDate.format(value)
   return (
-    <span className={css.projectDates}>
-      <span title="项目根目录的创建时间">创建 {stamp(times?.created)}</span>
-      <span title="项目根目录的修改时间">修改 {stamp(times?.modified)}</span>
-    </span>
+    <time
+      className={css.projectDate}
+      dateTime={new Date(value).toISOString()}
+      aria-label={(field === 'created' ? '创建时间 ' : '修改时间 ') + formatted}
+    >
+      {formatted}
+    </time>
   )
 })

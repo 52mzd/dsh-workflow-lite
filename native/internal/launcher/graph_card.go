@@ -5,6 +5,7 @@ package launcher
 import (
 	"strings"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/desktopui"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -60,7 +61,7 @@ func fillBox(d *core.Drawing, x, y, w, h, r float32, c core.Color) {
 }
 
 func (p graphPalette) chip(d *core.Drawing, x, y float32, label string, tone core.Color) {
-	font := core.Font{Size: 10, Weight: ui.Semibold}
+	font := desktopui.Font(10, ui.Semibold)
 	w := d.MeasureText(label, font) + 26
 	fillBox(d, x, y, w, 16, 8, p.panel)
 	fillBox(d, x, y, w, 16, 8, tone.Faded(.11))
@@ -100,7 +101,7 @@ func (p graphPalette) card(d *core.Drawing, n vertex, w, h float32, current, dar
 	// both lanes available for returns. Other skins use the canvas chip.
 	right, center, second := x+w-10, y+23, y+43
 	if h == ringCards.height {
-		font := core.Font{Size: 11, Weight: ui.Semibold}
+		font := desktopui.Font(11, ui.Semibold)
 		right -= d.MeasureText(state, font) + 6
 		d.SetFillColor(tone).FillText(state, right, y+h/2, font)
 		right -= 8
@@ -121,7 +122,7 @@ func (p graphPalette) card(d *core.Drawing, n vertex, w, h float32, current, dar
 			StrokePath(meta.icon).Restore()
 		titleX = x + 38
 	}
-	font := core.Font{Size: 13, Weight: ui.Semibold}
+	font := desktopui.Font(13, ui.Semibold)
 	title := strings.TrimSpace(n.ID + " " + meta.title)
 	first, last := graphLabel(title, meta.description == "", func(text string) bool { return d.MeasureText(text, font) <= right-titleX })
 	if last == "" && meta.description == "" {
@@ -135,7 +136,7 @@ func (p graphPalette) card(d *core.Drawing, n vertex, w, h float32, current, dar
 		if h == ringCards.height {
 			left = titleX
 		}
-		font := core.Font{Size: 11, Weight: ui.Medium}
+		font := desktopui.Font(11, ui.Medium)
 		desc, _ := graphLabel(meta.description, false, func(text string) bool { return d.MeasureText(text, font) <= right-left })
 		d.SetFillColor(p.subtle).FillText(desc, left, second+1, font)
 	}

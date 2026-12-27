@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
+  ArrowDown,
   ArrowDownWideNarrow,
+  ArrowUp,
   Check,
   FolderOpen,
   FolderPlus,
@@ -23,8 +25,8 @@ import {
   type ProjectScope,
 } from '../../projects/catalog'
 import {
-  isTimeSort,
   moveProject,
+  projectTimeField,
   readProjectOrder,
   saveProjectOrder,
   sortProjects,
@@ -35,7 +37,7 @@ import css from './Library.module.css'
 import layout from './ProjectOverview.module.css'
 import { FolderMark } from './StudioArtwork'
 import { ProjectOverview } from './ProjectOverview'
-import { ProjectDates, useProjectTimes } from './ProjectDates'
+import { ProjectDate, useProjectTimes } from './ProjectDates'
 import { ProjectSplit } from './ProjectSplit'
 import { useProjectDrag } from './useProjectDrag'
 import { useProjectPreference } from './useProjectPreference'
@@ -80,9 +82,13 @@ export function Projects({
   const list = useRef<HTMLDivElement>(null)
   const index = useMemo(() => projectIndex(recent, folders), [recent, folders])
   const names = useMemo(() => qualifiedNames(folders.map((f) => f.root)), [folders])
-  const times = useProjectTimes(pending === 'list' ? undefined : index.all)
-  const sortTimes = isTimeSort(order.sort) ? times : undefined
-  const sorted = useMemo(() => sortProjects(index.all, order, sortTimes), [index, order, sortTimes])
+  const field = projectTimeField(order.sort)
+  const { times, loading, refresh } = useProjectTimes(
+    pending === 'list' ? undefined : index.all,
+    field,
+  )
+  const sorted = useMemo(() => sortProjects(index.all, order, times), [index, order, times])
+  const Direction = order.sort.endsWith('-asc') ? ArrowUp : ArrowDown
   const rows = useMemo(
     () => findProjects(index.inScope(scope, sorted), query),
     [index, scope, sorted, query],
@@ -166,17 +172,19 @@ export function Projects({
   function reorder(from: number, to: number) {
     if (from !== to) changeOrder(moveProject(sorted, rows, from, to))
   }
-  const preserveScroll = useRef(false)
+  const scroll = useRef<'selection' | 'start' | 'keep'>('selection')
   const startDrag = useProjectDrag(rows, (from, to) => {
     // Do not jump back to an offscreen preview after dragging in a long list.
-    preserveScroll.current = true
+    scroll.current = 'keep'
     reorder(from, to)
   })
   useLayoutEffect(() => {
-    if (!preserveScroll.current)
-      list.current?.children[position]?.scrollIntoView({ block: 'nearest' })
-    preserveScroll.current = false
-  }, [position, grid, expanded, order, query, scope])
+    // Follow explicit navigation, not changes in rank when file times arrive.
+    if (scroll.current === 'start') list.current?.parentElement?.scrollTo(0, 0)
+    if (scroll.current === 'selection')
+      list.current?.querySelector('[data-cursor="true"]')?.scrollIntoView({ block: 'nearest' })
+    scroll.current = 'selection'
+  }, [cursor, grid, expanded, order, query, scope])
 
   function move(e: KeyboardEvent, from: number, inSearch: boolean) {
     if (e.nativeEvent.isComposing) return
@@ -243,7 +251,10 @@ export function Projects({
             aria-label="项目排序"
             title="项目排序"
             value={order.sort}
-            onChange={(e) => changeOrder({ ...order, sort: e.target.value as ProjectSort })}
+            onChange={(e) => {
+              scroll.current = 'start'
+              changeOrder({ ...order, sort: e.target.value as ProjectSort })
+            }}
           >
             <option value="recent">最近打开优先</option>
             <option value="created-desc">创建时间 · 新到旧</option>
@@ -375,17 +386,50 @@ export function Projects({
             )
           }
         >
-          <div className={css.projects + ' ' + layout.directory}>
+          <div
+            className={css.projects + ' ' + layout.directory}
+            data-list={!grid}
+            data-date={field}
+          >
             <div className={css.heading}>
-              <h2>
-                {query.trim() ? '搜索结果' : '工作区'}
-                <span>{rows.length}</span>
-              </h2>
-              {rows.length > 1 && (
-                <span className={layout.dragHint} title="也可按住 Option 或 Alt 并按方向键移动项目">
-                  <GripVertical size={13} />
-                  拖动排序
-                </span>
+              <div className={css.projectTitle}>
+                <h2>
+                  {query.trim() ? '搜索结果' : '工作区'}
+                  <span>{rows.length}</span>
+                </h2>
+                {rows.length > 1 && (
+                  <span className={css.dragHint} title="也可按住 Option 或 Alt 并按方向键移动项目">
+                    <GripVertical size={13} />
+                    拖动排序
+                  </span>
+                )}
+              </div>
+              {!grid && <span className={css.parentColumn}>所在目录</span>}
+              {field && (
+                <div className={css.dateHeading} aria-busy={loading}>
+                  {!grid && (
+                    <span
+                      title={
+                        field === 'created'
+                          ? '项目目录的创建时间'
+                          : '项目及子目录中文件的最近修改时间'
+                      }
+                    >
+                      {field === 'created' ? '创建时间' : '修改时间'}
+                      <Direction size={13} aria-hidden />
+                    </span>
+                  )}
+                  {field === 'modified' && (
+                    <button
+                      onClick={refresh}
+                      disabled={loading}
+                      aria-label="刷新修改时间"
+                      title={loading ? '正在读取文件修改时间…' : '刷新修改时间'}
+                    >
+                      <RefreshCw size={13} />
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             <div ref={list} className={css.files} data-grid={grid}>
@@ -409,16 +453,18 @@ export function Projects({
                   <FolderMark className={css.folder} current={p.root === root} />
                   <div className={css.copy}>
                     <strong>{p.name}</strong>
-                    <small>
+                    {p.root === root ? (
+                      <span className={css.current} title="当前项目">
+                        <Check size={14} />
+                      </span>
+                    ) : null}
+                  </div>
+                  {!grid && (
+                    <small className={css.parentColumn}>
                       <bdi>{parents.get(p.parent) ?? base(p.parent)}</bdi>
                     </small>
-                  </div>
-                  {p.root === root ? (
-                    <span className={css.current} title="当前项目">
-                      <Check size={14} />
-                    </span>
-                  ) : null}
-                  {!grid && <ProjectDates times={times[p.root]} />}
+                  )}
+                  {!grid && field && <ProjectDate field={field} value={times?.[p.root]?.[field]} />}
                 </button>
               ))}
             </div>

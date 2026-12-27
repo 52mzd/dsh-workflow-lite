@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/desktopui"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -23,7 +25,7 @@ import (
 type chromeState struct {
 	Tools                                               []toolbarItem
 	Root, Page, Title, Subtitle, Host                   string
-	Ring                                                bool
+	Ring, Eclipse                                       bool
 	Busy, Running, Back, Definition, Full, Auto, Linked bool
 	Active, Selected, Waiting                           string
 	Recent, Templates                                   []string
@@ -50,7 +52,7 @@ func (w *Window) shell(cx *core.Scope, view core.WebView) core.Node {
 	open := core.NewSignal(cx, collapsed != "true")
 	ring := core.NewMemo(cx, func() bool { return w.chrome.Get().Ring })
 	setOpen := func(next bool) {
-		if ring.Get() {
+		if ring.Get() || w.chrome.Get().Eclipse {
 			return
 		}
 		open.Set(next)
@@ -79,7 +81,6 @@ func (w *Window) shell(cx *core.Scope, view core.WebView) core.Node {
 	search := core.Box("px-[12px] pb-3 pt-1", ui.SidebarButton{Variant: ui.SidebarButtonField, Icon: lucide.Search, Text: "快速打开", Shortcut: "mod+k", OnPress: showSearch, TestID: "search"})
 	shell := ui.SidebarShell{
 		ChromeStyle: func() core.Style { return chromeStyle(cx) },
-		Backdrop:    []core.Node{shellBackdrop(cx)},
 		Variant:     ui.SidebarShellInset, TestID: "workspace-shell", Open: open.Get, OnOpenChange: setOpen, ToggleLabel: "显示或隐藏侧栏",
 		DefaultWidth: 222, MinWidth: 198, MaxWidth: 320, ResizeLabel: "调整侧栏宽度", Width: sidebarWidth, OnWidthChange: width.Set,
 		SidebarActions: []core.Node{titleBarDrag(cx), ui.IconButton{Label: "打开工作区", Icon: lucide.FolderOpen, Shortcut: "mod+o", OnPress: w.action("choose")}},
@@ -88,13 +89,20 @@ func (w *Window) shell(cx *core.Scope, view core.WebView) core.Node {
 			ui.SidebarButton{Text: "桌面监控", Icon: lucide.Monitor, TestID: "show-launcher", Selected: w.launcherExpanded, OnPress: w.showLauncher},
 			ui.SidebarButton{Text: "设置", Icon: lucide.Settings, Shortcut: "mod+,", Selected: func() bool { return w.chrome.Get().Page == "settings" }, OnPress: w.action("settings")},
 		)},
-		Header: []core.Node{heading}, Actions: []core.Node{titleBarDrag(cx), core.Dynamic(w.toolbar)},
+		Header: []core.Node{heading}, Actions: []core.Node{titleBarDrag(cx), w.toolbar(cx)},
 	}
-	root := core.Box("w-full h-full", studioShell(cx, shell, view, ring.Get), dialog)
+	if backdrop := shellBackdrop(cx); backdrop != nil {
+		shell.Backdrop = []core.Node{backdrop}
+	}
+	root := core.Box("w-full h-full", studioShell(cx, shell, view, ring.Get), dialog, w.eclipse(ring.Get))
 	// A native modal blocks clicks, but screen readers can still traverse
 	// its siblings unless we hide them from the accessibility tree.
 	w.splashOpen = core.NewSignal(cx, false)
 	root.AccessibilityElementsHidden = w.splashOpen.Get
+	if cx.Env().OS() == core.OSWindows {
+		// Give DirectWrite the same Han fallback as the studio on non-Chinese desktops.
+		root.Style.FontFamily = desktopui.WindowsFamily
+	}
 	return root
 }
 
@@ -110,13 +118,19 @@ func sidebarItems(cx *core.Scope, items ...core.Node) core.Node {
 	return core.Func(func(side *core.Scope) core.Node {
 		side.SetTheme(nil) // Subscribe descendants before the first effect runs.
 		side.Effect(func() {
-			if !supportsSidebarGlass(side) {
+			strength := float32(.58)
+			if side.Env().OS() == core.OSWindows {
+				strength = .8
+				if side.Env().IncreaseContrast() {
+					strength = 1
+				}
+			} else if !supportsSidebarGlass(side) {
 				side.SetTheme(nil)
 				return
 			}
 			theme := *parent.Get()
 			for _, palette := range []*core.Palette{&theme.Light, &theme.Dark} {
-				palette.TextMuted = ui.Mix(palette.TextMuted, palette.Text, .58)
+				palette.TextMuted = ui.Mix(palette.TextMuted, palette.Text, strength)
 			}
 			side.SetTheme(&theme)
 		})
@@ -127,6 +141,15 @@ func sidebarItems(cx *core.Scope, items ...core.Node) core.Node {
 func chromeStyle(cx *core.Scope) core.Style {
 	if cx.Env().IncreaseContrast() {
 		return core.Style{Background: ui.ColorsOf(cx).Inset()}
+	}
+	if cx.Env().OS() == core.OSWindows && desktop.ShowsMaterial(cx) {
+		// DWM composites the material behind this surface. NSGo's glass shader
+		// can only sample the app's own pixels and outputs opaque RGB.
+		opacity := float32(.78)
+		if cx.Dark() {
+			opacity = .86
+		}
+		return core.Style{Background: ui.ColorsOf(cx).Background().Faded(opacity)}
 	}
 	return core.Style{Background: ui.Chrome(cx)}
 }
@@ -209,6 +232,14 @@ func navigationIconTint(cx *core.Scope, active bool) core.Color {
 
 func (w *Window) navigation(cx *core.Scope) core.Node {
 	colors := ui.ColorsOf(cx)
+	// The sidebar stays mounted in ring mode. Rebuild its keyed rows only
+	// when their contents change. Selection and run status are live below.
+	rows := core.NewMemoFunc(cx, w.chrome.Get, func(a, b chromeState) bool {
+		return a.Root == b.Root && a.Active == b.Active && a.Auto == b.Auto &&
+			(a.Page == "projects") == (b.Page == "projects") &&
+			slices.Equal(a.Templates, b.Templates) && slices.Equal(a.Recent, b.Recent)
+	})
+	page := core.NewMemo(cx, func() string { return w.chrome.Get().Page })
 	return ui.Sidebar{
 		TestID: "workspace-navigation",
 		Selected: func() string {
@@ -223,11 +254,11 @@ func (w *Window) navigation(cx *core.Scope) core.Node {
 		},
 		OnSelect: func(key string) { action, value, _ := strings.Cut(key, ":"); w.send(action, value) },
 		SectionsFunc: func() []ui.SidebarSection {
-			s := w.chrome.Get()
+			s := rows.Get()
 			nav := func(id, title string, icon func() *core.SVG) ui.SidebarItem {
 				return ui.SidebarItem{ID: id, Text: title, Icon: icon, IconTint: func() core.Color {
-					page := w.chrome.Get().Page
-					return navigationIconTint(cx, page == id || (id == "library" && page == "projects"))
+					active := page.Get()
+					return navigationIconTint(cx, active == id || (id == "library" && active == "projects"))
 				}}
 			}
 			runs := nav("runs", "运行记录", lucide.Clock3)
@@ -275,21 +306,24 @@ func (w *Window) navigation(cx *core.Scope) core.Node {
 	}
 }
 
-func (w *Window) clientPicker(cx *core.Scope, s chromeState) core.Node {
+func (w *Window) clientPicker(cx *core.Scope, host string) core.Node {
 	ref := &core.Ref{}
 	label := "Codex"
-	if s.Host == "dsh" {
+	if host == "dsh" {
 		label = "DSH"
 	}
 	return ui.Button{Ref: ref, Text: label, Label: "执行客户端 " + label, Icon: lucide.ChevronsUpDown, Variant: ui.ButtonSecondary,
-		Style: core.Style{CornerRadius: 14}, Disabled: func() bool { return s.Running || s.Busy }, OnPress: func() {
+		Style: core.Style{CornerRadius: 14}, Disabled: func() bool {
+			s := w.chrome.Get()
+			return s.Running || s.Busy
+		}, OnPress: func() {
 			b, ok := ref.Bounds()
 			if !ok {
 				return
 			}
 			desktop.PopupMenu(cx, []desktop.MenuItem{
-				{Label: "Codex", Radio: true, Checked: s.Host == "codex", OnSelect: func() { w.send("host", "codex") }},
-				{Label: "DSH", Radio: true, Checked: s.Host == "dsh", OnSelect: func() { w.send("host", "dsh") }},
+				{Label: "Codex", Radio: true, Checked: host == "codex", OnSelect: func() { w.send("host", "codex") }},
+				{Label: "DSH", Radio: true, Checked: host == "dsh", OnSelect: func() { w.send("host", "dsh") }},
 				{Separator: true}, {Label: "客户端设置…", OnSelect: w.action("settings")},
 			}, core.Point{X: b.Origin.X, Y: b.Origin.Y + b.Size.Height + 5}, nil)
 		}}

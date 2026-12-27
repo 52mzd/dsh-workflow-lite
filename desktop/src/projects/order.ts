@@ -34,8 +34,9 @@ export function saveProjectOrder(order: ProjectOrder) {
   }
 }
 
-export function isTimeSort(sort: ProjectSort): sort is (typeof timeSorts)[number] {
-  return timeSorts.some((key) => key === sort)
+export function projectTimeField(sort: ProjectSort) {
+  if (sort === 'created-desc' || sort === 'created-asc') return 'created'
+  if (sort === 'modified-desc' || sort === 'modified-asc') return 'modified'
 }
 
 export function validTimestamp(value: number | undefined): value is number {
@@ -44,20 +45,18 @@ export function validTimestamp(value: number | undefined): value is number {
 }
 
 export function sortProjects(all: Project[], order: ProjectOrder, times?: ProjectTimes): Project[] {
-  if (isTimeSort(order.sort)) {
-    const field = order.sort.startsWith('created-') ? 'created' : 'modified'
+  const field = projectTimeField(order.sort)
+  if (field && times) {
     const direction = order.sort.endsWith('-asc') ? 1 : -1
     return all.slice().sort((a, b) => {
-      const left = times?.[a.root]?.[field]
-      const right = times?.[b.root]?.[field]
+      const left = times[a.root]?.[field]
+      const right = times[b.root]?.[field]
       if (!validTimestamp(left)) return validTimestamp(right) ? 1 : compareProjectNames(a, b)
       if (!validTimestamp(right)) return -1
       return direction * (left - right) || compareProjectNames(a, b)
     })
   }
   switch (order.sort) {
-    case 'recent':
-      return all
     case 'name':
       return all.slice().sort(compareProjectNames)
     case 'name-desc':
@@ -76,6 +75,9 @@ export function sortProjects(all: Project[], order: ProjectOrder, times?: Projec
       }
       return sorted.concat([...remaining.values()])
     }
+    default:
+      // Preserve catalog order for recent projects and while waiting for dates.
+      return all
   }
 }
 

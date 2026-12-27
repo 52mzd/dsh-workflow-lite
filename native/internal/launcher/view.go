@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/desktopui"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -28,6 +29,7 @@ type hud struct {
 	page                          string
 	menu                          menuMotion
 	glass, dark, contrast         bool
+	windows, basicEffects         bool
 	names                         *core.Memo[map[string]string]
 	ink, muted, edge, sheet, wash core.Color
 	tint, live, danger, selection core.Color
@@ -47,6 +49,7 @@ func (v View) content(cx *core.Scope, standalone bool) core.Node {
 	page := core.NewMemo(cx, func() string { return v.State().Page })
 	skin := core.NewMemo(cx, func() Skin { return v.State().displaySkin() })
 	menu := newMenuMotion(cx, page.Get)
+	basicEffects := checkCompositing(cx)
 	if standalone {
 		v.placement = bindMonitorPlacement(cx, menu.shown.Get, skin.Get, func() bool { return v.State().Desktop })
 	}
@@ -77,17 +80,13 @@ func (v View) content(cx *core.Scope, standalone bool) core.Node {
 			render.hover.init(cx, v)
 			render.Act = render.hover.action(v.Act)
 		}
-		return render.menuContent(menu, names, style, page.Get)
+		return render.menuContent(menu, names, style, page.Get, basicEffects())
 	})
 }
 
-func (v View) menuContent(menu menuMotion, names *core.Memo[map[string]string], skin Skin, page func() string) core.Node {
+func (v View) menuContent(menu menuMotion, names *core.Memo[map[string]string], skin Skin, page func() string, basicEffects bool) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		h := hud{View: v, skin: skin, menu: menu, names: names, dark: cx.Dark()}
-		if h.skin.Stellar() && !cx.Env().IncreaseContrast() {
-			// Deep glass and luminous ink are independent of the wallpaper.
-			h.dark = true
-		}
+		h := hud{View: v, skin: skin, menu: menu, names: names, basicEffects: basicEffects}
 		h.appearance(cx)
 		if skin == SkinDesktop {
 			return h.observatory(cx)
@@ -115,7 +114,7 @@ func (h hud) floating(page func() string) core.Node {
 				Children: []core.Node{panel, h.rail()},
 			})
 		}
-		return core.View{Class: "w-full h-full p-[11px] gap-[16px]", TestID: "launcher", Children: nodes}
+		return core.View{Style: h.textStyle(), Class: "w-full h-full p-[11px] gap-[16px]", TestID: "launcher", Children: nodes}
 	})
 }
 
@@ -154,10 +153,28 @@ func glyph(icon symbol, size core.Points, color core.Color) core.Icon {
 	return core.Icon{SVG: icon(), Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), Color: color}}
 }
 
+func (h hud) textStyle() core.Style {
+	if h.windows {
+		return core.Style{FontFamily: desktopui.WindowsFamily}
+	}
+	return core.Style{}
+}
+
 func (h *hud) appearance(cx *core.Scope) {
-	env, colors := cx.Env(), ui.ColorsOf(cx)
+	env := cx.Env()
 	h.contrast = env.IncreaseContrast()
-	h.glass = env.OS() == core.OSMacOS && env.OSVersion().AtLeast(26, 0) && !h.contrast
+	h.windows = env.OS() == core.OSWindows
+	h.glass = !h.contrast && !h.basicEffects && (env.OS() == core.OSMacOS && env.OSVersion().AtLeast(26, 0) ||
+		h.windows && env.OSVersion().AtLeast(10, 0))
+	h.dark = h.skin.Stellar() && !h.contrast || cx.Dark()
+	if h.skin == SkinDesktop && !h.contrast {
+		// Only the surrounding panels follow system appearance. Reading
+		// the system palette here would recreate the WebView and camera.
+		h.arcAppearance()
+		h.danger = darkGraph.danger
+		return
+	}
+	colors := ui.ColorsOf(cx)
 	h.ink, h.sheet = colors.Text(), colors.Background()
 	h.edge, h.wash = colors.Line(), colors.Hover()
 	h.selection = colors.Pressed().Faded(.72)
@@ -196,6 +213,16 @@ func glassAccent(accent core.Color, dark bool) core.Color {
 	return ui.Mix(accent, core.RGB(0x000000), .43)
 }
 
+func (h hud) regularGlass(s *core.Style) {
+	s.GlassEffect = core.GlassRegular
+	if h.windows {
+		// Direct2D samples the window's own target, including this fill.
+		// Provide a neutral base even when the pixels behind it are clear.
+		// The same fill keeps the panel readable if the shader is unavailable.
+		s.Background = h.sheet.Faded(.91)
+	}
+}
+
 func (h hud) surface(radius core.Points) core.Style {
 	s := core.Style{
 		CornerRadius: radius,
@@ -205,7 +232,10 @@ func (h hud) surface(radius core.Points) core.Style {
 	case h.contrast:
 		s.BorderWidth, s.BorderColor, s.Background = 1, h.edge, h.sheet
 	case h.glass:
-		s.GlassEffect = core.GlassRegular
+		h.regularGlass(&s)
+	case h.basicEffects:
+		s.BorderWidth, s.BorderColor, s.Background = 1, h.edge, h.sheet.Faded(.88)
+		s.Shadows = nil
 	default:
 		s.BorderWidth, s.BorderColor, s.Background = 1, h.edge, h.sheet.Faded(.94)
 		s.BackdropFilters, s.BackdropMaterial = []core.Filter{core.Blur(19)}, core.BackdropThin

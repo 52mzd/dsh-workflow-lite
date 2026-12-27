@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"unicode/utf8"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/desktopui"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -25,6 +26,8 @@ type stellarCluster struct {
 
 type stellarSky struct {
 	desktop, interactive bool
+	basicEffects         bool
+	halos                []core.ImageSource
 	clusters             []stellarCluster
 	targets              []point
 	sectors              []stellarSector
@@ -183,7 +186,12 @@ func (s *stellarSky) draw(d *core.Drawing, size core.Size, cam stellarCamera, t 
 		s.engrave(d)
 	}
 	d.Restore()
-	d.Save().SetComposite(core.CompositeLighter)
+	d.Save()
+	if !s.basicEffects {
+		d.SetComposite(core.CompositeLighter)
+	} else if s.halos == nil {
+		s.halos = make([]core.ImageSource, len(s.clusters))
+	}
 	width, spark := float32(.31), float32(.37)
 	if s.desktop {
 		width, spark = min(.62, .28+a.r*.00082), min(.84, .35+a.r*.0012)
@@ -205,12 +213,19 @@ func (s *stellarSky) draw(d *core.Drawing, size core.Size, cam stellarCamera, t 
 				r, mid = a.r*.386, .37
 			}
 		}
-		d.SetFillGradient(core.CanvasRadial(center.x, center.y, 0, center.x, center.y, r,
-			core.GradientStop{Color: c.Faded(glow)},
-			core.GradientStop{Offset: .27, Color: c.Faded(mid)},
-			core.GradientStop{Offset: .63, Color: c.Faded(edge)},
-			core.GradientStop{Offset: 1, Color: c.Faded(0)},
-		)).BeginPath().Ellipse(center.x, center.y, r, r).Fill()
+		if s.basicEffects {
+			if s.halos[i].Pixels == nil {
+				s.halos[i] = clusterHalo(c, mid, edge)
+			}
+			d.SetAlpha(glow).DrawImageIn(s.halos[i], center.x-r, center.y-r, 2*r, 2*r).SetAlpha(1)
+		} else {
+			d.SetFillGradient(core.CanvasRadial(center.x, center.y, 0, center.x, center.y, r,
+				core.GradientStop{Color: c.Faded(glow)},
+				core.GradientStop{Offset: .27, Color: c.Faded(mid)},
+				core.GradientStop{Offset: .63, Color: c.Faded(edge)},
+				core.GradientStop{Offset: 1, Color: c.Faded(0)},
+			)).BeginPath().Ellipse(center.x, center.y, r, r).Fill()
+		}
 		// Batch all filaments of a cluster into one path. Add sparks only
 		// at the junctions, leaving the filigree visible between them.
 		d.SetStrokeColor(c.Faded(.55)).SetLineWidth(width).BeginPath()
@@ -274,7 +289,7 @@ func (s *stellarSky) engrave(d *core.Drawing) {
 			if math.Cos(s.spin+float64(angle)) < 0 {
 				d.Rotate(math.Pi)
 			}
-			d.SetFillColor(ice).SetTextAlign(core.TextAlignCenter).FillText(title, 0, 2, core.Font{Size: 8, Weight: ui.Semibold})
+			d.SetFillColor(ice).SetTextAlign(core.TextAlignCenter).FillText(title, 0, 2, desktopui.Font(8, ui.Semibold))
 			d.Restore()
 		}
 	}

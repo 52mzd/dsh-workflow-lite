@@ -52,17 +52,11 @@ func springAppAt(t *testing.T, p paths, env core.Environment, now time.Time) (*n
 	w := &Window{ws: &workspace{}}
 	app := nsgotest.StartApp(t, func(app *core.Scope) {
 		app.SetMainView(func(cx *core.Scope) core.Node {
-			// Mirror the main window's hide/reopen behavior without starting a monitor.
-			main := desktop.CurrentWindow(cx)
-			main.OnClosing(cx, func(c *desktop.WindowClosing) {
-				c.Cancel()
-				main.Hide()
-			})
-			desktop.OnReopen(cx, main.Focus)
 			editor := core.Func(func(editor *core.Scope) core.Node {
 				w.cx = editor
 				editor.ProvideAccess(web.LocalAccess{})
 				desktop.OnQuitRequest(editor, w.onQuit)
+				cx.Run(func() { w.bindTray(cx) })
 				return w.shell(editor, core.WebView{TestID: "editor", Ref: &w.view, Source: core.WebSrc(web.StartPage), Style: core.Style{FlexGrow: 1}})
 			})
 			return core.Group{editor, core.Func(func(cx *core.Scope) core.Node { return w.springSplash(cx, p) })}
@@ -242,13 +236,18 @@ func TestSpringReopenAcrossMidnight(t *testing.T) {
 			if app.Exists(filmID) != christmas {
 				t.Fatal("midnight changed playback")
 			}
-			app.CloseWindow()
-			if len(app.QueryMounted(filmID)) != 0 {
-				t.Fatal("hidden window retained the player")
-			}
-			app.Launch(nsgotest.Launch{})
-			if app.Exists(filmID) || app.Exists(posterID) != christmas || app.FindMounted("id:editor").ID != editor {
-				t.Fatal("reopen restarted playback or replaced the editor")
+			for _, restore := range []func(){
+				func() { chooseTray(app, "显示主窗口") },
+				func() { app.Launch(nsgotest.Launch{}) },
+			} {
+				app.CloseWindow()
+				if len(app.QueryMounted(filmID)) != 0 {
+					t.Fatal("hidden window retained the player")
+				}
+				restore()
+				if app.Exists(filmID) || app.Exists(posterID) != christmas || app.FindMounted("id:editor").ID != editor {
+					t.Fatal("reopen restarted playback or replaced the editor")
+				}
 			}
 			if christmas {
 				if slots, err := os.ReadDir(filepath.Join(p.data, "holidays", "2026", "christmas")); err != nil || len(slots) != 1 {
@@ -584,7 +583,7 @@ func TestSpringWindowQuit(t *testing.T) {
 			if app.Exists(splashID) || w.closing == nil || app.Quits != 0 {
 				t.Fatal("quit did not release media before asking the editor to save")
 			}
-			shellCommand(t, app, w, "workflow_close_result", `{"id":"`+w.closing.id+`","saved":true}`)
+			traySaveResult(app, w, w.closing.id, true)
 			if app.Quits != 1 {
 				t.Fatal("save confirmation failed to quit")
 			}

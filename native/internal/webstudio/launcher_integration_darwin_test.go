@@ -22,6 +22,31 @@ func TestWKWebViewLauncher(t *testing.T) {
 	}
 }
 
+// Let AppKit hide the editor, then demand the real WebView's save receipt
+// through the same command that a status menu selection invokes.
+func exerciseTrayQuit(w *Window, fail func(error)) {
+	if w.tray == nil {
+		fail(fmt.Errorf("status item missing after editor mount"))
+		return
+	}
+	w.launcherAction("hide", "")
+	desktop.CloseWindow(w.cx)
+	w.cx.AfterFunc(250*time.Millisecond, func() {
+		l := w.monitor
+		if l.main.Closed() || l.main.Visible() || l.window.Visible() {
+			fail(fmt.Errorf("close did not preserve the hidden monitor and editor"))
+			return
+		}
+		for _, item := range w.trayMenu() {
+			if item.Label == "退出 SpecRune" && !item.Disabled {
+				item.OnSelect()
+				return
+			}
+		}
+		fail(fmt.Errorf("missing quit item"))
+	})
+}
+
 // Exercise a real native close, continue watching behind a hidden WebView,
 // then enter the other project via the exact same action as the HUD.
 func exerciseLauncherWindow(w *Window, home string, fail func(error)) {

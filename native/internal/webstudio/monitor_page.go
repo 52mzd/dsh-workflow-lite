@@ -4,19 +4,48 @@ package webstudio
 
 import (
 	"os"
-	"runtime"
 
 	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 )
+
+// NSGo 0.7.0 only calls put_DefaultBackgroundColor for opaque views.
+// Set the documented WebView2 default before either controller is created.
+// Never toggle it around an individual mount: controller creation is async.
+const webView2Background = "WEBVIEW2_DEFAULT_BACKGROUND_COLOR"
+
+func prepareWebViews(host core.OS) error {
+	if host == core.OSWindows {
+		return os.Setenv(webView2Background, "00000000")
+	}
+	return nil
+}
+
+func editorStyle(cx *core.Scope) core.Style {
+	s := core.Style{FlexGrow: 1}
+	if cx.Env().OS() == core.OSWindows {
+		// Only the monitor should inherit the transparent process default.
+		s.Background = cx.Palette().Background
+	}
+	return s
+}
 
 // The monitor is a separate window, so both its access policy and its
 // asset root are scoped here. Do not install the studio message handler.
 func monitorPage(cx *core.Scope, path string) func(*core.Scope) core.WebView {
-	// NSGo 0.7.0 clears the native WKWebView backing on macOS. WebView2
-	// and WebKitGTK retain their own opaque default under transparent CSS.
-	// Keep the native disc on those hosts so the desktop stays visible.
-	if runtime.GOOS != "darwin" || path == "" || !cx.Env().HasWebView() {
+	if path == "" || !cx.Env().HasWebView() {
+		return nil
+	}
+	switch cx.Env().OS() {
+	case core.OSMacOS:
+		// WKWebView already clears its backing.
+	case core.OSWindows:
+		if !desktop.Transparent(cx) || os.Getenv(webView2Background) != "00000000" {
+			return nil
+		}
+	default:
+		// WebKitGTK still has an opaque backing.
 		return nil
 	}
 	dir, err := os.OpenRoot(path)

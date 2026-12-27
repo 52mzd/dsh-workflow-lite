@@ -205,7 +205,7 @@ func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
 	if scene == nil {
 		o.menu.previewReady.Set(true)
 	}
-	root := core.View{TestID: "launcher-desktop", Class: "w-full h-full", PointerEvents: core.PointerEventsBoxNone}
+	root := core.View{Style: o.textStyle(), TestID: "launcher-desktop", Class: "w-full h-full", PointerEvents: core.PointerEventsBoxNone}
 	if scene != nil {
 		root.Children = append(root.Children, core.Show{When: func() bool { return !failed.Get() }, Then: func(*core.Scope) core.Node { return scene }})
 	}

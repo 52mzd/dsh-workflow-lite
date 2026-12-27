@@ -120,6 +120,14 @@ file that no row links is reported as an `index-orphan`.
 
 来源为 12-26-app-follow-integration（2026-12-27），活动判定见 req:backend/desktop-sessions#receipt-source。
 
+## 星环页面的动态导入 {#ring-lazy-styles}
+
+**Trigger** 在可反复挂载的桌面页面里按需加载带样式的组件。
+
+**Constraint** 让模块加载函数独立于页面实例，加载完成后再绑定当前页面。生产构建中样式表的预加载监听器可能一直存活，捕获首次打开的页面会连带保留它的画布、会话和几何数据。开发服务器的样式注入方式不同，检查时用 `desktop/tests/ring-memory.mjs` 覆盖打包后的加载路径。
+
+来源：windows-main-studio（2026-12-24）。补充 req:frontend/index#studio-mode-parity。
+
 ## 透明浮窗的悬停边界 {#monitor-hover}
 
 **Trigger** 监听桌面监控的指针进出或在多块玻璃之间共享悬停状态。

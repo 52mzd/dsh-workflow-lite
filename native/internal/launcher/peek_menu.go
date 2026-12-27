@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
@@ -23,7 +24,7 @@ func (o observatory) peekHover(in bool) {
 }
 
 func (o observatory) peek(cx *core.Scope, size core.Size, f orbitFrame) core.Node {
-	if !o.contrast && !o.onPanel {
+	if !o.contrast && !o.onPanel && !o.basicEffects {
 		o.ink, o.muted, o.tint = core.RGB(0xf6f5f2), core.RGB(0xcedce8), core.RGB(0xffd49a)
 	}
 	offset := core.NewSignal(cx, core.Points(0))
@@ -143,7 +144,10 @@ func (o observatory) peekHeader(layout peekColumns, count int) core.View {
 
 func (o observatory) peekMeta(text string, size core.Points) core.Text {
 	label := o.lettering(text, size, ui.Regular, o.muted)
-	label.Style.FontFamily, label.Style.FlexShrink = core.FontMonospace, core.Shrink(0)
+	label.Style.FlexShrink = core.Shrink(0)
+	if !o.windows || len(text) == utf8.RuneCountInString(text) {
+		label.Style.FontFamily = core.FontMonospace
+	}
 	return label
 }
 

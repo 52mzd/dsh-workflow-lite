@@ -49,6 +49,7 @@ func (o observatory) nativeOrbit(diameter core.Points, perspective bool, overvie
 			// input bands must survive the refresh under a stationary pointer.
 			v := core.Box("flex-1", core.Dynamic(func(*core.Scope) core.Node {
 				sky := current()
+				sky.basicEffects = h.basicEffects
 				sky.frame = frame
 				return m.desktopMesh(sky)
 			}))

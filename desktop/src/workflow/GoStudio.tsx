@@ -1,5 +1,14 @@
 import { createRoot } from 'react-dom/client'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  lazy,
+  startTransition,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { X } from 'lucide-react'
 import { folderName } from '../../../src/client/model/hostPath'
 import { shareSame } from '../../../src/client/model/samePlain'
@@ -49,7 +58,7 @@ import { launcherTask, launcherTarget, type LauncherTarget } from './studio/laun
 import { ringPreferred, rememberRing } from './ring/preference'
 
 import { studioTools } from './studio/commands'
-import Eclipse from './ring/Eclipse'
+import { useEclipse } from './ring/useEclipse'
 import { RingConsole, RingMenu } from './ring/RingConsole'
 import './ring/console.css'
 
@@ -126,11 +135,11 @@ function App() {
   useClose(editor, notify)
   return (
     <main className={css.window}>
-      {ring && state && (
-        <Suspense fallback={!covered ? <div className={css.loading}>正在打开符文星环…</div> : null}>
+      <Suspense fallback={!covered ? <div className={css.loading}>正在打开符文星环…</div> : null}>
+        {ring && state && (
           <RingHome active={!covered} navigate={(action) => dispatch.current?.(action)} />
-        </Suspense>
-      )}
+        )}
+      </Suspense>
       {state ? (
         <Workspace
           key={state.root}
@@ -201,9 +210,17 @@ function Workspace({
   // Workspace is keyed by path. Carry a panel or launcher link across one remount.
   const pending = destination.current?.path === root ? destination.current : undefined
   const pendingLauncher = useRef(pending?.launcher)
-  const [transition, transitionTo] = useState<boolean>()
   const [menu, openMenu] = useState(false)
   const [page, display] = useState<Page>(() => pending?.page ?? (ring ? 'home' : landingPage()))
+  const { eclipse, transitionTo } = useEclipse((next) => {
+    rememberRing(next)
+    // Let the first visit resolve RingHome under the eclipse. Committing
+    // the Suspense fallback here would reveal a loading label mid-fade.
+    startTransition(() => {
+      setRing(next)
+      display('home')
+    })
+  })
   const [initialId, focusTask] = useState(pending?.id)
   useLayoutEffect(() => {
     document.body.toggleAttribute('data-ring-shell', ring)
@@ -619,7 +636,7 @@ function Workspace({
       void refresh().catch(report)
       return
     }
-    if (transition !== undefined || locked.current || document.body.inert) {
+    if (eclipse || locked.current || document.body.inert) {
       if (action.startsWith('launcher-')) notify('工作台正忙，请稍后从启动器重新打开。')
       return
     }
@@ -782,6 +799,7 @@ function Workspace({
       ...info,
       subtitle: note ? info.subtitle + ' · ' + note : info.subtitle,
       ring,
+      eclipse,
       tools,
       root,
       host,
@@ -796,6 +814,7 @@ function Workspace({
     root,
     page,
     ring,
+    eclipse,
     host,
     busy,
     running,
@@ -813,17 +832,6 @@ function Workspace({
   return (
     <>
       {ring && menu && <RingMenu {...panel} dismiss={() => openMenu(false)} />}
-      {transition !== undefined && (
-        <Eclipse
-          entering={transition}
-          onSwap={() => {
-            rememberRing(transition)
-            setRing(transition)
-            display('home')
-          }}
-          onDone={() => transitionTo(undefined)}
-        />
-      )}
       <RingConsole enabled={ring} {...panel}>
         {page === 'studio' && unavailable && (
           <div className={css.loading} role="status">

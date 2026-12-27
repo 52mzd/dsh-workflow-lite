@@ -20,6 +20,7 @@ import (
 type projectState struct {
 	openingProject bool
 	cancelScan     context.CancelFunc
+	cancelTimes    context.CancelFunc
 }
 
 const recentKey = "studio.recent"
@@ -55,11 +56,18 @@ func (w *Window) projectCommand(r web.Request, respond answer) bool {
 			cx.Post(func() { respond(folders, err) })
 		}()
 	case "project_times":
-		ctx, recent := cx.Context(), w.recentProjects()
-		go func() {
-			times := store.Times(ctx, recent)
-			cx.Post(func() { respond(times, nil) })
-		}()
+		var a struct{ Field projects.TimeField }
+		if json.Unmarshal(r.Args, &a) != nil || (a.Field != projects.Created && a.Field != projects.Modified) {
+			respond(nil, errors.New("请选择创建时间或修改时间。"))
+			return true
+		}
+		w.projectTimes(store, a.Field, respond)
+	case "cancel_project_times":
+		if w.cancelTimes != nil {
+			w.cancelTimes()
+			w.cancelTimes = nil
+		}
+		respond(nil, nil)
 	case "add_project_folder":
 		w.scanProjects(store, "", respond)
 	case "cancel_project_scan":
@@ -91,6 +99,28 @@ func (w *Window) projectCommand(r web.Request, respond answer) bool {
 		return false
 	}
 	return true
+}
+
+func (w *Window) projectTimes(store projects.Store, field projects.TimeField, respond answer) {
+	if w.cancelTimes != nil {
+		w.cancelTimes()
+	}
+	cx, recent := w.cx, w.recentProjects()
+	ctx, cancel := context.WithCancel(cx.Context())
+	w.cancelTimes = cancel
+	go func() {
+		times := store.Times(ctx, recent, field)
+		cx.Post(func() {
+			// A new request may already own the cancellation handle.
+			if err := ctx.Err(); err != nil {
+				respond(nil, err)
+				return
+			}
+			w.cancelTimes = nil
+			cancel()
+			respond(times, nil)
+		})
+	}()
 }
 
 // A nonempty path always came from the renderer. Only a native selection may

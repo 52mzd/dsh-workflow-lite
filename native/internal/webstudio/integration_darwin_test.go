@@ -49,6 +49,14 @@ func TestWKWebViewEditor(t *testing.T) {
 	}
 }
 
+func TestWKWebViewStudio(t *testing.T) {
+	launchWKTest(t, "main")
+}
+
+func TestWKWebViewStudioCanvas(t *testing.T) {
+	launchWKTest(t, "main-canvas")
+}
+
 func wkScenarioTimeout(scenario string) time.Duration {
 	if scenario == "follow" {
 		// Several independent Codex and DSH polls plus two checks that the
@@ -101,6 +109,12 @@ func runWKTest(home string) error {
 		return err
 	}
 	scenario := os.Getenv("WL_STUDIO_TEST_SCENARIO")
+	studio := scenario == "main" || scenario == "main-canvas"
+	if studio {
+		if err := seedStudioTask(project); err != nil {
+			return err
+		}
+	}
 	if scenario == "ring-live" || scenario == "ring-history" {
 		if err := seedRingLive(home, project); err != nil {
 			return err
@@ -136,14 +150,11 @@ func runWKTest(home string) error {
 		}
 	}
 	w := &Window{}
+	var owner *core.Scope
 	var verified, saved bool
 	var failure error
-	nsgo.Run(func(cx *core.Scope) core.Node {
+	editor := core.Func(func(cx *core.Scope) core.Node {
 		fail := func(err error) { failure = err; cx.Quit() }
-		cx.SetTitle(appName + " · WKWebView 集成测试")
-		if scenario == "launcher" {
-			w.prepareLauncher(cx)
-		}
 		if scenario == "appearance" {
 			if err := cx.Storage().SetItem(legacySkinKey, "astral"); err != nil {
 				fail(err)
@@ -170,12 +181,20 @@ func runWKTest(home string) error {
 		}
 		v.Incognito = true
 		v.OnError = fail
-		v.InjectedJavaScriptBeforeContent = `
-			window.problems=[]
-			addEventListener("error", e=>problems.push(e.message || e.target.src || e.target.href), true)
-			addEventListener("unhandledrejection", e=>problems.push(String(e.reason)))
-			addEventListener("securitypolicyviolation", e=>problems.push(e.violatedDirective+" "+e.blockedURI))`
+		v.InjectedJavaScriptBeforeContent = watchPageErrors
 		check := exerciseWorkflowView
+		if studio {
+			recent, _ := json.Marshal([]string{project})
+			if err := cx.Storage().SetItem(recentKey, string(recent)); err != nil {
+				fail(err)
+				return core.Text{}
+			}
+			desktop.SetWindowLevel(cx, desktop.WindowLevelFloating)
+			check = exerciseStudio
+			if scenario == "main-canvas" {
+				v.InjectedJavaScriptBeforeContent += withoutOrbitWebGL
+			}
+		}
 		if scenario == "ring" {
 			desktop.SetWindowLevel(cx, desktop.WindowLevelFloating)
 			check = exerciseRing
@@ -193,6 +212,7 @@ func runWKTest(home string) error {
 				return core.Text{}
 			}
 			w.startLauncher(p)
+			owner.Run(func() { w.bindTray(owner) })
 			check = exerciseLauncher
 		}
 		if scenario == "appearance" {
@@ -221,7 +241,7 @@ func runWKTest(home string) error {
 		if scenario == "relay" {
 			check = exerciseRelay
 		}
-		v.InjectedJavaScript = wkScript(check)
+		v.InjectedJavaScript = webViewScript(check)
 		handle := v.OnMessage
 		v.OnMessage = func(data string) {
 			if result, ok := strings.CutPrefix(data, "wk-test:"); ok {
@@ -300,7 +320,11 @@ func runWKTest(home string) error {
 					w.view.Reload()
 				case "verified":
 					verified = true
-					desktop.RequestQuit(cx)
+					if scenario == "launcher" {
+						exerciseTrayQuit(w, fail)
+					} else {
+						desktop.RequestQuit(cx)
+					}
 				default:
 					fail(errors.New(result))
 				}
@@ -325,6 +349,14 @@ func runWKTest(home string) error {
 			fail(fmt.Errorf("等待工作流画布或退出超时，verified=%t saved=%t", verified, saved))
 		})
 		return w.shell(cx, v)
+	})
+	nsgo.Run(func(cx *core.Scope) core.Node {
+		cx.SetTitle(appName + " · WKWebView 集成测试")
+		if scenario == "launcher" {
+			owner = cx
+			w.prepareLauncher(cx)
+		}
+		return editor
 	}, nsgo.WindowSize(1320, 840), nsgo.InstanceKey(home))
 	w.Close()
 	if failure != nil {
@@ -334,32 +366,6 @@ func runWKTest(home string) error {
 		return errors.New("未完成画布验收或未收到退出前的保存确认")
 	}
 	return nil
-}
-
-// Waiting on the real DOM leaves both the upstream poller and the shell
-// refresh loop untouched. Any page error or policy violation fails the test.
-func wkScript(check string) string {
-	return `(async()=>{
-	const wait=async predicate=>{
-		for(let start=Date.now();Date.now()-start<13000;){
-			const value=predicate()
-			if(value)return value
-			await new Promise(resolve=>setTimeout(resolve,80))
-		}
-		const info = {
-			visibility: document.visibilityState,
-			auto: !!document.querySelector('[data-follow="auto"]:not([hidden])'),
-			view: document.querySelector('[data-view]:not([hidden])')?.dataset.view,
-			steps: Array.from(document.querySelectorAll('[data-testid="wl-show-step"]'), n=>[n.dataset.step,n.dataset.run]),
-			cards: Array.from(document.querySelectorAll('[data-testid="wl-step"]'), n=>[n.closest(".react-flow__node")?.dataset.id,n.dataset.run]),
-			edges: document.querySelectorAll(".react-flow__edge").length,
-		}
-		throw Error([String(predicate),JSON.stringify(info),JSON.stringify(problems),document.body.innerText.slice(-500)].join(" "))
-	}
-	` + check + `
-	if(problems.length)throw Error(JSON.stringify(problems))
-	return "verified"
-})().then(value=>nsgo.postMessage("wk-test:"+value),err=>nsgo.postMessage("wk-test:"+err))`
 }
 
 // Exercise the actual distributed bundle. Reload after creation to verify

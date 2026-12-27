@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { openPage, waitFor } from '../../tests/lib/cdp-session.mjs'
 import { writeFileSync } from 'node:fs'
+import { installEvents } from './browser.mjs'
 const p = await openPage('http://127.0.0.1:' + Number(process.argv[2]))
 const { send, evaluate } = p
 const url = 'http://127.0.0.1:1420/'
@@ -33,6 +34,7 @@ const fixture = () => {
     ],
   }
   let run
+  window.answers = []
   window.isTauri = true
   window.__TAURI_INTERNALS__ = {
     invoke: async (name, args) => {
@@ -63,7 +65,9 @@ const fixture = () => {
         case 'task_detail':
           return task
         case 'live_runs':
-          return run?.status === 'waiting' ? [run] : []
+          return run?.status === 'waiting' ? [0, [run]] : [run ? 1 : 0, []]
+        case 'workflow_clients':
+          return
         case 'run_history':
           return run ? [run] : []
         case 'start_run':
@@ -73,13 +77,42 @@ const fixture = () => {
             index: 0,
             plan: args.plan,
             started: Date.now(),
-            question: { id: 'q', message: '允许测试操作？', kind: 'approval' },
+            question: {
+              id: 'input',
+              kind: 'input',
+              items: [
+                {
+                  id: 'mode',
+                  question: '选择索引策略',
+                  options: [{ label: '增量更新' }, { label: '全量更新' }],
+                },
+                {
+                  id: 'scope',
+                  question: '搜索哪些内容？',
+                  multiSelect: true,
+                  isOther: true,
+                  options: [{ label: '标题' }, { label: '正文' }],
+                },
+              ],
+            },
             outputs: [
               { session: 'session-sample', text: '调研结果', activities: ['SpecRune · 1.2'] },
             ],
           }
           return '1'
         case 'answer_request':
+          if (args.key === 'input' || args.key === 'follow-up') {
+            window.answers.push(args.input)
+            run.question =
+              args.key === 'input'
+                ? {
+                    id: 'follow-up',
+                    kind: 'input',
+                    items: [{ id: 'extra', question: '还有补充吗？', isOther: true }],
+                  }
+                : { id: 'q', message: '允许测试操作？', kind: 'approval' }
+            return
+          }
           if (args.key !== 'q' || args.allow) throw Error('must decline')
           run.status = 'stopped'
           run.question = null
@@ -103,7 +136,7 @@ async function shot(name) {
   writeFileSync(process.env.WF_SHOTS + '/' + name + '.png', Buffer.from(data, 'base64'))
 }
 const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', {
-  source: '(' + fixture.toString() + ')()',
+  source: '(' + fixture.toString() + ')();(' + installEvents.toString() + ')()',
 })
 try {
   await send('Emulation.setDeviceMetricsOverride', {
@@ -133,13 +166,40 @@ try {
   await until('document.querySelectorAll(".dispatch").length===3')
   await shot('launch')
   await click('dialog .primary')
-  await until('!!document.querySelector(".approval")')
+  await until('document.querySelectorAll(".approval fieldset").length===2')
+  assert.equal(await evaluate('document.querySelector(".approval .primary").disabled'), true)
+  await click('.approval [type=radio]')
+  await click('.approval [type=checkbox]')
+  await evaluate('document.querySelector(".approval textarea").focus()')
+  await send('Input.insertText', { text: '标签' })
+  await until('!document.querySelector(".approval .primary").disabled')
+  await shot('questions')
+  await click('.approval .primary')
+  await until('document.querySelectorAll(".approval fieldset").length===1')
+  assert.equal(await evaluate('document.querySelector(".approval textarea").value'), '')
+  assert.equal(await evaluate('document.querySelector(".approval .primary").disabled'), true)
+  await click('.approval .secondary')
+  await until('document.querySelector(".approval")?.textContent.includes("允许测试操作")')
+  assert.deepEqual(await evaluate('window.answers'), [
+    {
+      kind: 'submit',
+      answers: [
+        { id: 'mode', selected: ['增量更新'] },
+        { id: 'scope', selected: ['标题'], custom: '标签' },
+      ],
+    },
+    { kind: 'cancel' },
+  ])
   await shot('approval')
   await click('.approval .secondary')
   await until('!!document.querySelector(".status.stopped")')
   await click('.nav button:nth-child(4)')
-  await until('document.querySelectorAll(".clientrow").length===2')
-  await click('.clientrow')
+  await until('document.querySelectorAll(".clientrow[data-kind=task]").length===2')
+  await until('document.querySelectorAll(".clientrow[data-kind=run]").length===1')
+  await click('.clientrow[data-kind=run]')
+  await until('!!document.querySelector(".document .status.stopped")')
+  await click('.nav button:nth-child(4)')
+  await click('.clientrow[data-kind=task]')
   await until('!!document.querySelector(".milestone")')
   await click('.nav button:nth-child(5)')
   await send('Emulation.setDeviceMetricsOverride', {

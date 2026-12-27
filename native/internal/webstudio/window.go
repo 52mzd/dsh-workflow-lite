@@ -25,6 +25,7 @@ const appName = "SpecRune"
 type Window struct {
 	monitor    *monitorWindow
 	monitorDir string
+	tray       *desktop.Tray
 	ring       *ringReader
 	spring     *springScreen
 	splashOpen *core.Signal[bool]
@@ -98,7 +99,11 @@ func (w *Window) Root(cx *core.Scope) core.Node {
 	if err != nil {
 		return loadError(err)
 	}
-	w.monitorDir = filepath.Join(filepath.Dir(p.ui), "monitor")
+	if err := prepareWebViews(cx.Env().OS()); err == nil {
+		w.monitorDir = filepath.Join(filepath.Dir(p.ui), "monitor")
+	} else {
+		fmt.Fprintln(os.Stderr, "桌面监控无法启用透明 WebView2，使用原生绘制。", err)
+	}
 	w.prepareLauncher(cx)
 	// Give the editor a sibling scope. Installing its WebView policy on
 	// the root would also revoke the monitor's native click-through access.
@@ -108,6 +113,8 @@ func (w *Window) Root(cx *core.Scope) core.Node {
 			return loadError(err)
 		}
 		w.startLauncher(p)
+		// NewTray needs the native owner, outside the editor's LocalAccess.
+		cx.Run(func() { w.bindTray(cx) })
 		return w.shell(editor, v)
 	})
 	if core.App().Development {
@@ -152,7 +159,7 @@ func (w *Window) mount(cx *core.Scope, p paths) (core.WebView, error) {
 	}
 	desktop.OnQuitRequest(cx, w.onQuit)
 	return core.WebView{
-		Ref: &w.view, Source: core.WebSrc(web.StartPage), Style: core.Style{FlexGrow: 1},
+		Ref: &w.view, Source: core.WebSrc(web.StartPage), StyleFunc: func() core.Style { return editorStyle(cx) },
 		MessageOrigins: []string{web.Origin},
 		Subresources:   &core.WebSubresources{Schemes: []string{"workflow", "data", "blob"}},
 		OnMessage:      w.receive, OnError: func(err error) {

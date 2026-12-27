@@ -2,6 +2,8 @@
   --accent: var(--ribbon);
   height: 100%;
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 52%, transparent) transparent;
   container-type: inline-size;
   background: var(--bg);
   user-select: none;
@@ -439,13 +441,26 @@
     max-width: 59%;
   }
 }
-@media (prefers-contrast: more) {
+@media (prefers-contrast: more), (forced-colors: active) {
   .home .scene:before {
     background: none;
   }
   .quick button,
-  .actions button {
+  .actions button,
+  .scene .ring {
     outline: 1px solid var(--ink);
+  }
+}
+@media (forced-colors: active) {
+  .filters button[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .home button:enabled:hover {
+    outline: 1px solid ButtonText;
+  }
+  .home button:enabled:focus-visible {
+    outline: 2px dashed Highlight;
   }
 }
 @media (prefers-reduced-motion: reduce) {
