@@ -73,6 +73,8 @@ async function imports(root) {
   const shared = new Set()
   const packages = new Set()
   const queue = new Set(['desktop/src/main.tsx'])
+  const goEntry = 'desktop/src/workflow/GoStudio.tsx'
+  if (existsSync(join(root, goEntry))) queue.add(goEntry)
   const tsOptions = { moduleResolution: ts.ModuleResolutionKind.Bundler }
   for (const file of queue) {
     const path = join(root, file)

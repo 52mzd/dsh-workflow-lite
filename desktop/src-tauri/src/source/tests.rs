@@ -27,6 +27,22 @@ fn point(root: &Path, key: &str, task: &str) {
 }
 
 #[test]
+fn task_start_checks_match_the_cli_before_running_a_client() {
+    let mut task = Task {
+        raw: json!({"decompose_reason":"  "}),
+        ..Task::default()
+    };
+    assert!(task.check_start().is_err());
+    task.children.push("part".into());
+    assert!(task.check_start().is_ok());
+    task.children.clear();
+    task.raw = json!({"decompose_reason":"单一交付物"});
+    assert!(task.check_start().is_ok());
+    task.archived = true;
+    assert!(task.check_start().is_err());
+}
+
+#[test]
 fn metadata_is_derived_and_only_detail_loads_text() {
     let dir = repo();
     let root = dir.path();
@@ -88,6 +104,22 @@ fn shared_task_monitors_both_hosts_with_legacy_fallback() {
     assert_eq!(refs[1].session, "session-123");
     assert_eq!(refs[2].session, "session-abc");
     assert_eq!(refs[2].task_ref, "tasks/current");
+    assert_eq!(
+        current_task(root, "dsh", "session-123").as_deref(),
+        Some("current")
+    );
+    assert_eq!(
+        current_task(root, "dsh", "session-abc").as_deref(),
+        Some("current")
+    );
+    assert_eq!(
+        current_task(root, "codex", "xyz").as_deref(),
+        Some("current")
+    );
+    assert!(current_task(root, "dsh", "session-cleared").is_none());
+    assert!(require_binding(root, "codex", "xyz", None).is_err());
+    point(root, "dsh_abc", "./tasks/archive/2026-09/current");
+    assert!(current_task(root, "dsh", "session-abc").is_none());
     assert_eq!(
         bindings::context_key("dsh", "session-a ! b").unwrap(),
         "dsh_a_b"

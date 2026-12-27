@@ -18,6 +18,7 @@ pub struct Preferences {
 
 pub struct Store {
     pub data: PathBuf,
+    locks: PathBuf,
     prefs: Mutex<Preferences>,
 }
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
@@ -31,8 +32,17 @@ pub fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 impl Store {
+    #[cfg(any(feature = "tauri-shell", test))]
     pub fn open(data: PathBuf) -> Result<Self, String> {
+        Self::with_locks(data.clone(), data)
+    }
+    // The two desktop shells keep separate preferences and libraries. They
+    // still need one writer lock per workspace, even across processes.
+    pub fn with_locks(data: PathBuf, locks: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&data).map_err(err)?;
+        if locks != data {
+            fs::create_dir_all(&locks).map_err(err)?;
+        }
         let path = data.join("preferences.json");
         let prefs = if path.exists() {
             serde_json::from_reader(File::open(path).map_err(err)?).map_err(err)?
@@ -41,11 +51,23 @@ impl Store {
         };
         Ok(Self {
             data,
+            locks,
             prefs: Mutex::new(prefs),
         })
     }
+    // Keep disconnected volumes in preferences so their projects return when
+    // remounted, but never make a missing project the initial editor root.
+    fn available(path: &Path) -> bool {
+        path.is_dir() && dunce::canonicalize(path).is_ok_and(|resolved| resolved == path)
+    }
+    pub fn workspaces(&self) -> Vec<PathBuf> {
+        let mut recent = self.prefs.lock().unwrap().recent.clone();
+        recent.retain(|path| Self::available(path));
+        recent
+    }
     pub fn settings(&self) -> Preferences {
         let mut prefs = self.prefs.lock().unwrap().clone();
+        prefs.recent.retain(|path| Self::available(path));
         for tool in tools::TOOLS {
             let choice = tools::locate(tool, prefs.tools.get(tool));
             if let Some(found) = choice {
@@ -80,10 +102,7 @@ impl Store {
         Ok(root)
     }
     pub fn trusted(&self, path: &Path) -> Result<PathBuf, String> {
-        if !self.prefs.lock().unwrap().recent.contains(&path.to_owned())
-            || !path.is_dir()
-            || dunce::canonicalize(path).map_err(err)? != path
-        {
+        if !self.prefs.lock().unwrap().recent.contains(&path.to_owned()) || !Self::available(path) {
             return Err("工作区不可用，请重新选择文件夹".into());
         }
         Ok(path.to_owned())
@@ -98,7 +117,7 @@ impl Store {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(self.data.join(format!("{hash:016x}.lock")))
+            .open(self.locks.join(format!("{hash:016x}.lock")))
             .map_err(err)?;
         file.try_lock()
             .map_err(|_| "此工作区已有运行中的操作，请等它结束或先停止。".to_string())?;
@@ -109,6 +128,19 @@ impl Store {
 mod tests {
     use super::*;
     #[test]
+    fn unavailable_project_is_skipped_until_it_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("data")).unwrap();
+        let online = store.allow(dir.path()).unwrap();
+        let path = dir.path().join("external");
+        fs::create_dir(&path).unwrap();
+        let external = store.allow(&path).unwrap();
+        fs::remove_dir(&path).unwrap();
+        assert_eq!(store.settings().recent, vec![online.clone()]);
+        fs::create_dir(&path).unwrap();
+        assert_eq!(store.workspaces(), vec![external, online]);
+    }
+    #[test]
     fn trust_only_chosen_root_and_release_lock_on_drop() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(folder.path().join("data")).unwrap();
@@ -116,7 +148,11 @@ mod tests {
         let dir = store.allow(folder.path()).unwrap();
         let first = store.writer(&dir).unwrap();
         assert!(store.writer(&dir).is_err());
+        let other = Store::with_locks(folder.path().join("other"), store.data.clone()).unwrap();
+        assert!(other.trusted(&dir).is_err());
+        assert!(other.writer(&dir).is_err());
         drop(first);
+        assert!(other.writer(&dir).is_ok());
         assert!(store.writer(&dir).is_ok());
         assert!(store.trusted(&dir.join("data")).is_err());
         assert!(Store::open(store.data).unwrap().trusted(&dir).is_ok());

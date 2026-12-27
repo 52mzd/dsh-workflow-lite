@@ -114,7 +114,12 @@ impl<'a> Rpc<'a> {
         let id = self.request(method, params)?;
         let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
         loop {
-            let frame = self.next(Some(deadline))?;
+            if Instant::now() >= deadline {
+                return Err("客户端启动超时".into());
+            }
+            let Some(frame) = self.poll()? else {
+                continue;
+            };
             if frame.get("method").is_some() {
                 if let Some(server_id) = frame.get("id") {
                     self.unsupported(server_id)?;
@@ -132,29 +137,25 @@ impl<'a> Rpc<'a> {
         self.send(json!({"id":id,"error":{"code":-32601,"message":"Method not supported"}}))
     }
 
-    pub fn next(&mut self, deadline: Option<Instant>) -> Result<Value, String> {
-        loop {
-            if self.cancel.load(Ordering::Acquire) {
-                return Err("已取消".into());
-            }
-            if deadline.is_some_and(|end| Instant::now() >= end) {
-                return Err("客户端启动超时".into());
-            }
-            let bytes = match self.frames.recv_timeout(Duration::from_millis(100)) {
-                Ok(frame) => frame?,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => return Err("客户端已退出".into()),
-            };
-            let Ok(frame) = serde_json::from_slice::<Value>(&bytes) else {
-                continue;
-            };
-            if !frame["error"].is_null() && frame.get("method").is_none() {
-                return Err(short(
-                    field(&frame["error"], "message").unwrap_or("客户端调用失败"),
-                ));
-            }
-            return Ok(frame);
+    // Yield regularly so the same worker can handle answers and server withdrawals.
+    pub fn poll(&mut self) -> Result<Option<Value>, String> {
+        if self.cancel.load(Ordering::Acquire) {
+            return Err("已取消".into());
         }
+        let bytes = match self.frames.recv_timeout(Duration::from_millis(100)) {
+            Ok(frame) => frame?,
+            Err(RecvTimeoutError::Timeout) => return Ok(None),
+            Err(RecvTimeoutError::Disconnected) => return Err("客户端已退出".into()),
+        };
+        let Ok(frame) = serde_json::from_slice::<Value>(&bytes) else {
+            return Ok(None);
+        };
+        if !frame["error"].is_null() && frame.get("method").is_none() {
+            return Err(short(
+                field(&frame["error"], "message").unwrap_or("客户端调用失败"),
+            ));
+        }
+        Ok(Some(frame))
     }
 }
 

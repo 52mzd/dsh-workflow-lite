@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
+pub(crate) use bindings::{current_task, require_binding};
 pub use cli::{add_context, bind, context, create, explain};
 use project::Project;
 
@@ -47,6 +48,24 @@ pub struct Task {
     // Only detail loads documents. The task list can contain years of history.
     pub prd: String,
     pub workflow: String,
+}
+
+impl Task {
+    // Mirror the CLI's task-start precondition before a model turn is launched.
+    // The CLI still performs its own validation when binding the real session.
+    pub fn check_start(&self) -> Result<(), String> {
+        if self.stale || self.archived || self.status == "completed" {
+            return Err("任务已失效、归档或完成，请刷新".into());
+        }
+        if self.children.is_empty()
+            && self.raw["decompose_reason"]
+                .as_str()
+                .is_none_or(|reason| reason.trim().is_empty())
+        {
+            return Err("请先在「SpecRune 任务」中拆分任务或填写不拆分理由。".into());
+        }
+        Ok(())
+    }
 }
 
 pub fn scan(root: &Path) -> Result<Vec<Task>, String> {

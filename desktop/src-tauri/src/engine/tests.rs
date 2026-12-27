@@ -3,7 +3,7 @@ use super::*;
 use std::fs;
 use tempfile::TempDir;
 
-fn fixture(host: &str, prompt: &str) -> (TempDir, Request) {
+pub(crate) fn fixture(host: &str, prompt: &str) -> (TempDir, Request) {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_path_buf();
     let script = cwd.join("client.cjs");
@@ -54,7 +54,7 @@ fn streams_only_selected_turn_and_answers_approvals_once() {
         )
         .unwrap();
         assert!(
-            matches!(events.as_slice(),[Event::Session(id), Event::Text(text)] if id == "original" && text == "hello")
+            matches!(events.as_slice(),[Event::Session(id), Event::Accepted, Event::Text(text)] if id == "original" && text == "hello")
         );
         assert_eq!(approvals.len(), 1);
         assert!(approvals[0].contains(if host == "codex" {
@@ -131,6 +131,7 @@ fn stream_chunks_preserve_utf8_and_late_approval_is_rejected() {
             true
         },
         cancel: &cancel,
+        pending: None,
     };
     let long = "测".repeat(5462);
     ui.text(&long).unwrap();

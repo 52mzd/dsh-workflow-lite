@@ -25,14 +25,26 @@ const checksums = {
   'win-x64.zip': '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc',
 }
 
-export function installNode(cache, target, bin, resources) {
+export function nodeArchive(target) {
   const [os, arch] = target.split('_')
   const platform = { macos: 'darwin', windows: 'win', linux: 'linux' }[os]
   const zip = os === 'windows'
   const variant = platform + '-' + arch
   const suffix = Object.keys(checksums).find((s) => s.startsWith(variant + '.'))
   if (!suffix) throw Error('不支持的 Node 目标 ' + target)
-  const file = 'node-' + version + '-' + suffix
+  const dir = 'node-' + version + '-' + variant
+  // Archive members use forward slashes even when tar runs on Windows.
+  return {
+    file: 'node-' + version + '-' + suffix,
+    checksum: checksums[suffix],
+    exe: dir + (zip ? '/node.exe' : '/bin/node'),
+    license: dir + '/LICENSE',
+    zip,
+  }
+}
+
+export function installNode(cache, target, bin, resources) {
+  const { file, checksum, exe, license, zip } = nodeArchive(target)
   mkdirSync(cache, { recursive: true })
   const source = join(cache, file)
   const temp = mkdtempSync(join(cache, 'extract-'))
@@ -57,13 +69,10 @@ export function installNode(cache, target, bin, resources) {
     if (
       createHash('sha256')
         .update(readFileSync(local ? source : download))
-        .digest('hex') !== checksums[suffix]
+        .digest('hex') !== checksum
     )
       throw Error('Node 发行包校验失败 ' + file)
     if (!local) renameSync(download, source)
-    const dir = 'node-' + version + '-' + variant
-    const exe = join(dir, zip ? 'node.exe' : 'bin/node')
-    const license = join(dir, 'LICENSE')
     if (zip && process.platform === 'linux')
       execFileSync('unzip', ['-q', source, exe, license, '-d', temp])
     else execFileSync('tar', ['-xf', source, '-C', temp, exe, license])

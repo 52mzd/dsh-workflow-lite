@@ -245,6 +245,58 @@ fn exercise() {
         let loaded = call("run/load", json!({"id":id}));
         let session = actual.outputs[0].session.as_deref().unwrap();
         assert_eq!(loaded["summary"]["session"], session);
-        assert_ne!(loaded["state"]["status"], "done");
+        assert_eq!(loaded["state"]["status"], "waiting");
+        assert_eq!(actual.instance_status.as_deref(), Some("waiting"));
+        assert!(loaded["state"]["log"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["event"] == "start"));
     }
+    // Fire from the upstream trigger service. With no explicit client, the
+    // desktop selection and its actual model and provider must be honored.
+    studio
+        .configure(ClientDefaults {
+            host: "dsh".into(),
+            dsh: "mock-model".into(),
+            provider: "mock".into(),
+            codex: "offline-model".into(),
+        })
+        .unwrap();
+    let mut doc = call("graph/load", json!({"name":"Studio"}));
+    doc["document"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id":"fire","type":"wfTrigger",
+            "data":{"workspace":root,"source":{"kind":"http"},"launch":{}}
+        }));
+    call(
+        "graph/save",
+        json!({"name":"Studio","baseHash":doc["hash"],"document":doc["document"]}),
+    );
+    let revision = jobs.revision();
+    let fired = call(
+        "trigger/fire",
+        json!({"workflow":"Studio","node":"fire","info":"run local fixture"}),
+    );
+    assert_eq!(fired["outcome"], "sent", "{fired}");
+    let start = Instant::now();
+    while jobs.revision() == revision {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "trigger dispatch timed out"
+        );
+        thread::sleep(Duration::from_millis(40));
+    }
+    let results = super::history(&store, &root).unwrap();
+    let actual = results
+        .iter()
+        .find(|r| r.plan.instance.as_deref() == fired["instance"].as_str())
+        .unwrap();
+    assert_eq!(actual.status, "finished", "{:?}", actual.error);
+    assert_eq!(actual.plan.stages[0].host, "dsh");
+    assert_eq!(actual.plan.stages[0].model.as_deref(), Some("mock-model"));
+    let view = call("run/load", json!({"id":fired["instance"]}));
+    assert_eq!(view["state"]["status"], "waiting");
 }

@@ -2,8 +2,10 @@
 //! tool succeeding decides a SpecRune task's status. That belongs to SpecRune.
 mod codex;
 mod dsh;
+mod questions;
 mod stdio;
 
+pub use questions::{InputQuestion, InputReply, QUESTION_TIMEOUT};
 use serde_json::Value;
 use std::{
     path::PathBuf,
@@ -27,9 +29,14 @@ pub struct Request {
 #[derive(Debug)]
 pub enum Event {
     Session(String),
+    /// The CLI has accepted the prompt. Binding alone precedes submission.
+    Accepted,
     /// Text fragments in delivery order. Never includes reasoning or tool payloads.
     Text(String),
     Activity(String),
+    Input(Vec<InputQuestion>, std::sync::mpsc::Sender<InputReply>),
+    InputClosed(&'static str),
+    InputWarning(&'static str),
 }
 
 /// Blocking call for a worker thread. Session is emitted synchronously before
@@ -51,8 +58,9 @@ pub fn run(
         emit: &mut emit,
         approve: &mut approve,
         cancel: &cancel,
+        pending: None,
     };
-    match req.host.as_str() {
+    let result = match req.host.as_str() {
         "codex" => codex::run(
             &req,
             &mut Rpc::open(&req, &["app-server", "--listen", "stdio://"], &cancel)?,
@@ -64,16 +72,23 @@ pub fn run(
             &mut ui,
         ),
         _ => Err("不支持此客户端".into()),
-    }
+    };
+    ui.close_input("客户端已结束提问")?;
+    result
 }
 
 struct Ui<'a> {
     emit: &'a mut dyn FnMut(Event) -> Result<(), String>,
     approve: &'a mut dyn FnMut(String) -> bool,
     cancel: &'a AtomicBool,
+    pending: Option<questions::Pending>,
 }
 
 impl Ui<'_> {
+    fn accepted(&mut self) -> Result<(), String> {
+        (self.emit)(Event::Accepted)
+    }
+
     fn bind(&mut self, session: &str) -> Result<(), String> {
         (self.emit)(Event::Session(session.into()))?;
         if self.cancel.load(Ordering::Acquire) {
@@ -107,8 +122,16 @@ impl Ui<'_> {
         (self.emit)(Event::Activity(short(text)))
     }
 
+    fn input_warning(&mut self, reason: &'static str) -> Result<(), String> {
+        (self.emit)(Event::InputWarning(reason))
+    }
+
     // Do not approve truncated commands or accept a decision after cancellation.
     fn confirm(&mut self, message: String) -> bool {
+        if self.pending.is_some() {
+            let _ = self.input_warning("已拒绝同时到达的审批请求，请先处理当前问题");
+            return false;
+        }
         message.len() <= 16_384
             && !self.cancel.load(Ordering::Acquire)
             && (self.approve)(message)
@@ -154,4 +177,4 @@ fn short(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

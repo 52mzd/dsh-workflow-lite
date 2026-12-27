@@ -8,6 +8,7 @@ pub(super) fn run(req: &Request, rpc: &mut Rpc<'_>, ui: &mut Ui<'_>) -> Result<(
         "initialize",
         json!({
             "cwd": req.cwd, "approvalRequests":true,
+            "capabilities":{"userQuestions":true},
             "provider":req.provider.as_deref().unwrap_or("deepseek-official"),
             "model":req.model.as_deref().unwrap_or("deepseek-flash"),
         }),
@@ -39,14 +40,18 @@ pub(super) fn run(req: &Request, rpc: &mut Rpc<'_>, ui: &mut Ui<'_>) -> Result<(
     let mut waiting = None;
     let mut turn = Turn::default();
     loop {
-        let frame = rpc.next(None)?;
+        let frame = ui.next(rpc)?;
         let params = &frame["params"];
         match field(&frame, "method") {
             Some(method) if frame.get("id").is_some() => {
                 let result = match method {
                     "approval/request" => turn.approval(&id, params, ui),
-                    "user-question/ask" => json!({"cancelled":true}),
+                    "user-question/ask" => {
+                        ui.input(rpc, &frame, params["sessionId"] == id)?;
+                        continue;
+                    }
                     _ => {
+                        ui.input_warning("已拒绝桌面端不支持的 DSH 请求")?;
                         rpc.unsupported(&frame["id"])?;
                         continue;
                     }
@@ -63,6 +68,7 @@ pub(super) fn run(req: &Request, rpc: &mut Rpc<'_>, ui: &mut Ui<'_>) -> Result<(
                 if field(&frame["result"], "messageId").is_none() {
                     return Err("DSH 未确认接收任务".into());
                 }
+                ui.accepted()?;
                 // A prompt response is only a queue receipt. Drain all events
                 // committed by the root and its managed children before returning.
                 waiting = Some(rpc.request("session/wait", json!({"sessionId":id}))?);

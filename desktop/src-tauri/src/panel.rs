@@ -1,4 +1,5 @@
 //! Permissions and lifetime of project operations in the SpecRune panel.
+use crate::commands::Dialogs;
 use crate::{
     storage::{err, Store},
     transport::{Reply, Transport},
@@ -11,8 +12,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{AppHandle, Manager, State, Url};
-use tauri_plugin_dialog::DialogExt;
+use url::Url;
 
 #[derive(Default)]
 pub struct Panel {
@@ -298,76 +298,38 @@ fn confirmation(url: &Url) -> Option<(String, String)> {
     Some((title.into(), detail))
 }
 
-#[tauri::command]
-pub async fn panel_request(
-    app: AppHandle,
-    data: State<'_, Arc<Store>>,
-    panel: State<'_, Arc<Panel>>,
-    method: String,
-    path: String,
-    active: PathBuf,
-) -> Result<Value, String> {
-    let entry = app
-        .path()
-        .resource_dir()
-        .map_err(err)?
-        .join("panel/host.mjs");
-    #[cfg(debug_assertions)]
-    let entry = if entry.is_file() {
-        entry
-    } else {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../panel/host.mjs")
-    };
-    if !entry.is_file() {
-        return Err("安装包缺少项目面板，请重新构建应用。".into());
-    }
-    let state = panel.inner().clone();
-    let store = data.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+impl Panel {
+    pub fn request(
+        self: &Arc<Self>,
+        ui: &dyn Dialogs,
+        store: &Arc<Store>,
+        entry: &Path,
+        method: &str,
+        path: &str,
+        active: &Path,
+    ) -> Result<Value, String> {
+        if !entry.is_file() {
+            return Err("安装包缺少项目面板，请重新构建应用。".into());
+        }
         if method == "POST" {
-            let url = parse(&method, &path)?;
+            let url = parse(method, path)?;
             if let Some((title, text)) = confirmation(&url) {
-                let confirmed = app
-                    .dialog()
-                    .message(text)
-                    .title(title)
-                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
-                        "继续".into(),
-                        "取消".into(),
-                    ))
-                    .blocking_show();
-                if !confirmed {
+                if !ui.confirm(&title, &text, "继续", "取消")? {
                     return Err("操作已取消".into());
                 }
             }
         }
-        state.handle(&store, &entry, &method, &path, &active)
-    })
-    .await
-    .map_err(err)?
-}
+        self.handle(store, entry, method, path, active)
+    }
 
-#[tauri::command]
-pub async fn panel_folder(
-    app: AppHandle,
-    panel: State<'_, Arc<Panel>>,
-) -> Result<Option<PathBuf>, String> {
-    let panel = panel.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let Some(p) = app
-            .dialog()
-            .file()
-            .set_title("选择项目或父目录")
-            .blocking_pick_folder()
-        else {
+    pub fn folder(&self, ui: &dyn Dialogs) -> Result<Option<PathBuf>, String> {
+        let Some(p) = ui.folder("选择项目或父目录")? else {
             return Ok(None);
         };
-        let path = dunce::canonicalize(p.into_path().map_err(err)?).map_err(err)?;
-        panel.grants.lock().unwrap().insert(path.clone());
+        let path = dunce::canonicalize(p).map_err(err)?;
+        self.grants.lock().unwrap().insert(path.clone());
         Ok(Some(path))
-    })
-    .await
-    .map_err(err)?
+    }
 }
 
 #[cfg(test)]

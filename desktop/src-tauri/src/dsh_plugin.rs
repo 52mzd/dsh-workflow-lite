@@ -11,11 +11,9 @@ use std::{
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
-use tauri::State;
 
 const PACKAGE: &str = "specrune-dsh-host";
 const MAX_MANIFEST: u64 = 1024 * 1024;
@@ -210,33 +208,16 @@ fn apply(
     Ok(after)
 }
 
-#[tauri::command]
-pub async fn dsh_plugin_status(
-    data: State<'_, Arc<Store>>,
-    profile: String,
-) -> Result<DshPluginStatus, String> {
-    let available = data.program("dsh").is_ok();
-    tauri::async_runtime::spawn_blocking(move || inspect(&home()?, &profile, available))
-        .await
-        .map_err(err)?
+pub fn status(store: &Store, profile: &str) -> Result<DshPluginStatus, String> {
+    inspect(&home()?, profile, store.program("dsh").is_ok())
 }
 
-#[tauri::command]
-pub async fn dsh_plugin_apply(
-    data: State<'_, Arc<Store>>,
-    profile: String,
-    install: bool,
-) -> Result<DshPluginStatus, String> {
-    let program = data.program("dsh")?;
-    let store = data.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        validate(&profile)?;
-        let root = home()?;
-        let _guard = store.writer(&root.join("profiles").join(&profile))?;
-        apply(&program, &root, &store.data, &profile, install)
-    })
-    .await
-    .map_err(err)?
+pub fn change(store: &Store, profile: &str, install: bool) -> Result<DshPluginStatus, String> {
+    let program = store.program("dsh")?;
+    validate(profile)?;
+    let root = home()?;
+    let _guard = store.writer(&root.join("profiles").join(profile))?;
+    apply(&program, &root, &store.data, profile, install)
 }
 
 #[cfg(test)]

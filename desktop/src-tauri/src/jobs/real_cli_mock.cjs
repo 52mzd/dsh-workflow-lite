@@ -77,7 +77,12 @@ async function main() {
     requests.push({
       path: req.url,
       task: text.includes('Offline handoff fixture'),
-      ...(text.includes('studio-check-A') && {graph: text.includes('studio-check-B') && !text.includes('只执行第 1 步') && text.includes('state.yaml')}),
+      ...(text.includes('studio-check-A') && {
+        graph:
+          text.includes('studio-check-B') &&
+          !text.includes('只执行第 1 步') &&
+          text.includes('state.yaml'),
+      }),
       handoff: text.includes('draft-from-dsh'),
     })
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
@@ -132,8 +137,9 @@ enabled = false
     assert.deepEqual(requests, [
       { path: '/v1/chat/completions', task: true, handoff: false },
       { path: '/v1/responses', task: true, handoff: true },
-      { path: '/v1/chat/completions', task: false, handoff: false, graph:true },
-      { path: '/v1/responses', task: false, handoff: false, graph:true },
+      { path: '/v1/chat/completions', task: false, handoff: false, graph: true },
+      { path: '/v1/responses', task: false, handoff: false, graph: true },
+      { path: '/v1/chat/completions', task: false, handoff: false, graph: true },
     ])
   } finally {
     server.closeAllConnections()

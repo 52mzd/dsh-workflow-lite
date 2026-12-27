@@ -46,7 +46,7 @@ pub(super) fn run(req: &Request, rpc: &mut Rpc<'_>, ui: &mut Ui<'_>) -> Result<(
     )?;
     let mut turn = Turn::default();
     loop {
-        let frame = match rpc.next(None) {
+        let frame = match ui.next(rpc) {
             Err(e) if ui.cancel.load(Ordering::Acquire) => {
                 if let Some(active) = &turn.id {
                     let _ = rpc.request("turn/interrupt", json!({"threadId":id,"turnId":active}));
@@ -67,9 +67,22 @@ pub(super) fn run(req: &Request, rpc: &mut Rpc<'_>, ui: &mut Ui<'_>) -> Result<(
                             ui,
                         )
                     }
-                    "item/permissions/requestApproval" => json!({"permissions":{},"scope":"turn"}),
-                    "mcpServer/elicitation/request" => json!({"action":"decline","content":null}),
+                    "item/tool/requestUserInput" => {
+                        let current = params["threadId"] == id
+                            && turn.id.as_ref().is_some_and(|t| params["turnId"] == *t);
+                        ui.input(rpc, &frame, current)?;
+                        continue;
+                    }
+                    "item/permissions/requestApproval" => {
+                        ui.input_warning("已拒绝 Codex 额外权限请求，桌面端不支持授予额外权限")?;
+                        json!({"permissions":{},"scope":"turn"})
+                    }
+                    "mcpServer/elicitation/request" => {
+                        ui.input_warning("已拒绝 MCP 信息请求，桌面端不支持外部表单或网址")?;
+                        json!({"action":"decline","content":null})
+                    }
                     _ => {
+                        ui.input_warning("已拒绝桌面端不支持的 Codex 请求")?;
                         rpc.unsupported(&frame["id"])?;
                         continue;
                     }
@@ -84,6 +97,7 @@ pub(super) fn run(req: &Request, rpc: &mut Rpc<'_>, ui: &mut Ui<'_>) -> Result<(
             None if frame["id"] == sent => {
                 let active = field(&frame["result"]["turn"], "id").ok_or("Codex 未返回执行标识")?;
                 turn.start(active)?;
+                ui.accepted()?;
             }
             _ => {}
         }

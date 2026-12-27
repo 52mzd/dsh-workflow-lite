@@ -1,26 +1,19 @@
 // Bundle the current platform's official Node distribution as a private Tauri
 // sidecar. A source checkout can build/test the Rust crate without this binary.
 import { spawnSync, execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
+import { copyFileSync, mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { nodeRuntime } from './node-runtime.mjs'
 const dir = fileURLToPath(new URL('../', import.meta.url))
 const args = process.argv.slice(2)
 if (args[0] === 'build') {
-  const exe = realpathSync(process.execPath),
-    bin = dirname(exe)
+  const { exe, license } = nodeRuntime()
   const host = execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
     .match(/^host: (.+)$/m)?.[1]
     ?.trim()
   if (!host || Number(process.versions.node.split('.')[0]) < 24)
     throw Error('请使用 Node 24+ 和当前平台的 Rust stable 构建。')
-  const license = [
-    resolve(bin, 'LICENSE'),
-    resolve(bin, '../LICENSE'),
-    resolve(bin, '../LICENSE.txt'),
-    resolve(bin, 'LICENSE.txt'),
-  ].find(existsSync)
-  if (!license) throw Error('请使用附带 LICENSE 的官方 Node.js 发行包构建桌面应用。')
   const output = resolve(dir, 'src-tauri/binaries')
   mkdirSync(output, { recursive: true })
   mkdirSync(resolve(dir, 'runtime'), { recursive: true })
