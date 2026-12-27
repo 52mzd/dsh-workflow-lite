@@ -153,6 +153,7 @@ test('only an isolated, unambiguous disabled entry is inactive without an owner'
   fixture(({ get, config, root }) => {
     for (const entry of [
       disabled,
+      disabled.replace('specrune@specrune', 'specrune@workflow-lite-local'),
       "[ plugins . 'specrune@specrune' ] # old\r\n# disabled\r\n enabled=false # keep\r\n",
     ]) {
       const original =
@@ -464,6 +465,11 @@ function checkMarketplace(source) {
   const market = JSON.parse(readFileSync(join(source, '.agents/plugins/marketplace.json')))
   assert.equal(market.name, 'specrune')
   assert.equal(market.interface.displayName, 'SpecRune')
+  const manifest = JSON.parse(
+    readFileSync(join(source, 'plugins/specrune/.codex-plugin/plugin.json')),
+  )
+  assert.equal(manifest.interface.displayName, 'SpecRune')
+  assert.equal(JSON.parse(readFileSync(join(source, '.specrune.json'))).id, 'specrune@specrune')
 }
 
 function checkIcon(dir) {
@@ -648,6 +654,54 @@ function previousMarket({ root, source, cache, config }, goal, samePayload = fal
   )
   return { oldSource, oldCache }
 }
+
+function migrate(ctx, codex) {
+  const { get, config, source, cache, script } = ctx
+  if (!codex) write(script, shim)
+  const plugin = () => get(codex ? { codex } : {})
+  write(config, userConfig)
+  plugin().install()
+  const { oldSource, oldCache } = previousMarket(ctx)
+  const hooks = readFileSync(join(oldCache, plugin().pluginVersion, 'hooks/hooks.json'))
+  assert.equal(plugin().installed, true)
+  assert.equal(plugin().incomplete, true)
+  plugin().install()
+  assert.equal(plugin().incomplete, false)
+  assert.equal(plugin().installed, true)
+  assert.equal(existsSync(oldSource), false)
+  assert.equal(existsSync(oldCache), false)
+  assert.deepEqual(readFileSync(join(cache, 'hooks/hooks.json')), hooks)
+  checkMarketplace(source)
+  const text = readFileSync(config, 'utf8')
+  assert.ok(text.includes(userConfig.trim()))
+  assert.match(text, /\[plugins\."specrune@specrune"\]\s*enabled = true/)
+  assert.doesNotMatch(text, /workflow-lite-local|trusted_hash/)
+  plugin().install()
+  assert.equal(readFileSync(config, 'utf8'), text)
+}
+
+test('repair migrates the owned legacy plugin once without changing its hooks', () =>
+  fixture((ctx) => migrate(ctx)))
+
+test('migration failure restores the legacy registration, cache and source', () =>
+  fixture((ctx) => {
+    const { script, get, root, source, cache, config } = ctx
+    write(script, shim)
+    write(config, userConfig)
+    get().install()
+    const { oldSource, oldCache } = previousMarket(ctx)
+    const before = readFileSync(config, 'utf8')
+    const version = get().pluginVersion
+    write(join(root, 'fail-add'), '')
+    assert.throws(() => get().install(), /操作失败/)
+    assert.equal(existsSync(source), false)
+    assert.equal(existsSync(cache), false)
+    assert.equal(readFileSync(config, 'utf8'), before)
+    assert.equal(get().installed, true)
+    assert.equal(get().incomplete, true)
+    for (const path of [join(oldSource, 'plugins/specrune'), join(oldCache, version)])
+      assert.deepEqual(JSON.parse(readFileSync(join(path, 'hooks/hooks.json'))), ctx.hooks)
+  }))
 
 function goalLifecycle(ctx, codex) {
   const { get, config, script, source, cache } = ctx
@@ -1030,6 +1084,12 @@ test(
   'real Codex CLI discovers an isolated local market and supports repair',
   { skip: !real, timeout: 30_000 },
   () => fixture((ctx) => lifecycle(ctx, real)),
+)
+
+test(
+  'real Codex CLI migrates a same-version legacy market in an isolated home',
+  { skip: !real, timeout: 30_000 },
+  () => fixture((ctx) => migrate(ctx, real)),
 )
 
 test(
