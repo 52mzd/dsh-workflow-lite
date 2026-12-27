@@ -4,10 +4,12 @@ import { build } from 'esbuild'
 import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildCodex } from './specrune-codex.mjs'
 const dir = fileURLToPath(new URL('../', import.meta.url))
 const root = resolve(dir, '..'),
   runtime = resolve(dir, 'runtime')
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json')))
+await buildCodex()
 mkdirSync(runtime, { recursive: true })
 const dependencies = ['yaml', 'fflate', 'pathe', 'elkjs', '@xyflow/react']
 const result = await build({

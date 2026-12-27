@@ -12,6 +12,7 @@
     "tauri": "node scripts/tauri.mjs",
     "upstream": "node scripts/upstream.mjs",
     "specrune": "node scripts/specrune.mjs",
+    "specrune:codex": "node scripts/specrune-codex.mjs",
     "build:host": "node scripts/build-host.mjs",
     "typecheck:host": "tsc --noEmit -p tsconfig.host.json",
     "package:go-studio": "node scripts/package-go-studio.mjs",

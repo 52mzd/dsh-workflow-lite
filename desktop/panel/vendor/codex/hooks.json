@@ -1,0 +1,39 @@
+{
+  "description": "SpecRune session context and task workflow for Codex",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "specrune codex-hook",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "specrune codex-hook",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "^specrune_(implement|check|research)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "specrune codex-hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

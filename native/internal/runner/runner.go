@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 )
 
 type Request struct {
@@ -117,6 +119,9 @@ func CheckWorkspace(path string) error {
 // Start takes a snapshot and persists it before any process starts. notify
 // runs serially off the UI thread and receives independent, immutable snapshots.
 func Start(req Request, notify func(Run)) (*Job, error) {
+	if !client.Lookup(req.Engine).Workflow {
+		return nil, errors.New("此客户端不支持独立工作流执行。")
+	}
 	if !Available() {
 		return nil, ErrUnavailable
 	}
@@ -164,7 +169,7 @@ func Start(req Request, notify func(Run)) (*Job, error) {
 	if err := ValidateModel(req.Engine, req.Model); err != nil {
 		return nil, err
 	}
-	exe, err := Resolve(req.Engine, req.Executable)
+	exe, err := ResolveForWorkspace(req.Engine, req.Executable, req.Workspace)
 	if err != nil {
 		return nil, err
 	}

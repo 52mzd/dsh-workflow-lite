@@ -88,7 +88,8 @@ func (r *turnRPC) reply(f frame, a Reply) error {
 
 // While the user is deciding, continue observing cancellation and expiration.
 // Defer ordinary notifications to preserve callback order, with a fixed bound
-// on memory. Concurrent server requests are denied independently.
+// on memory even across several queued approvals. ACP and Pi can issue
+// concurrent tool requests, which are answered individually in order.
 func (r *turnRPC) ask(f frame, q Question) (Reply, bool, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, 15*time.Minute)
 	done := make(chan struct{})
@@ -102,7 +103,6 @@ func (r *turnRPC) ask(f frame, q Question) (Reply, bool, error) {
 		cancel()
 		<-done
 	}()
-	queued := 0
 	submitted := false
 	ready := done
 	for {
@@ -120,7 +120,7 @@ func (r *turnRPC) ask(f frame, q Question) (Reply, bool, error) {
 		case <-ready:
 			submitted, ready = true, nil
 		case packet := <-r.frames:
-			next, e := packet.decode()
+			next, e := r.decodeFrame(packet)
 			if e != nil {
 				return Reply{}, false, e
 			}
@@ -132,14 +132,14 @@ func (r *turnRPC) ask(f frame, q Question) (Reply, bool, error) {
 				codexTurnID(next.Params) != f.Params.str("turnId")) {
 				continue
 			}
-			if next.ID != nil && next.Method != "" {
+			if next.ID != nil && next.Method != "" && r.engine != "opencode" {
 				if e := r.reply(next, Reply{}); e != nil {
 					return Reply{}, false, e
 				}
 				continue
 			}
-			queued += len(packet.data)
-			if queued > 4<<20 || len(r.backlog) >= 512 {
+			r.backlogBytes += len(packet.data)
+			if r.backlogBytes > 4<<20 || len(r.backlog) >= 512 {
 				return Reply{}, false, errors.New("等待确认期间客户端消息过多，已中止。")
 			}
 			r.backlog = append(r.backlog, next)
@@ -149,6 +149,15 @@ func (r *turnRPC) ask(f frame, q Question) (Reply, bool, error) {
 
 func withdrawn(request, notification frame) bool {
 	p, q := request.Params, notification.Params
+	if request.Method == "extension_ui_request" {
+		return notification.Method == "agent_settled"
+	}
+	if request.Method == "session/request_permission" {
+		update := q.get("update")
+		return notification.Method == "" || notification.Method == "session/update" &&
+			p.str("sessionId") == q.str("sessionId") && p.get("toolCall").str("toolCallId") == update.str("toolCallId") &&
+			(update.str("status") == "failed" || update.str("status") == "completed")
+	}
 	switch notification.Method {
 	case "user-question.cancelled":
 		return request.Method == "user-question/ask" && p.str("sessionId") == q.str("sessionId") && p.str("requestId") == q.str("requestId")

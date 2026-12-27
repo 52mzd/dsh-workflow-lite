@@ -14,7 +14,7 @@ import (
 )
 
 // Reuse the Tauri protocol fixture so both backends exercise exactly the
-// same wire messages. It is copied to a disposable workspace; no model runs.
+// same wire messages. Install it outside the disposable workspace.
 func interactiveFixture(t *testing.T, host, prompt string) Turn {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil || !Available() {
@@ -35,7 +35,7 @@ func interactiveFixture(t *testing.T, host, prompt string) Turn {
 			t.Fatal(err)
 		}
 	}
-	turn := Turn{Engine: host, Workspace: dir, Executable: program, Prompt: prompt, Resume: "original"}
+	turn := Turn{Engine: host, Workspace: t.TempDir(), Executable: program, Prompt: prompt, Resume: "original"}
 	if host == "dsh" {
 		turn.Model, turn.Provider = "deepseek-flash", "deepseek-official"
 	}
