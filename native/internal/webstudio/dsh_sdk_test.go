@@ -3,18 +3,67 @@
 package webstudio
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 )
+
+func fixtureSDK(program string, args []string) int {
+	if slices.Equal(args, []string{"--profile", "sdk"}) {
+		lines := bufio.NewScanner(os.Stdin)
+		for lines.Scan() {
+			var q struct {
+				ID     int
+				Method string
+				Params map[string]any
+			}
+			if json.Unmarshal(lines.Bytes(), &q) != nil || q.Params == nil || len(q.Params) != 0 {
+				return 99
+			}
+			if q.Method == "shutdown" {
+				fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":{}}`+"\n", q.ID)
+				return 0
+			}
+			message := map[string]string{
+				"session/wait":                  "session/wait requires a sessionId string",
+				"session/resume":                "session/resume requires a non-empty sessionId string",
+				"session/working-directory/get": "working-directory requests require a non-empty sessionId",
+			}[q.Method]
+			fmt.Printf(`{"jsonrpc":"2.0","id":%d,"error":{"code":-32603,"message":%q}}`+"\n", q.ID, message)
+		}
+		return 99
+	}
+	if !slices.Equal(args, []string{"--profile", "sdk", "--dump-config"}) {
+		return 99
+	}
+	data, err := os.ReadFile(program + ".sdk")
+	switch {
+	case os.IsNotExist(err):
+		fmt.Print(sdkFixture)
+	case err != nil:
+		return 1
+	case string(data) == "timeout":
+		time.Sleep(10 * time.Second)
+		return 1
+	case string(data) == "error":
+		fmt.Println("PRIVATE-CONTENT")
+		fmt.Fprintln(os.Stderr, "PRIVATE-CONTENT")
+		return 1
+	default:
+		fmt.Print(string(data))
+	}
+	return 0
+}
 
 const sdkFixture = `# unrelated plugins and dynamic settings must be ignored
 - id: llm
@@ -52,18 +101,10 @@ func TestSDKParserOnlyUsesActiveLiteralPair(t *testing.T) {
 }
 
 func TestSDKDetectOverrideAndReset(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX executable fixture")
-	}
+	t.Setenv("DSH_HOME", t.TempDir())
 	c := clientHarness(t)
 	dir := t.TempDir()
-	program := filepath.Join(dir, "custom-dsh")
-	write := func(text string) {
-		t.Helper()
-		if err := os.WriteFile(program, []byte("#!/bin/sh\n[ \"$*\" = '--profile sdk --dump-config' ] || exit 99\n"+text+"\n"), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	program := fixtureClient(t, dir, "用户 配置 & (%TEMP%)! custom-dsh")
 	if err := c.window.cx.Storage().SetItem(clientPathKey("dsh"), program); err != nil {
 		t.Fatal(err)
 	}
@@ -79,21 +120,26 @@ func TestSDKDetectOverrideAndReset(t *testing.T) {
 		}
 		return got
 	}
-	write("cat <<'YAML'\n" + sdkFixture + "YAML")
+	setDump := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(program+".sdk", []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if got := read("{}"); got["model"] != "family/local.model-1" || got["provider"] != "test-company" || got["source"] != "sdk" {
 		t.Fatal(got)
 	}
 	if _, err := c.command(t, "studio_sdk", `{"model":"explicit","provider":""}`); err == nil {
 		t.Fatal("accepted partial override")
 	}
-	write("echo PRIVATE-CONTENT; echo PRIVATE-CONTENT >&2; exit 1")
+	setDump("error")
 	if got := read(`{"model":"my-model","provider":"my-provider"}`); got["model"] != "my-model" || got["source"] != "override" {
 		t.Fatal(got)
 	}
 	if got := read(`{"model":"","provider":""}`); got["model"] != "" || got["provider"] != "" || got["sdkError"] == "" {
 		t.Fatal("must not silently use another provider", got)
 	}
-	write("cat <<'YAML'\n" + strings.Replace(sdkFixture, "test-company", "new-provider", 1) + "YAML")
+	setDump(strings.Replace(sdkFixture, "test-company", "new-provider", 1))
 	if got := read("{}"); got["provider"] != "new-provider" || got["source"] != "sdk" {
 		t.Fatal(got)
 	}
@@ -102,7 +148,7 @@ func TestSDKDetectOverrideAndReset(t *testing.T) {
 	if _, err := (sdkModel{}).resolve(t.Context(), dir, client); err == nil {
 		t.Fatal("accepted a project executable")
 	}
-	write("sleep 10")
+	setDump("timeout")
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -116,6 +162,9 @@ func TestInstalledSDKDefaults(t *testing.T) {
 		t.Skip("requires local DSH CLI and SDK profile")
 	}
 	c := clientHarness(t)
+	if _, err := runner.ResolveDSHSDK(t.Context(), c.window.client("dsh").Path, "", true, true); err != nil {
+		t.Fatal(err)
+	}
 	got, err := c.command(t, "studio_sdk", "{}")
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +178,66 @@ func TestInstalledSDKDefaults(t *testing.T) {
 	}
 }
 
+func TestSDKSnapshotOnlyCopiesSelectedConfig(t *testing.T) {
+	src, dest, pkg := t.TempDir(), t.TempDir(), t.TempDir()
+	const dir = "profiles/sdk"
+	const linked = dir + "/node_modules/@test/linked"
+	const manifest = `{"dsh":{"profile":{"bundles":["@test/linked","@deepseek-ai/dsh-sdk-app"]}}}`
+	const bundle = `{"dsh":{"bundle":{"patch":["./model.yaml","./second.yml"]}}}`
+	bindingFile(t, filepath.Join(src, dir, "package.json"), manifest)
+	bindingFile(t, filepath.Join(src, "cordis.patch.yml"), "root")
+	bindingFile(t, filepath.Join(src, dir, "cordis.patch.yml"), "profile")
+	bindingFile(t, filepath.Join(src, dir, "cordis.yml"), "must not copy")
+	bindingFile(t, filepath.Join(src, "sessions/session"), "must not copy")
+	bindingFile(t, filepath.Join(pkg, "package.json"), bundle)
+	bindingFile(t, filepath.Join(pkg, "model.yaml"), "linked")
+	bindingFile(t, filepath.Join(pkg, "second.yml"), "second")
+	bindingFile(t, filepath.Join(pkg, "plugin.js"), "must not copy")
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(src, linked)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(pkg, filepath.Join(src, linked)); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := snapshotSDKConfig(src, dest); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"cordis.patch.yml": "root", dir + "/cordis.patch.yml": "profile", dir + "/package.json": manifest,
+		linked + "/package.json": bundle, linked + "/model.yaml": "linked", linked + "/second.yml": "second",
+	} {
+		data, err := os.ReadFile(filepath.Join(dest, path))
+		if err != nil || string(data) != want {
+			t.Fatal(path, err)
+		}
+	}
+	for _, path := range []string{dir + "/cordis.yml", "sessions", linked + "/plugin.js"} {
+		if _, err := os.Lstat(filepath.Join(dest, path)); !os.IsNotExist(err) {
+			t.Fatal("copied non-profile data", path, err)
+		}
+	}
+	bindingFile(t, filepath.Join(pkg, "package.json"), `{"dsh":{"bundle":{"patch":"../PRIVATE"}}}`)
+	if err := snapshotSDKConfig(src, t.TempDir()); err != errSDKDefaults {
+		t.Fatal("accepted a patch outside its package", err)
+	}
+}
+
+func TestDSHPlanResumeRequirements(t *testing.T) {
+	p := executionPlan{managed: &managementRequest{Implement: participant{Host: "dsh"}, Origin: participant{Host: "codex", Session: "original"}}}
+	if p.needsDSHResume() {
+		t.Fatal("required resume for a new DSH session")
+	}
+	p.managed.MaxRepairs = 1
+	if !p.needsDSHResume() {
+		t.Fatal("ignored a potential DSH repair")
+	}
+	p.managed.MaxRepairs = 0
+	p.managed.Review = participant{Host: "dsh", Session: "review"}
+	if !p.needsDSHResume() {
+		t.Fatal("ignored the later DSH reviewer's session")
+	}
+}
+
 func TestResumeDSHFromBeforeModelRecording(t *testing.T) {
 	original := runner.Result{Name: "Review", Role: "check", Host: "dsh", Session: "session-1"}
 	report := runner.Run{Name: "Legacy", WorkspaceID: "workspace", Status: "finished", Steps: []runner.Result{original}}
@@ -138,7 +247,8 @@ func TestResumeDSHFromBeforeModelRecording(t *testing.T) {
 	}
 	plan := executionPlan{original: &step, continuing: &continuation{}, planInput: planInput{Stages: []stage{{Host: "dsh"}}}}
 	current := sdkModel{Provider: "company", Model: "family/default"}
-	clients, alert, err := planClients(t.Context(), &plan, map[string]clientInfo{"dsh": {Host: "dsh", Available: true}}, current)
+	program := fixtureClient(t, t.TempDir(), "dsh")
+	clients, alert, err := planClients(t.Context(), &plan, map[string]clientInfo{"dsh": {Host: "dsh", Available: true, Path: program}}, current)
 	if err != nil || clients["dsh"].Model != current.Model || clients["dsh"].Provider != current.Provider || !strings.Contains(alert.Message, "使用当前模型设置") {
 		t.Fatalf("resume model=%+v alert=%q err=%v", clients, alert.Message, err)
 	}

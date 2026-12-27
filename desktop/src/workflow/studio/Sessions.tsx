@@ -13,7 +13,16 @@ import {
   Workflow,
   X,
 } from 'lucide-react'
-import { names, roleNames, timeText, type Host, type Role } from '../../model'
+import {
+  isRelayHost,
+  isWorkflowHost,
+  names,
+  relayHosts,
+  roleNames,
+  timeText,
+  type RelayHost,
+  type Role,
+} from '../../model'
 import { clientSessions } from '../../sessions'
 import { TextArea } from '../motion'
 import { ClientMark } from './ClientMark'
@@ -36,7 +45,7 @@ export interface Thread {
   generation?: string
   taskTitle?: string
   taskRef?: string
-  host: Host
+  host: RelayHost
   session: string
   from: Resume
   updated?: number
@@ -54,7 +63,11 @@ export function sessionTitle(flow: string, index: number, name: string, role?: R
 
 export function threads(runs: SessionRun[], bound: Bound[], tasks?: TaskRow[]): Thread[] {
   const current = new Map(tasks?.filter(canLink).map((t) => [t.id, t]))
-  const external = new Map(bound.map((s) => [sessionKey(s), s]))
+  const external = new Map(
+    bound
+      .filter((s) => isRelayHost(s.host) && s.session && s.task && s.generation)
+      .map((s) => [sessionKey(s), s]),
+  )
   const rows: Thread[] = []
   for (const item of clientSessions(runs, 'client')) {
     const { run, index, session, host } = item
@@ -90,7 +103,7 @@ export function threads(runs: SessionRun[], bound: Bound[], tasks?: TaskRow[]): 
   return rows
 }
 
-type ClientFilter = Host | 'all'
+type ClientFilter = RelayHost | 'all'
 
 export function filterThreads(rows: Thread[], query: string, filter: ClientFilter) {
   const terms = query.toLowerCase().trim().split(/\s+/)
@@ -100,8 +113,14 @@ export function filterThreads(rows: Thread[], query: string, filter: ClientFilte
         return terms.every((term) => text.includes(term))
       })
     : rows
-  const dsh = matching.filter((s) => s.host === 'dsh').length
-  const counts = { all: matching.length, dsh, codex: matching.length - dsh }
+  const counts: Record<ClientFilter, number> = {
+    all: matching.length,
+    dsh: 0,
+    codex: 0,
+    opencode: 0,
+    pi: 0,
+  }
+  for (const row of matching) counts[row.host]++
   return {
     counts,
     rows: filter === 'all' ? matching : matching.filter((s) => s.host === filter),
@@ -251,6 +270,7 @@ export function Compose({
           : '沿用原步骤的模型设置，只在这个会话追加一轮，不会重新执行后续步骤。'}
         {thread.host === 'codex' &&
           '如能连接原会话的共享服务，将沿用原会话权限。请勿在两端同时发送。'}
+        {!isWorkflowHost(thread.host) && '不会启动会话托管。请勿在两端同时发送。'}
       </p>
       <TextArea
         aria-label="本轮指令"
@@ -349,8 +369,12 @@ export function Sessions({
     <>
       <section className={library.page} aria-label="客户端会话" aria-busy={loading}>
         <div className={library.bar}>
-          <div className={library.segment} role="group" aria-label="按客户端筛选">
-            {(['all', 'dsh', 'codex'] as const).map((key) => (
+          <div
+            className={library.segment + ' ' + css.filters}
+            role="group"
+            aria-label="按客户端筛选"
+          >
+            {(['all', ...relayHosts] as const).map((key) => (
               <button key={key} aria-pressed={filter === key} onClick={() => pick(key)}>
                 {key === 'all' ? '全部' : names[key]}
                 <span>{counts[key]}</span>
@@ -429,8 +453,8 @@ export function Sessions({
                 </button>
               ) : (
                 <p>
-                  可继续本机工作流中已执行的步骤，或接管已绑定当前项目的 SpecRune
-                  会话。仅显示能核实项目和任务归属的会话。
+                  可继续已运行的接力步骤，或接管已绑定本项目 SpecRune
+                  任务的会话。监控发现的未绑定对话仅供查看。
                 </p>
               ))
             )}
@@ -525,7 +549,7 @@ function SessionGroup({
                   查看记录 <ArrowUpRight size={13} />
                 </button>
               )}
-              {task && manage && !s.unavailable && (
+              {task && manage && isWorkflowHost(host) && !s.unavailable && (
                 <button
                   disabled={busy}
                   onClick={() => manage(task, s)}

@@ -30,64 +30,6 @@ func Find(engine string) (string, error) { return Resolve(engine, "") }
 // behavior as the clients, including subprocesses of npm launchers.
 func PrepareCommand(cmd *exec.Cmd) { prepare(cmd) }
 
-// Finder and the other desktop launchers often start with only a system PATH.
-func clientDirs() []string {
-	home, _ := os.UserHomeDir()
-	if runtime.GOOS == "windows" {
-		return []string{filepath.Join(os.Getenv("APPDATA"), "npm")}
-	}
-	dirs := []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".npm-global", "bin"), filepath.Join(home, ".volta", "bin"), filepath.Join(home, ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin"}
-	if runtime.GOOS == "darwin" {
-		dirs = append(dirs, "/Applications/Codex.app/Contents/Resources", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS")
-	}
-	return dirs
-}
-
-// Resolve accepts a path selected by the desktop shell, or an empty string
-// to search the machine. Never fall back silently if a selected client moved.
-func Resolve(engine, path string) (string, error) {
-	if !Available() {
-		return "", ErrUnavailable
-	}
-	if engine != "codex" && engine != "dsh" {
-		return "", errors.New("请选择 Codex 或 DSH。")
-	}
-	if path != "" {
-		if filepath.IsAbs(path) && validProgram(path) {
-			return path, nil
-		}
-		return "", fmt.Errorf("指定的 %s 程序不可用，请检查文件路径。", engine)
-	}
-	if exe, err := exec.LookPath(engine); err == nil && filepath.IsAbs(exe) && validProgram(exe) {
-		return exe, nil
-	}
-	for _, dir := range clientDirs() {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		if exe, err := exec.LookPath(filepath.Join(dir, engine)); err == nil && validProgram(exe) {
-			return exe, nil
-		}
-	}
-	return "", fmt.Errorf("没有找到 %s，请先安装客户端，或切换到已安装的客户端。", engine)
-}
-
-func validProgram(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		switch strings.ToLower(filepath.Ext(path)) {
-		case ".exe", ".bat", ".cmd":
-			return true
-		}
-		return false
-	}
-	_, err = exec.LookPath(path)
-	return err == nil
-}
-
 var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 
 // ValidateModel allows one identifier. The DSH headless CLI inherits its
@@ -96,8 +38,20 @@ func ValidateModel(engine, model string) error {
 	if model == "" {
 		return nil
 	}
-	if engine != "codex" {
+	switch engine {
+	case "pi", "opencode":
+		provider, name, ok := strings.Cut(model, "/")
+		if !ok || provider == "" || name == "" || !modelID.MatchString(provider) ||
+			!modelID.MatchString(name) || !modelID.MatchString(model) ||
+			strings.Contains(name, "//") || strings.HasSuffix(name, "/") {
+			return errors.New("请使用 提供方/模型 的格式，或留空沿用客户端配置。")
+		}
+		return nil
+	case "dsh":
 		return errors.New("DSH 使用 headless 配置中的模型。")
+	case "codex":
+	default:
+		return errors.New("不支持此客户端。")
 	}
 	if !ValidModelID(model) {
 		return errors.New("请输入有效的模型名，或留空沿用客户端配置。")
@@ -119,29 +73,54 @@ func arguments(engine, model string) []string {
 	return append(args, "-")
 }
 
+var launcherArg = regexp.MustCompile(`^[\pL\pN_./:\\@+ -]+$`)
+
+// ClientCommand launches a desktop client with protocol arguments only.
+// Windows npm shims need an explicit command interpreter. Implicit batch
+// execution can leave the child's stdin open after the last byte was sent.
+// Expand the quoted path once, with AutoRun and delayed expansion disabled.
+// Messages stay on stdin. Callers filtering the environment must retain
+// the launcher variable from cmd.Environ().
+func ClientCommand(ctx context.Context, exe string, args ...string) (*exec.Cmd, error) {
+	if !filepath.IsAbs(exe) {
+		return nil, errors.New("请指定客户端程序的完整路径。")
+	}
+	ext := strings.ToLower(filepath.Ext(exe))
+	if runtime.GOOS != "windows" || ext != ".cmd" && ext != ".bat" {
+		return exec.CommandContext(ctx, exe, args...), nil
+	}
+	root := os.Getenv("SystemRoot")
+	if !filepath.IsAbs(root) || strings.ContainsAny(exe, "\"\r\n\x00") {
+		return nil, errors.New("请检查 Windows 客户端的启动路径。")
+	}
+	for _, arg := range args {
+		if !launcherArg.MatchString(arg) {
+			return nil, errors.New("客户端启动参数无效。")
+		}
+	}
+	params := []string{"/d", "/v:off", "/c", "%WORKFLOW_LITE_CLIENT%"}
+	cmd := exec.CommandContext(ctx, filepath.Join(root, "System32", "cmd.exe"), append(params, args...)...)
+	// cmd.exe otherwise checks the active project before PATH for node.exe.
+	cmd.Env = append(cmd.Environ(), "NoDefaultCurrentDirectoryInExePath=1", `WORKFLOW_LITE_CLIENT="`+exe+`"`)
+	return cmd, nil
+}
+
 func invoke(ctx context.Context, req Request, prompt string, notify func(string)) error {
 	// No shell interpolation: user prompts and previous answers travel via
 	// stdin, including when the first line begins with an option-like token.
-	cmd := exec.CommandContext(ctx, req.Executable, arguments(req.Engine, req.Model)...)
+	cmd, err := ClientCommand(ctx, req.Executable, arguments(req.Engine, req.Model)...)
+	if err != nil {
+		return err
+	}
 	cmd.Dir = req.Workspace
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.WaitDelay = 2 * time.Second
 	prepare(cmd)
-	if runtime.GOOS != "windows" {
-		// Support client launchers which resolve their interpreter via env.
-		paths := filepath.SplitList(os.Getenv("PATH"))
-		paths = append(paths, filepath.Dir(req.Executable))
-		for _, path := range clientDirs() {
-			if filepath.IsAbs(path) {
-				paths = append(paths, path)
-			}
-		}
-		cmd.Env = append(cmd.Environ(), "PATH="+strings.Join(paths, string(os.PathListSeparator)))
-	}
+	cmd.Env = append(cmd.Environ(), "PATH="+ClientSearchPath(req.Executable, req.Workspace))
 	stdout := &capture{limit: 256 << 10, notify: notify}
 	stderr := &capture{limit: 8 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	output := stdout.text()
 	if output != "" {
 		notify(output)

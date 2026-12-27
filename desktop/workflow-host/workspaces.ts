@@ -6,6 +6,17 @@ import type { TriggerGraphs, WorkflowTriggers } from '../../src/host/triggers/gr
 import { bindWorkflowPath, bindWorkspacePath, isWorkspacePath } from '../../src/shared/pathVars.ts'
 
 export type Client = 'codex' | 'dsh'
+export type ObservedHost = Client | 'pi' | 'opencode'
+export const receiptStates = [
+  'active',
+  'pending',
+  'failed',
+  'unknown',
+  'canceled',
+  'succeeded',
+  'review-red',
+  'review-green',
+] as const
 // External sessions come from a local, read-only observer. The workspace,
 // binding and session log have already been scoped by the desktop host.
 export type ExternalHistory = {
@@ -26,7 +37,19 @@ export type ExternalHistory = {
     // A legacy dispatch request has no matching completion receipt.
     unconfirmed?: boolean
   }[]
-  steps?: { id: string; at?: number; via: 'main' | 'subagent' }[]
+  // Pi and OpenCode send confirmed receipts only, with positive timestamps
+  // in milliseconds. Only steps from one verified snapshot share an order.
+  // A native v1 snapshot is the entire currently authorized window. An
+  // earlier prefix may have expired, even in the same client run.
+  receipt?: (typeof receiptStates)[number]
+  receiptWindow?: string
+  steps?: {
+    id: string
+    at?: number
+    order?: number
+    via: 'main' | 'subagent'
+    verdict?: 'red' | 'green'
+  }[]
   // A verified DSH snapshot may contain untimed or inferred display cards.
   // Keep it separate from the list of confirmed execution reports.
   projection?: {
@@ -36,18 +59,24 @@ export type ExternalHistory = {
   cursor?: string
   cursorAt?: number
 }
-export type Session = {
+type SessionInfo = {
   id: string
+  // Native-only aggregate of per-step CLI receipts. Never a resume target.
+  relaySnapshot?: boolean
   cwd: string
-  host: Client
   running?: boolean
   task?: string
-  controlledTask?: string | null
-  steps?: string[]
-  external?: ExternalHistory
   started?: number
   updated?: number
 }
+export type ManagedSession = SessionInfo & {
+  host: Client
+  controlledTask?: string | null
+  steps?: string[]
+  external?: never
+}
+export type Session =
+  ManagedSession | (SessionInfo & { host: ObservedHost; task: string; external: ExternalHistory })
 export type Context = { root?: string; roots?: string[]; sessions?: Session[] }
 
 function directory(path: string) {
@@ -71,7 +100,8 @@ export function inside(root: string, path: string) {
 
 export class Workspaces {
   roots = new Set<string>()
-  sessions = new Map<string, Session>()
+  sessions = new Map<string, ManagedSession>()
+  private observed = new Set<string>()
   // Every report contributes task evidence, even when a newer turn owns
   // the same session ID in the address book.
   taskSessions: Session[] = []
@@ -89,18 +119,41 @@ export class Workspaces {
       roots.size !== this.roots.size || [...roots].some((path) => !this.roots.has(path))
     this.roots = roots
     this.sessions.clear()
+    this.observed.clear()
     this.taskSessions = []
     const canonical = new Map<string, string>()
     for (const session of input.sessions ?? []) {
-      if (!session.id || (session.host !== 'dsh' && session.host !== 'codex')) continue
+      if (typeof session?.id !== 'string' || !session.id.trim()) continue
+      const { id, host, external } = session
+      const receipts = host === 'pi' || host === 'opencode'
+      if (!receipts && host !== 'dsh' && host !== 'codex') continue
+      if (receipts || external !== undefined) this.observed.add(id)
       try {
         const cwd = canonical.get(session.cwd) ?? this.require(session.cwd)
         canonical.set(session.cwd, cwd)
-        const row = { ...session, cwd }
-        if (row.task) this.taskSessions.push(row)
         // Never expose a locally observed client as a target for resume,
         // stop, triggers or execution, even if it shares a managed ID.
-        if (row.external) continue
+        if (session.external !== undefined) {
+          if (
+            typeof session.task !== 'string' ||
+            !session.task ||
+            !external?.ref ||
+            !external.generation
+          )
+            continue
+          if (receipts && external.detached) continue
+          if (
+            receipts &&
+            id.startsWith('managed:') &&
+            (session.relaySnapshot !== true || id !== 'managed:' + external.generation)
+          )
+            continue
+          this.taskSessions.push({ ...session, cwd })
+          continue
+        }
+        if (receipts) continue
+        const row = { ...session, cwd }
+        if (row.task) this.taskSessions.push(row)
         const known = this.sessions.get(row.id)
         if (known && !row.running && (known.running || (known.updated ?? 0) >= (row.updated ?? 0)))
           continue
@@ -110,6 +163,15 @@ export class Workspaces {
       }
     }
     return changed
+  }
+
+  // The app can allocate a new ID before the client registers. An observed
+  // ID, however, must resolve to an independent, authorized managed target.
+  target(id: string, cwd?: string) {
+    const row = this.sessions.get(id)
+    if (!row && this.observed.has(id)) throw new Error('只读会话不能用于执行')
+    if (row && cwd && row.cwd !== cwd) throw new Error('会话工作区不匹配')
+    return row
   }
 
   require(path?: string) {

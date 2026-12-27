@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -29,8 +30,15 @@ func managementLabel(p Project) string {
 // Keep controls mounted through progress ticks. A task or job replacement
 // invalidates an in-flight press even if it has the same project name.
 type footerTarget struct {
-	root, ref, generation, job, waiting, status string
-	temporary, preview, paused, manage          bool
+	root, ref, generation, job, waiting, status  string
+	temporary, preview, paused, manage, sessions bool
+}
+
+// A continuation always goes through the main window's session picker.
+// A conversation observed on the desktop is not permission to send a turn.
+func (p Project) SessionShortcut() bool {
+	c := client.Lookup(p.Host)
+	return p.Host == "multiple" || c.ID != "" && !c.Workflow
 }
 
 func (h hud) footerTarget() footerTarget {
@@ -44,7 +52,8 @@ func (h hud) footerTarget() footerTarget {
 	if p.managed() {
 		target.job, target.paused, target.waiting = p.JobID, p.Paused, s.Waiting
 	} else if !p.Managed && p.Status == "active" && p.Ref != "" && p.Generation != "" {
-		target.manage = true
+		target.sessions = p.SessionShortcut()
+		target.manage = !target.sessions
 	}
 	return target
 }
@@ -94,8 +103,15 @@ func (h hud) footerButtons(target footerTarget) core.Node {
 	add("projects", "项目管理", lucide.Folders, h.muted, "projects", "", false)
 	if target.manage {
 		add("manage", "托管会话", lucide.Handshake, h.ink, "manage", target.root, false)
+	} else if target.sessions {
+		add("sessions", "客户端会话", lucide.MessagesSquare, h.ink, "sessions", target.root, false)
 	}
-	if target.temporary {
+	if target.temporary && h.skin == SkinDesktop {
+		// The right-hand panel already previews the temporary workflow.
+		bar.Children = append(bar.Children, core.Box("flex-1 items-center", hudLabel("临时项目 · 只读", 12, ui.Medium, h.muted)))
+		return bar
+	}
+	if target.temporary || h.skin == SkinRing && target.preview && h.page != "graph" {
 		if h.page == "graph" {
 			add("open", "返回项目列表", lucide.Layers, h.tint, "list", "", false)
 		} else {
@@ -104,6 +120,9 @@ func (h hud) footerButtons(target footerTarget) core.Node {
 		return bar
 	}
 	title := "查看工作流图"
+	if h.skin == SkinRing && h.page == "graph" {
+		title = "完整工作流"
+	}
 	if target.status == "uninitialized" {
 		title = "接入项目"
 	} else if target.ref == "" {

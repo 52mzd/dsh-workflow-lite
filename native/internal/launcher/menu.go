@@ -10,8 +10,10 @@ import (
 )
 
 const (
-	menuOpen  = 240 * time.Millisecond
-	menuClose = 160 * time.Millisecond
+	menuOpen   = 240 * time.Millisecond
+	menuClose  = 160 * time.Millisecond
+	lunarOpen  = 460 * time.Millisecond
+	lunarClose = 390 * time.Millisecond
 )
 
 // The requested page changes immediately. Keep the outgoing panel and the
@@ -19,6 +21,9 @@ const (
 type menuMotion struct {
 	shown    *core.Signal[string]
 	progress *core.Signal[float64]
+	// The desktop window must grow before its renderer can mount. Do not
+	// spend the preview animation waiting for either of those operations.
+	previewReady *core.Signal[bool]
 }
 
 func newMenuMotion(cx *core.Scope, page func() string) menuMotion {
@@ -28,8 +33,9 @@ func newMenuMotion(cx *core.Scope, page func() string) menuMotion {
 		initial = 1
 	}
 	m := menuMotion{
-		shown:    core.NewSignal(cx, core.Untracked(cx, page)),
-		progress: core.NewSignal(cx, initial),
+		shown:        core.NewSignal(cx, core.Untracked(cx, page)),
+		progress:     core.NewSignal(cx, initial),
+		previewReady: core.NewSignal(cx, false),
 	}
 	cx.Effect(func() {
 		if next := page(); next != "compact" {
@@ -46,9 +52,23 @@ func newMenuMotion(cx *core.Scope, page func() string) menuMotion {
 			end, duration = 1, menuOpen
 		}
 		start := m.progress.GetUntracked()
+		source := m.shown.GetUntracked()
+		if expanded {
+			source = core.Untracked(cx, page)
+		}
+		if source == preview {
+			duration = lunarClose
+			if expanded {
+				if start == 0 && !m.previewReady.Get() {
+					return
+				}
+				duration = lunarOpen
+			}
+		}
 		finish := func() {
 			m.progress.Set(end)
 			if !expanded {
+				m.previewReady.Set(false)
 				m.shown.Set("compact")
 			}
 		}

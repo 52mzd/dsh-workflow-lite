@@ -21,8 +21,8 @@ import {
 } from 'lucide-react'
 import { folderName } from '../../../../src/client/model/hostPath'
 import type { WorkflowEntry } from '../../../../src/shared/types'
-import { labels, timeText } from '../../model'
-import { taskStatus, type Page, type TaskRow } from './model'
+import { clientName, labels, timeText } from '../../model'
+import { receiptText, taskStatus, type Page, type TaskRow } from './model'
 import { useRunHistory } from './history'
 import type { LiveRun } from './execution'
 import { WorkbenchMascot } from './WorkbenchMascot'
@@ -111,7 +111,7 @@ export function WorkbenchHome({
   const subset = rows.filter((r) => filter === 'all' || r.type === filter).slice(0, 7)
   const quick = [
     { kind: 'studio', title: '工作流画布', note: '编辑步骤与连线' },
-    { kind: 'relay', title: '多端接力', note: '编排 DSH 与 Codex' },
+    { kind: 'relay', title: '多端接力', note: '安排跨客户端协作' },
     { kind: 'tasks', title: 'SpecRune 任务', note: '跟随项目进度' },
   ] as const
   const projects = recent.filter((path) => path !== root).slice(0, 4)
@@ -124,13 +124,14 @@ export function WorkbenchHome({
   const pending =
     waiting || (run?.returning ? '本轮结束后交还' : run?.pauseRequested ? '本轮结束后暂停' : '')
   const phase = [
-    stage?.host === 'codex' ? 'Codex' : stage?.host === 'dsh' ? 'DSH' : '',
+    clientName(stage?.host),
     run?.managed && run.round ? '第 ' + run.round + ' 轮' : '',
     run?.phase || stage?.name,
   ]
     .filter(Boolean)
     .join(' · ')
   const label = running ? liveTask?.title || stage?.name || '查看运行进度' : active?.title
+  const receipt = !running && active && receiptText(active)
   return (
     <section className={css.home} aria-label="工作台">
       <div className={css.inner}>
@@ -149,7 +150,7 @@ export function WorkbenchHome({
               <Waypoints size={15} />
               {root ? '当前项目' : '工作流与任务'}
             </div>
-            <h1 title={root || undefined}>{root ? folderName(root) : 'Workflow Lite'}</h1>
+            <h1 title={root || undefined}>{root ? folderName(root) : 'SpecRune'}</h1>
             <div className={css.actions}>
               <button
                 className={css.primary}
@@ -248,6 +249,7 @@ export function WorkbenchHome({
                 <div className={css.live}>
                   <strong title={label}>{label}</strong>
                   {running && phase && phase !== label && <small title={phase}>{phase}</small>}
+                  {receipt && <small title={receipt}>{receipt}</small>}
                   <footer>
                     <button onClick={() => (running ? openRun() : act('auto'))}>
                       {running ? <Activity size={15} /> : <Radio size={15} />}

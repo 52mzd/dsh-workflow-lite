@@ -149,11 +149,19 @@ func TestDocumentsRejectLinks(t *testing.T) {
 	dir, item := documentFixture(t, db, &scope)
 	other := t.TempDir()
 	secret := putDocument(t, other, "private.md", "private")
+	removeLink := func(path string) {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+		}
+	}
+	linkDir := dir
 	link := func(target, name string) {
 		t.Helper()
-		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+		if err := os.Symlink(target, filepath.Join(linkDir, name)); err != nil {
 			t.Skip(err)
 		}
+		t.Cleanup(func() { removeLink(filepath.Join(linkDir, name)) })
 	}
 	link(secret, docTask+"/prd.md")
 	link(secret, docTask+"/implement.jsonl")
@@ -170,8 +178,10 @@ func TestDocumentsRejectLinks(t *testing.T) {
 	if err := os.Rename(dir, dir+".old"); err != nil {
 		t.Fatal(err)
 	}
+	linkDir = dir + ".old"
 	if err := os.Symlink(other, dir); err != nil {
 		t.Fatal(err)
 	}
+	defer removeLink(dir)
 	reject(t, db, scope, request{Route: "task-docs", Root: item.Root, ID: item.ID}, missing)
 }

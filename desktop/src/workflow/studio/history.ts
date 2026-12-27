@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '../../shell'
-import type { Host } from '../../model'
+import type { RelayHost } from '../../model'
 import type { LiveRun, ManagedProgress } from './execution'
 
 // Omit stage when opening the latest step. A session link targets its own stage.
@@ -8,8 +8,8 @@ export type RecordTarget = { report: string; stage?: number }
 export type Entry = ManagedProgress & {
   id: string
   name: string
-  host: Host
-  hosts?: Host[]
+  host: RelayHost
+  hosts?: RelayHost[]
   instance?: string
   status: string
   started: number

@@ -11,7 +11,7 @@ export const api = {
       ? invoke<Settings>('preferences')
       : Promise.resolve({ recent: [], tools: {} } as Settings),
   pick: () => {
-    if (!native) throw Error('请在 Workflow Lite 桌面应用中打开工作区')
+    if (!native) throw Error('请在 SpecRune 桌面应用中打开工作区')
     return invoke<string | null>('choose_project')
   },
   open: (root: string) => invoke<string>('open_project', { root }),

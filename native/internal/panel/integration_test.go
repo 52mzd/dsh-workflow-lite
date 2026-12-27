@@ -16,14 +16,14 @@ import (
 	"time"
 )
 
-// Run the unmodified panel adapter against isolated CLI and npx fixtures.
+// Run the staged panel adapter against isolated project CLI and npx fixtures.
 // No package is fetched and all state belongs to the test.
 func TestPanelAdapter(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := filepath.Abs("../../../desktop/panel/host.mjs")
+	script, err := filepath.Abs("../../.studio/panel/host.mjs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +53,25 @@ func TestPanelAdapter(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Dir(node))
 	t.Setenv("NODE_OPTIONS", "--must-not-inherit")
 	t.Setenv("SPECRUNE_BIN_APP", filepath.Join(home, "unknown"))
+	// Worktree discovery needs a real executable on Windows. Run the peer in
+	// TestMain on every platform instead of depending on a system Git install.
+	git := filepath.Join(bin, "git")
+	if runtime.GOOS == "windows" {
+		git += ".exe"
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(git, peer, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tree := dir("工作树")
+	write(filepath.Join(tree, ".git"), "gitdir: ../项目 A/.git/worktrees/demo")
 	stub := func(name, body string) {
 		t.Helper()
 		if runtime.GOOS == "windows" {
@@ -72,7 +91,7 @@ if (command === "version") console.log("v0.18.0")
 else if (command === "task" && sub === "show")
   console.log(JSON.stringify({dir:"draft",path:process.cwd()+"/.specrune/tasks/"+ref}))
 else process.exitCode=1`)
-	stub("npx", `console.log(require('node:fs').readFileSync('request.json', 'utf8'))`)
+	stub("npx", `process.exit(42)`)
 	write(filepath.Join(dir("项目 A/.specrune"), "workflow.md"), "流程")
 	write(filepath.Join(dir("项目 A/.specrune/tasks/archive/2026-12/draft"), "prd.md"), "归档需求")
 	s := New(node, script, data)
@@ -102,6 +121,14 @@ else process.exitCode=1`)
 	if got := call("POST", "project/remove?dir="+url.QueryEscape(repo)); !slices.Equal(got.Remove, []string{repo}) {
 		t.Fatalf("remove: %+v", got)
 	}
+	var inspection struct {
+		Dir   string
+		IsGit bool
+	}
+	inspected := call("GET", "project/inspect?dir="+url.QueryEscape(tree))
+	if json.Unmarshal(inspected.Result, &inspection) != nil || !inspection.IsGit || inspection.Dir != tree {
+		t.Fatalf("registered worktree: %s", inspected.Result)
+	}
 	if got := call("GET", "project/inspect?dir="+url.QueryEscape(dir("unrelated"))); !strings.Contains(string(got.Result), "未授权") {
 		t.Fatalf("unregistered project: %s", got.Result)
 	}
@@ -112,19 +139,13 @@ else process.exitCode=1`)
 	if _, err := os.Stat(filepath.Join(data, "panel-state/specrune/state/ui-state.json")); err != nil {
 		t.Fatal(err)
 	}
-	got := call("POST", "host?host=codex&verb=install&dry=1&dir="+url.QueryEscape(repo))
+	got := call("POST", "host?host=pi&verb=install&dry=1&pscope=1&dir="+url.QueryEscape(repo))
 	var preview struct {
 		OK  bool
 		Out string
 	}
-	var plan struct {
-		Pkg    string
-		Args   []string
-		Skills string
-	}
-	if json.Unmarshal(got.Result, &preview) != nil || !preview.OK || json.Unmarshal([]byte(preview.Out), &plan) != nil ||
-		plan.Pkg != "specrune-codex@0.18.0" || plan.Skills != "global" ||
-		!slices.Equal(plan.Args, []string{"install", "--scope", "project", "--dir", repo, "--dry-run"}) {
+	if json.Unmarshal(got.Result, &preview) != nil || !preview.OK ||
+		!strings.Contains(preview.Out, repo) || !strings.Contains(preview.Out, filepath.Join(home, ".agents", "skills")) {
 		t.Fatalf("installer preview: %s", got.Result)
 	}
 }

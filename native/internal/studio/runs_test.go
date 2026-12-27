@@ -1,6 +1,8 @@
 package studio
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +16,20 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"github.com/nsgo-dev/nsgo/ui"
 )
+
+// The temporary POSIX or npm-style launcher re-execs this binary. Keep the
+// same stdin and stdout contract even on Windows without a Unix shell.
+func TestMain(m *testing.M) {
+	if os.Getenv("TEST_NATIVE_STUDIO_FIXTURE") != "" && len(os.Args) > 1 && os.Args[1] == "exec" {
+		prompt, err := io.ReadAll(os.Stdin)
+		if err != nil || os.WriteFile("request", prompt, 0600) != nil {
+			os.Exit(1)
+		}
+		fmt.Println("fixture output")
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func testRunDocument(t *testing.T) workflow.Document {
 	t.Helper()
@@ -99,12 +115,23 @@ func TestRunCopyDoesNotExecute(t *testing.T) {
 // The executable selected before pressing confirm is always a fixture in a
 // fresh directory. Never talk to an installed client or to a model.
 func TestRunControlsOffline(t *testing.T) {
-	if !runner.Available() || runtime.GOOS == "windows" {
-		t.Skip("uses a local POSIX test fixture")
+	if !runner.Available() {
+		t.Skip("desktop client execution unavailable")
 	}
 	path := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_NATIVE_STUDIO_FIXTURE", exe)
 	cli := filepath.Join(path, "codex")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\n/bin/cat > request\nprintf 'fixture output'\n"), 0700); err != nil {
+	script := "#!/bin/sh\nexec \"$TEST_NATIVE_STUDIO_FIXTURE\" \"$@\"\n"
+	if runtime.GOOS == "windows" {
+		cli += ".cmd"
+		t.Setenv("PATHEXT", ".EXE;.CMD")
+		script = "@\"%TEST_NATIVE_STUDIO_FIXTURE%\" %*\r\n"
+	}
+	if err := os.WriteFile(cli, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", path)

@@ -14,7 +14,7 @@ import (
 func TestHasSessionConfirmsDSHHeaderIndependentlyOfProjection(t *testing.T) {
 	q := workspace(t, "dsh", "session-active")
 	base := os.Getenv("DSH_HOME")
-	path := filepath.Join(base, "sessions", projectKey(q.Root), q.Session, "session.v4.jsonl.zstd")
+	path := filepath.Join(base, "sessions", DSHProjectKey(q.Root), q.Session, "session.v4.jsonl.zstd")
 	r := New()
 	appendBytes(t, filepath.Join(base, "workflow-lite", "projections", "old.json"), []byte(fmt.Sprintf(`{"task":{"repoRoot":%q,"taskRef":%q},"session":%q}`, q.Root, q.Ref, q.Session)))
 	present := func() bool { return r.HasSession(q.Root, q.Host, q.Session) }

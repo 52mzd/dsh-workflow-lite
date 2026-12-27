@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
@@ -38,6 +40,21 @@ type executionPlan struct {
 	session, instance, receipt string
 	task                       follow.Entry
 	original                   *runner.Result
+	resumeProof                *evidence.ResumeProof
+}
+
+func (p *executionPlan) needsDSHResume() bool {
+	if p.managed == nil {
+		return p.continuing != nil
+	}
+	for _, person := range p.managed.participants() {
+		if person.Host == "dsh" && (person.Session != "" || p.managed.MaxRepairs > 0) {
+			// A repair or re-review resumes the initial visit, even if
+			// that visit will start a new session.
+			return true
+		}
+	}
+	return false
 }
 
 func canvasPlan(in launch) executionPlan {
@@ -47,7 +64,7 @@ func canvasPlan(in launch) executionPlan {
 }
 
 func validStage(host, role, title string) bool {
-	return (host == "codex" || host == "dsh") && (role == "research" || role == "implement" || role == "check") &&
+	return client.SupportsRelay(host) && (role == "research" || role == "implement" || role == "check") &&
 		strings.TrimSpace(title) != "" && len(title) <= 1024
 }
 
@@ -57,6 +74,9 @@ func (p *executionPlan) validate() error {
 	}
 	total := 0
 	for _, s := range p.Stages {
+		if (p.managed != nil || p.canvas != nil || p.instance != "") && !client.Lookup(s.Host).Workflow {
+			return errors.New("此客户端仅支持多端接力和继续会话。")
+		}
 		if !validStage(s.Host, s.Role, s.Title) || strings.TrimSpace(s.Prompt) == "" {
 			return errors.New("请检查步骤的客户端、角色、名称和指令。")
 		}
@@ -85,6 +105,7 @@ func recordedStep(r runner.Run, index int, workspaceID string) (runner.Result, e
 		return runner.Result{}, errors.New("原记录的任务或步骤信息不完整，无法继续会话。")
 	}
 	if !runner.ValidModelID(s.Model) || !runner.ValidModelID(s.Provider) ||
+		!client.Lookup(s.Host).Workflow && (s.Provider != "" || runner.ValidateModel(s.Host, s.Model) != nil) ||
 		s.Host == "dsh" && (s.Model == "") != (s.Provider == "") {
 		return runner.Result{}, errors.New("原会话的模型或提供方无效。")
 	}
@@ -96,7 +117,27 @@ func (ws *workspace) checkRecordedSession(r runner.Run, index int, workspaceID s
 	if err != nil {
 		return err
 	}
-	return ws.verifyBinding(follow.Entry{ID: r.Task, Generation: r.Generation}, s.Host, s.Session)
+	_, err = ws.recordedProof(follow.Entry{ID: r.Task, Generation: r.Generation}, s)
+	return err
+}
+
+func (ws *workspace) recordedProof(task follow.Entry, s runner.Result) (*evidence.ResumeProof, error) {
+	if err := ws.verifyBinding(task, s.Host, s.Session); err != nil {
+		return nil, err
+	}
+	if s.Host == "opencode" || s.Host == "pi" {
+		proof, err := evidence.InspectResume(ws.path, s.Host, s.Session)
+		if err != nil {
+			return nil, err
+		}
+		// The client already owned this ID at SessionAt. Only use the end
+		// of this stage when its claim time was not recorded.
+		if !proof.ExistedAt(cmp.Or(s.SessionAt, s.EndedAt)) || s.EndedAt != 0 && s.EndedAt < s.SessionAt {
+			return nil, evidence.ErrSessionUnknown
+		}
+		return &proof, nil
+	}
+	return nil, nil
 }
 
 // Resume references a saved report and stage. An external session instead
@@ -206,10 +247,23 @@ func (p *executionPlan) load(ctx context.Context, ws *workspace, svc service) er
 }
 
 func (p *executionPlan) verifySession(ws *workspace, host string) error {
+	var proof *evidence.ResumeProof
+	var err error
 	if p.continuing.External != nil {
-		return ws.verifyExternal(p.task, host, p.session)
+		proof, err = ws.checkExternal(p.task, host, p.session)
+	} else if p.original != nil && p.original.Host == host && p.original.Session == p.session {
+		proof, err = ws.recordedProof(p.task, *p.original)
+	} else {
+		return evidence.ErrSessionUnknown
 	}
-	return ws.verifyBinding(p.task, host, p.session)
+	if err != nil {
+		return err
+	}
+	if p.resumeProof != nil && (proof == nil || !p.resumeProof.Matches(*proof)) {
+		return errors.New("确认期间原会话已更新，请重新选择后再发送。")
+	}
+	p.resumeProof = proof
+	return nil
 }
 
 // A workflow instance has a provisional session until the SDK confirms its
@@ -219,6 +273,9 @@ func (p *executionPlan) build(ws *workspace, dir string, svc service, clients ma
 	for i, s := range p.Stages {
 		client := clients[s.Host]
 		t := runner.Turn{Workspace: ws.path, Engine: s.Host, Model: client.Model, Provider: client.Provider, Executable: client.Path, Prompt: s.Prompt, Resume: p.session}
+		if p.resumeProof != nil {
+			t.SessionFile = p.resumeProof.File
+		}
 		if p.canvas == nil && p.continuing == nil && p.managed == nil {
 			t.Prompt = fmt.Sprintf("当前工作流「%s」，只执行第 %d 步「%s」，角色 %s。请在结束时说明结果、证据和未解决的问题。未经明确授权，不要提交、推送或归档任务。\n\n%s", p.Name, i+1, s.Title, s.Role, s.Prompt)
 		}

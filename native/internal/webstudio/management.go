@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/projection"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 )
@@ -42,6 +43,11 @@ func (m managementRequest) confirmation() string {
 
 func (p *executionPlan) resolveManaged(ws *workspace) error {
 	m := p.managed
+	for _, person := range m.participants() {
+		if !client.Lookup(person.Host).Workflow {
+			return errors.New("自动托管仅支持 Codex 和 DSH。")
+		}
+	}
 	m.Goal = strings.TrimSpace(m.Goal)
 	if m.Root != ws.path || m.Goal == "" || utf8.RuneCountInString(m.Goal) > 4096 || strings.ContainsRune(m.Goal, 0) ||
 		m.Origin.Session == "" || m.MaxRepairs < 0 || m.MaxRepairs > 2 {

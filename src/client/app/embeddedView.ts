@@ -11,8 +11,14 @@ export interface EditorActions {
   preferTemplate(workspace: string): void
   workflows(): Promise<WorkflowEntry[]>
   openInstance(id: string, current?: () => boolean): Promise<boolean>
-  refreshProgress(sourceKey: string): Promise<void>
-  openTemplate(name: string, sourceKey?: string, view?: GraphView): Promise<void>
+  /** 只在当前图已核对过读取结果时返回 true。 */
+  refreshProgress(sourceKey: string, current?: () => boolean): Promise<boolean>
+  openTemplate(
+    name: string,
+    sourceKey?: string,
+    view?: GraphView,
+    current?: () => boolean,
+  ): Promise<boolean>
   create(): Promise<void>
   add(source: StepSource, client?: Point): void
 }
@@ -27,6 +33,8 @@ export interface EditorLocation {
 
 export interface EmbeddedView {
   workspace: RunWorkspace
+  /** 跟随操作仅适用于此来源。null 表示仅查看，省略沿用宿主行为。 */
+  followSource?: string | null
   /** 仅切换展示卡的来源，保留编辑状态和视口。 */
   displayScope?: string | undefined
   /** 可编辑模板中占位文件的实际去向，仅供显示。普通资源沿用原路径。 */
@@ -41,3 +49,9 @@ export interface EmbeddedView {
 }
 
 export const EmbeddedViewContext = createContext<EmbeddedView | null>(null)
+
+// A new source can reach the editor before onLocation reaches the shell.
+// Check the graph being rendered. The host still verifies session ownership.
+export function showFollowTools(scope: EmbeddedView['followSource'], sourceKey?: string) {
+  return scope === undefined || (!!scope && scope === sourceKey)
+}

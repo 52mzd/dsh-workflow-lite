@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,14 @@ import (
 // Re-exec the Go test binary as a JSONL peer for ordinary tests, independent
 // of the developer's Node, npm and SpecRune installation.
 func TestMain(m *testing.M) {
+	if name := filepath.Base(os.Args[0]); name == "git" || name == "git.exe" {
+		tree, err := filepath.Abs("../工作树")
+		if err != nil || !slices.Equal(os.Args[1:], []string{"worktree", "list", "--porcelain"}) {
+			os.Exit(2)
+		}
+		fmt.Println("worktree", tree)
+		os.Exit(0)
+	}
 	if len(os.Args) == 2 && filepath.Base(os.Args[1]) == "peer.mjs" {
 		in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 		var previous *response

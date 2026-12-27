@@ -578,7 +578,7 @@ export function Canvas({
         </Suspense>
       )}
       {preview && (
-        <Dialog title="Workflow Lite 编译计划" close={() => setPreview('')}>
+        <Dialog title="工作流编译计划" close={() => setPreview('')}>
           <p className="hint">
             这是完整图的通用计划。分步运行时会将每个步骤的指令单独交给指定客户端。
           </p>

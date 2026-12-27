@@ -34,7 +34,10 @@ export async function fixture(run, deliver = () => undefined) {
       bundle: true,
       format: 'esm',
       alias: Object.fromEntries(
-        ['yaml', 'fflate', 'pathe', 'elkjs'].map((k) => [k, join(desktop, 'node_modules', k)]),
+        ['yaml', 'fflate', 'pathe', 'elkjs', '@xyflow/react'].map((k) => [
+          k,
+          join(desktop, 'node_modules', k),
+        ]),
       ),
       banner: {
         js: 'import {createRequire as __cr} from "node:module";const require=__cr(import.meta.url);',

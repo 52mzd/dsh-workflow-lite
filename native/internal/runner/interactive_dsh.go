@@ -16,6 +16,21 @@ func newDSHSession() string {
 	return fmt.Sprintf("session-%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
+// SDK error frames can contain private provider or session details. Only
+// describe the request we issued before binding or dispatching any input.
+func dshHandshakeError(method string) error {
+	switch method {
+	case "initialize":
+		return errors.New("DSH SDK 初始化失败，指令未发送。请检查 DSH 的模型、提供方和登录状态。")
+	case "session/resume":
+		return errors.New("DSH 恢复会话失败，指令未发送。请在 DSH 中检查原会话是否可用，或新建会话。")
+	case "session/working-directory/get":
+		return errors.New("无法读取 DSH 会话的工作目录，指令未发送。请核对原会话的工作区，或在当前工作区新建会话。")
+	default:
+		return errors.New("DSH SDK 握手失败，指令未发送。请检查 SDK 配置。")
+	}
+}
+
 func (r *turnRPC) deepseek(t Turn) error {
 	init, err := r.handshake("initialize", object{
 		"cwd": t.Workspace, "approvalRequests": true,
@@ -30,6 +45,11 @@ func (r *turnRPC) deepseek(t Turn) error {
 		return errors.New("请使用支持 SDK 的 DSH 客户端。")
 	}
 	defer func() { _, _ = r.request("shutdown", object{}) }()
+	// The selected program or its user profile may differ from the
+	// isolated probe. Never change clients or repeat input in this process.
+	if err := r.checkDSHMethods(t.Resume != ""); err != nil {
+		return err
+	}
 	id := t.Resume
 	if id == "" {
 		id = newDSHSession()
@@ -64,7 +84,9 @@ func (r *turnRPC) deepseek(t Turn) error {
 	for {
 		f, err := r.next(r.ctx)
 		if err != nil {
-			return err
+			// A failed reply cannot prove that followup did not enqueue
+			// the prompt. Never expose provider diagnostics or retry.
+			return errors.New("DSH 未确认本轮执行结果，指令可能已送达。请先检查原会话，应用不会自动重发。")
 		}
 		p := f.Params
 		switch {
@@ -95,7 +117,7 @@ func (r *turnRPC) deepseek(t Turn) error {
 				return err
 			}
 		case f.Method == "" && wait != "" && f.ID == wait:
-			if !state.ended {
+			if f.Result == nil || !state.ended {
 				return errors.New("DSH 未返回本轮结束记录。")
 			}
 			return state.err

@@ -5,11 +5,11 @@ import { readObservedSteps } from '../../../src/sources/specrune/steps.ts'
 import type { FollowTask } from '../../../src/sources/specrune/tasks.ts'
 import type { Observation, ObservedVisits } from '../follow.ts'
 import { commandBatches } from '../launcherVisits.ts'
+import { clockTicks, type Position } from '../receiptOrder.ts'
 import type { ExternalHistory } from '../workspaces.ts'
 
-type Visit = {
+type Visit = Position & {
   id: string
-  at: number
   kind: ObservedVisits['visits'][number]['kind'] | 'signal'
   owner: string
   data: ExternalHistory
@@ -24,22 +24,46 @@ export function confirmedObservation(row: Observation): Observation {
   return { ...row, data: { ...data, calls: data.calls.filter((call) => !call.unconfirmed) } }
 }
 
+export function tiedLatest(visits: Pick<Visit, 'at' | 'tied'>[], at?: number) {
+  const last = visits.at(-1)
+  return last?.tied && last.at === at
+}
+
 // The generic run marks a normal edge once both steps have started. For a
 // tie, keep the edge only if an independent ordered visit proves that hop.
-export function filterTiedEdges(
-  edges: WorkflowEdge[],
-  taken: Set<string>,
-  visits: Pick<Visit, 'id' | 'tied'>[],
-) {
+export type TiedTransitions = ReturnType<typeof tiedTransitions>
+
+function tiedTransitions(visits: Visit[]) {
   if (!visits.some((visit) => visit.tied)) return
   const timed = new Set(visits.map((visit) => visit.id))
   const tied = new Set<string>()
   const confirmed = new Set<string>()
+  let latest = 0
   for (const [index, visit] of visits.entries()) {
     const previous = visits[index - 1]
-    if (visit.tied) tied.add(visit.id)
-    else if (previous && !previous.tied) confirmed.add(makeEdgeId(previous.id, visit.id))
+    if (visit.tied) {
+      latest = visit.at
+      tied.add(visit.id)
+    }
+    // On a mixed tick the ordered receipts remain adjacent in their own
+    // window. They cannot establish a hop to or from the other source.
+    if (
+      previous &&
+      ((!previous.tied && !visit.tied) ||
+        (previous.at === visit.at && previous.order !== undefined && visit.order !== undefined))
+    )
+      confirmed.add(makeEdgeId(previous.id, visit.id))
   }
+  return { timed, tied, confirmed, latest }
+}
+
+export function filterTiedEdges(
+  edges: WorkflowEdge[],
+  taken: Set<string>,
+  conflicts: TiedTransitions,
+) {
+  if (!conflicts) return
+  const { timed, tied, confirmed } = conflicts
   for (const { id, source, target } of edges) {
     if (!timed.has(source) || !timed.has(target)) continue
     if ((tied.has(source) || tied.has(target)) && !confirmed.has(makeEdgeId(source, target)))
@@ -115,14 +139,14 @@ export async function ringVisits(
     }
   }
   all.push(...hints.values())
-  all.sort((a, b) => a.at - b.at)
   const result: Visit[] = []
-  for (let start = 0; start < all.length;) {
-    const first = all[start]
-    let end = start + 1
-    while (end < all.length && all[end].at === first.at) end++
-    const group = all.slice(start, end)
-    start = end
+  for (const { ordered, other } of clockTicks(all)) {
+    if (!other.length) {
+      result.push(...ordered)
+      continue
+    }
+    const group = ordered.length ? [...ordered, ...other] : other
+    const first = group[0]
     if (group.length === 1) {
       result.push(first)
       continue
@@ -142,7 +166,7 @@ export async function ringVisits(
     const conflict = group.some((v) => v.id !== first.id)
     const seen = new Set<string>()
     for (const visit of group) {
-      const key = JSON.stringify([visit.owner, visit.id])
+      const key = JSON.stringify([visit.owner, visit.id, visit.order])
       if (seen.has(key)) continue
       seen.add(key)
       if (conflict) visit.tied = true
@@ -152,6 +176,7 @@ export async function ringVisits(
   // Owners are private to the Go host. No call, session or batch fields belong
   // on the visit shared with the timeline.
   return {
+    conflicts: tiedTransitions(result),
     owners: result.map(({ owner }) => owner),
     visits: result.map(({ id, at, kind, tied }) => ({ id, at, kind, tied })),
   }

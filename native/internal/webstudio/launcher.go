@@ -10,7 +10,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/ring"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 )
@@ -30,6 +32,13 @@ type monitorWindow struct {
 	done         chan struct{}
 	picking      bool
 	noticeID     uint64
+	activity     *evidence.ActivityReader
+	warm         map[ring.StepRequest]*warmTask
+	sources      *core.Signal[map[string]*launcherSource]
+	stopWarm     func()
+	preview      *monitorSession
+	dialogue     dialogueReader
+	stepOrigin   string
 }
 
 type launcherPrefs struct {
@@ -37,24 +46,36 @@ type launcherPrefs struct {
 	Selected       string        `json:"selected"`
 	Desktop        bool          `json:"desktop"`
 	Hidden         bool          `json:"hidden"`
+	ManualExpand   bool          `json:"manualExpand,omitempty"`
+	PreviewPinned  bool          `json:"previewPinned,omitempty"`
+	LivePreview    bool          `json:"livePreview,omitempty"`
 	RegisteredOnly bool          `json:"registeredOnly,omitempty"`
 	Skin           launcher.Skin `json:"skin,omitempty"`
 }
 
 const launcherKey = "studio.launcher"
 
-// Decode the optional skin separately so even a malformed value leaves the
+// Decode optional appearance settings separately so a malformed value leaves the
 // user's project shortcuts, selection and monitoring scope intact.
 func parseLauncherPrefs(raw string) launcherPrefs {
 	var saved struct {
 		launcherPrefs
-		Skin json.RawMessage `json:"skin"`
+		Skin          json.RawMessage `json:"skin"`
+		PreviewPinned json.RawMessage `json:"previewPinned"`
 	}
 	if json.Unmarshal([]byte(raw), &saved) != nil {
 		return launcherPrefs{}
 	}
+	saved.launcherPrefs.PreviewPinned = string(saved.PreviewPinned) == "true"
 	var skin launcher.Skin
-	if json.Unmarshal(saved.Skin, &skin) == nil && skin.Valid() {
+	if json.Unmarshal(saved.Skin, &skin) != nil {
+		return saved.launcherPrefs
+	}
+	// Only previously saved preferences may name the retired floating skin.
+	if skin == "arc" {
+		skin = launcher.SkinRing
+	}
+	if skin.Valid() {
 		saved.launcherPrefs.Skin = skin
 	}
 	return saved.launcherPrefs
@@ -73,12 +94,13 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 	}
 	initial := launcher.State{
 		Page: "compact", Skin: l.prefs.Skin, RegisteredOnly: l.prefs.RegisteredOnly,
+		ManualExpand: l.prefs.ManualExpand, PreviewPinned: l.prefs.PreviewPinned, LivePreview: l.prefs.LivePreview,
 		Desktop: l.prefs.Desktop, CanLevel: desktop.Capabilities(cx).Level,
 	}
 	l.state = core.NewSignalFunc(cx, initial, func(a, b launcher.State) bool { return reflect.DeepEqual(a, b) })
-	width, height := launcher.Size(initial.Page)
+	width, height := launcher.MonitorSize(initial.Page, initial.Skin)
 	win := desktop.OpenWindow(cx, desktop.WindowOptions{
-		Key: "studio-launcher", Title: "桌面监控 · Workflow Lite", Width: width, Height: height, Hidden: true,
+		Key: "studio-launcher", Title: "桌面监控 · " + appName, Width: width, Height: height, Hidden: true,
 		Transparent: true, NoShadow: true, SkipTaskbar: true, TitleBar: core.TitleBarHidden,
 		PointerEvents: desktop.WindowPointerPainted, Workspaces: desktop.WindowWorkspacesAll,
 		Frame:       launcher.InitialFrame(cx, width, height),
@@ -89,10 +111,18 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 			s := l.state.GetUntracked()
 			if available := launcher.CanDesktop(child); available != s.CanDesktop {
 				s.CanDesktop = available
+				// The child first learns its display capabilities after creation.
+				// A display change must not replace an explicit destination.
+				if s.Skin == launcher.SkinDesktop && !l.prefs.Hidden && (s.Page == "compact" || s.Page == "peek") {
+					s.Page = s.RestingPage()
+				}
 				l.state.Set(s)
 			}
 		})
-		v := launcher.View{State: l.state.Get, Act: w.launcherAction, Drag: launcher.DragHandle, Drop: w.dropMonitorFolders}
+		orbit := monitorPage(child, w.monitorDir)
+		v := launcher.View{
+			Documents: w.monitorDocuments, PreviewVisit: w.previewVisit, VisitHistory: w.monitorHistory,
+			Orbit: orbit, Canvas: monitorCanvas(orbit), State: l.state.Get, Act: w.launcherAction, Drag: launcher.DragHandle, Drop: w.dropMonitorFolders}
 		return v.WindowContent(child)
 	})
 	if win != nil {
@@ -107,6 +137,9 @@ func (w *Window) startLauncher(p paths) {
 		return
 	}
 	cx := w.cx
+	l.activity = evidence.NewActivityReader()
+	w.bindLauncherWarm()
+	w.bindLauncherDialogue()
 	// A window close keeps the editor, its unsaved history, and the job alive.
 	// An explicit app quit still travels through onQuit and the save barrier.
 	l.main.OnClosing(cx, func(c *desktop.WindowClosing) {
@@ -128,10 +161,11 @@ func (w *Window) startLauncher(p paths) {
 	cx.Cleanup(cancel)
 	go func() {
 		defer close(l.done)
-		watchActiveLauncher(ctx, p, w.host, l.changes, func(rows []launcher.Project) {
+		watchActiveLauncher(ctx, p, w.host, l.changes, l.activity, func(snapshot launcherSnapshot) {
 			cx.Post(func() {
 				if ctx.Err() == nil {
-					l.publish(rows, w.ws.path, w.run)
+					l.sources.Set(snapshot.sources)
+					l.publish(snapshot.rows, w.ws.path, w.run)
 				}
 			})
 		})
@@ -146,6 +180,9 @@ func (w *Window) startLauncher(p paths) {
 }
 
 func (l *monitorWindow) stop() {
+	if l != nil && l.stopWarm != nil {
+		l.stopWarm()
+	}
 	if l != nil && l.cancel != nil {
 		l.cancel()
 		<-l.done
@@ -154,6 +191,7 @@ func (l *monitorWindow) stop() {
 func (l *monitorWindow) setPage(page string) {
 	s := l.state.GetUntracked()
 	s.Page = page
+	s.Dialogue = launcher.Dialogue{}
 	l.state.Set(s)
 }
 func (l *monitorWindow) notice(message string) {
@@ -182,11 +220,16 @@ func (l *monitorWindow) save(cx *core.Scope) {
 }
 
 func (l *monitorWindow) syncRoots(w *Window) {
-	next := launcherRegistry{roots: slices.Clone(l.prefs.Roots), registeredOnly: l.prefs.RegisteredOnly}
+	next := launcherRegistry{roots: slices.Clone(l.prefs.Roots), registeredOnly: l.prefs.RegisteredOnly, receipts: w.receipts}
 	if liveRun(w.run) {
 		next.runRoot, next.generation = w.ws.path, w.run.Generation
 	}
 	if !reflect.DeepEqual(next, l.requested) || l.requested.roots == nil {
+		if next.registeredOnly != l.requested.registeredOnly || !slices.Equal(next.roots, l.requested.roots) {
+			// Revoke the old live scope without dropping independently
+			// authorized history when changing the monitor's project list.
+			w.switchRingWorkspace(w.ws)
+		}
 		l.requested = next
 		// Coalesce back-to-back updates, including changes while the main window is hidden.
 		select {
@@ -263,7 +306,8 @@ func (prefs launcherPrefs) visibleProjects(rows []launcher.Project, root string,
 func (l *monitorWindow) publish(rows []launcher.Project, root string, r *output) {
 	l.rows = rows
 	s := l.state.GetUntracked()
-	previous := s.Current().Root
+	before := s.Current()
+	previous := before.Root
 	s.RegisteredOnly = l.prefs.RegisteredOnly
 	s.Selected = 0
 	s.Waiting = ""
@@ -288,7 +332,13 @@ func (l *monitorWindow) publish(rows []launcher.Project, root string, r *output)
 			s.Selected = i
 		}
 	}
-	if s.Page == "graph" && previous != "" && s.Current().Root != previous {
+	after := s.Current()
+	if s.Page == "dialogue" && (before.Root != after.Root || before.Ref != after.Ref ||
+		before.Generation != after.Generation || before.Temporary != after.Temporary || after.Status == "offline" ||
+		!slices.ContainsFunc(after.Steps, func(step launcher.Step) bool { return step.ID == s.Dialogue.StepID })) {
+		s.Page, s.Dialogue = "list", launcher.Dialogue{}
+	}
+	if (s.Page == "graph" || s.Page == "orbit") && previous != "" && after.Root != previous {
 		s.Page = "list"
 	}
 	l.state.Set(s)
@@ -311,6 +361,18 @@ func (w *Window) launcherExpanded() bool {
 	return s.Page != "compact" && !s.Desktop && !desktop.Minimized(l.cx) && l.cx.Env().Lifecycle() != core.LifecycleBackground
 }
 
+// Restore ordinary visibility without changing the saved window layer.
+func (l *monitorWindow) restore(cx *core.Scope) {
+	if s := l.state.GetUntracked(); s.Skin == launcher.SkinDesktop && s.CanDesktop {
+		l.setPage(s.RestingPage())
+	}
+	if l.prefs.Hidden {
+		l.prefs.Hidden = false
+		l.save(cx)
+	}
+	l.window.Focus()
+}
+
 func (w *Window) showLauncher() {
 	l := w.monitor
 	unavailable := func() {
@@ -325,7 +387,11 @@ func (w *Window) showLauncher() {
 		return
 	}
 	state := l.state.GetUntracked()
-	state.Page, state.Desktop = "list", false
+	if state.Skin == launcher.SkinDesktop && state.CanDesktop {
+		l.restore(w.cx)
+		return
+	}
+	state.Page, state.Desktop, state.Dialogue = "list", false, launcher.Dialogue{}
 	l.state.Set(state)
 	if l.prefs.Hidden || l.prefs.Desktop {
 		l.prefs.Hidden, l.prefs.Desktop = false, false

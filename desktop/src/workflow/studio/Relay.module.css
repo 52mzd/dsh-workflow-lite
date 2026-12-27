@@ -424,7 +424,17 @@
 }
 .card :global(.codex) {
   color: var(--gold-ink);
-  background: color-mix(in srgb, var(--gold-ink) 10%, var(--panel));
+}
+.card :global(.opencode),
+.segment button:has(:global(.opencode))[aria-pressed='true'] {
+  color: var(--symbol-base);
+}
+.card :global(.pi),
+.segment button:has(:global(.pi))[aria-pressed='true'] {
+  color: var(--success);
+}
+.card :is(:global(.codex), :global(.pi), :global(.opencode)) {
+  background: color-mix(in srgb, currentColor 10%, var(--panel));
 }
 .grip {
   color: var(--muted);
@@ -587,6 +597,10 @@ li:nth-child(even) .line > svg {
   padding: 3px;
   border-radius: 11px;
   background: var(--soft);
+}
+.clients {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .segment button:has(:global(.dsh))[aria-pressed='true'] {
   color: var(--accent);

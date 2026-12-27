@@ -1,35 +1,15 @@
 package runner
 
-import (
-	"regexp"
-	"strings"
-)
+import "github.com/52mzd/dsh-workflow-lite/native/internal/client"
 
 // Report verified observations only. Workflow Lite derives the task graph.
 // A proposal is consumed on its first result, including rejection. Preserve
 // tombstones until the end of the CLI batch so replays cannot advance status.
 type phaseCalls map[string]string
 
-var phaseCommand = regexp.MustCompile("^specrune[ \t]+context[ \t]+--mode[ \t]+phase[ \t]+--step[ \t]+([0-9]+[.][0-9]+)$")
-var wrappedCommand = regexp.MustCompile("^(?:/bin/)?(?:sh|bash|zsh) -lc '([^']+)'$")
+func phaseStep(command string) string { return client.PhaseStep(command) }
 
-func phaseStep(command string) string {
-	command = strings.TrimSpace(command)
-	if len(command) > 512 {
-		return ""
-	}
-	if parts := wrappedCommand.FindStringSubmatch(command); len(parts) > 0 {
-		command = parts[1]
-	}
-	if parts := phaseCommand.FindStringSubmatch(command); len(parts) > 0 {
-		return parts[1]
-	}
-	return ""
-}
-
-func missingStep(output string) bool {
-	return strings.Contains(output, "workflow.md 里找不到该步骤")
-}
+func missingStep(output string) bool { return client.MissingStep(output) }
 
 func (calls phaseCalls) propose(id, command string) {
 	if id == "" {

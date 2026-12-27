@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { canvasSessions, type Bound, type LiveRun } from './execution'
-import { candidates, canManage, roles } from './ManagedPlan'
+import { candidates, canManage, roles, sessionKey } from './ManagedPlan'
 import { ManagedDialog } from './ManagedDialog'
 import { RecordReader } from './Records'
 import { threads } from './Sessions'
@@ -74,7 +74,25 @@ it('accepts three existing sessions but cannot review an implementation or origi
   expect(roles(rows, 'codex:a', 'dsh:missing', 'codex:c').plan).toBeUndefined()
 })
 
+it('keeps relay-only clients out of automated management even for a matching existing session', () => {
+  const extra = threads(
+    [],
+    [
+      { ...origin, host: 'opencode' },
+      { ...origin, host: 'pi' },
+    ],
+    [task],
+  )
+  expect(candidates(extra, task)).toEqual([])
+  expect(roles(extra, 'opencode:a', '', '').plan).toBeUndefined()
+  expect(roles([...rows, ...extra], 'codex:a', 'pi:a', '').plan).toBeUndefined()
+  expect(roles([...rows, ...extra], 'codex:a', '', 'opencode:a').plan).toBeUndefined()
+})
+
 it('excludes stale, unavailable, and rebound conversations even if a local report remains', () => {
+  expect(
+    roles([{ ...rows[0], unavailable: '已失效' }], sessionKey(rows[0]), '', '').plan,
+  ).toBeUndefined()
   const invalid = [
     { ...origin, generation: 'archived' },
     { ...origin, session: 'b', host: 'dsh' as const, task: 'other' },

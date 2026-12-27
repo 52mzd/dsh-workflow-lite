@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Workflow Lite",
+  "productName": "SpecRune",
   "version": "0.1.0",
   "identifier": "app.workflowlite.desktop",
   "build": {
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "dragDropEnabled": false,
-        "title": "Workflow Lite",
+        "title": "SpecRune",
         "width": 1320,
         "height": 840,
         "minWidth": 940,
@@ -39,6 +39,10 @@
     ],
     "resources": {
       "../panel/host.mjs": "panel/host.mjs",
+      "../panel/installer.mjs": "panel/installer.mjs",
+      "../panel/codex-host.mjs": "panel/codex-host.mjs",
+      "../panel/codex-plugin.mjs": "panel/codex-plugin.mjs",
+      "../panel/host-ownership.mjs": "panel/host-ownership.mjs",
       "../panel/subprocess.mjs": "panel/subprocess.mjs",
       "../panel/vendor/": "panel/vendor/",
       "../runtime/": "runtime/"

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeEdgeId } from '../../../../src/shared/model'
 import { PACK_FORMAT, PACK_KIND } from '../../../../src/shared/pack'
-import { move, starter, type Flow } from '../../model'
+import { move, starter, type Flow, type RelayHost } from '../../model'
 import { serializeWorkflow } from '..'
 import { Relay } from './Relay'
 import {
@@ -31,7 +31,7 @@ const task: TaskRow = {
   status: 'in_progress',
   updated: 4,
 }
-function render(flow: Flow, linked?: TaskRow) {
+function render(flow: Flow<RelayHost>, linked?: TaskRow) {
   const raw = JSON.stringify({ flows: [flow], current: flow.id })
   vi.stubGlobal('localStorage', { getItem: () => raw })
   return renderToStaticMarkup(
@@ -65,6 +65,22 @@ it('shows independent execution and the three-stage handoff without approving au
 it('retains the selected task by identity and prevents silent retargeting after replacement', () => {
   expect(render(starter(), task)).toMatch(/value="cleanup" selected/)
   expect(render(starter(), { ...task, generation: 'other' })).toContain('任务已变更')
+})
+
+it('keeps OpenCode and Pi assignments through preview and saved draft restoration', () => {
+  const initial = starter()
+  const first = updateStage(initial, initial.nodes[0].id, { host: 'opencode' })
+  const edited = updateStage(first, initial.nodes[1].id, { host: 'pi' })
+  const raw = JSON.stringify({ current: edited.id, flows: [edited] })
+  const [restored] = restoreLibrary(raw).flows
+  expect(checkPlan(restored).map((s) => s.host)).toEqual(['opencode', 'pi', 'dsh'])
+  const html = render(restored)
+  expect(html).toContain('下一步交给 Pi')
+  expect(html).toContain('需求交付 · OpenCode / Pi / DSH')
+  expect(html).toMatch(/aria-pressed="true"><span class="agent opencode"/)
+  expect(html).toContain('agent pi')
+  expect(html).toContain('agent codex')
+  expect(() => restoreLibrary(raw.replace('opencode', 'unsupported'))).toThrow('读取')
 })
 
 it('round trips unfinished drafts and their selected ID, keeping a usable library after removal', () => {
@@ -126,6 +142,10 @@ it('opens imported graphs as a single turn and retains conditional branches on J
   expect(reassigned.nodes[2].prompt).toBe(flow.nodes[2].prompt)
   const stages = checkPlan(reassigned)
   expect(stages).toHaveLength(1)
+  for (const host of ['opencode', 'pi'] as const) {
+    const imported = checkPlan(updateStage(flow, flow.nodes[1].id, { host }))
+    expect(imported).toEqual([{ ...stages[0], role: flow.nodes[0].role, host }])
+  }
   expect(stages[0].prompt).toContain('VERDICT:')
   expect(stages[0].prompt).toContain('循环')
   expect(serializeWorkflow(exportGraph(reassigned))).toBe(flow.source)

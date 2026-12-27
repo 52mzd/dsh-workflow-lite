@@ -1,0 +1,122 @@
+package hostkit
+
+import (
+	"archive/tar"
+	"bytes"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestReceiptKitSelection(t *testing.T) {
+	data := t.TempDir()
+	s := New(t.TempDir(), data)
+	ctx := t.Context()
+	published, local := release.Packages, release.Receipts.Packages
+	t.Cleanup(func() { release.Packages, release.Receipts.Packages = published, local })
+	release.Packages, release.Receipts.Packages = map[string]string{}, map[string]string{}
+	write := func(file string, data []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cli := "specrune-" + target()
+	bin := "bin/specrune"
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	adapter := fixture(t, "src/install.mjs", tar.TypeReg)
+	for _, name := range []string{"specrune-codex", "specrune-pi", "specrune-opencode", cli} {
+		payload := adapter
+		if name == cli {
+			payload = fixture(t, bin, tar.TypeReg)
+		}
+		release.Packages[name] = integrity(payload)
+		write(filepath.Join(s.bundle, name+".tgz"), payload)
+	}
+	requests := 0
+	s.client.Transport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.Path != "/specrune-pi/-/specrune-pi-"+Version()+".tgz" {
+			t.Fatalf("unexpected online adapter %v", r.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(adapter))}, nil
+	})
+	old, err := s.Prepare(ctx, "local", "pi")
+	if err != nil || old.CLI != CLIPath(data) || old.Version != Version() || old.Published != nil {
+		t.Fatalf("published-only bundle: %v %v", old, err)
+	}
+	if _, err := s.ReceiptCLI(ctx); err == nil {
+		t.Fatal("used published CLI for workflow.read")
+	}
+	write(filepath.Join(s.bundle, "receipt-version"), []byte(ReceiptVersion()))
+	reject := func() {
+		t.Helper()
+		if _, err := s.Prepare(ctx, "local", "pi"); err == nil {
+			t.Fatal("invalid receipt bundle fell back to published adapter")
+		}
+		if _, err := s.ReceiptCLI(ctx); err == nil {
+			t.Fatal("invalid receipt bundle yielded a reader")
+		}
+	}
+	reject()
+	for name, entry := range map[string]string{"specrune-pi": "src/extension.ts", "specrune-opencode": "src/plugin.ts", cli: bin} {
+		payload := fixture(t, entry, tar.TypeReg)
+		release.Receipts.Packages[name] = integrity(payload)
+		write(filepath.Join(s.receipts.bundle, name+".tgz"), payload)
+	}
+	kit, err := s.Prepare(ctx, "local", StandaloneHosts()...)
+	if err != nil || kit.Version != ReceiptVersion() || kit.CLI == old.CLI || kit.Published == nil || kit.Published.CLI != old.CLI || kit.Published.Version != old.Version {
+		t.Fatalf("combined bundle: %v %v", kit, err)
+	}
+	for _, host := range StandaloneHosts() {
+		dir := s.receipts.cache
+		if host == "codex" {
+			dir = s.cache
+		}
+		if kit.Packages[host] != filepath.Join(dir, "specrune-"+host) {
+			t.Fatalf("incorrect %s adapter root", host)
+		}
+	}
+	if reader, err := s.ReceiptCLI(ctx); err != nil || reader != kit.CLI {
+		t.Fatal("reader and adapters use different releases", err)
+	}
+	if legacy, err := s.PrepareLegacy(ctx, "local", "pi"); err != nil || legacy.CLI != old.CLI || legacy.Packages["pi"] != old.Packages["pi"] {
+		t.Fatal("legacy tools were replaced", err)
+	}
+	file := filepath.Join(s.receipts.bundle, "specrune-opencode.tgz")
+	write(file, []byte("broken"))
+	reject()
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	if codex, err := s.Prepare(ctx, "local", "codex"); err != nil || codex.CLI != old.CLI || requests != 0 {
+		t.Fatal("unrelated kit affected or implicit download", err)
+	}
+	if online, err := s.Prepare(ctx, "online", "pi"); err != nil || online.CLI != old.CLI || requests != 1 {
+		t.Fatal("explicit online must use the published version only", err)
+	}
+	write(file, fixture(t, "src/plugin.ts", tar.TypeReg))
+	// A malformed cache directory used to expose its absolute path to the panel.
+	pi := kit.Packages["pi"]
+	if err := os.Rename(pi, pi+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	write(pi, []byte("not a directory"))
+	if _, err := s.Prepare(ctx, "local", "pi"); err == nil || strings.Contains(err.Error(), data) || !strings.Contains(err.Error(), "缓存") {
+		t.Fatal("unsafe cache diagnostic", err)
+	}
+	write(kit.CLI, []byte("bad"))
+	if _, err := s.ReceiptCLI(ctx); err == nil || !strings.Contains(err.Error(), "缓存") {
+		t.Fatal("accepted modified private CLI", err)
+	}
+}

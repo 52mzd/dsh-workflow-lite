@@ -34,6 +34,46 @@ func fixture(t *testing.T) (string, func(string, string)) {
 
 const pointer = ".runtime/sessions/"
 
+func TestArchiveScanKeepsSameNamedTasksSeparate(t *testing.T) {
+	root, write := fixture(t)
+	write("tasks/same/task.json", `{"title":"Current"}`)
+	write("tasks/archive/2026-10/same/task.json", `{"title":"October"}`)
+	write("tasks/archive/2026-11/same/task.json", `{"title":"November"}`)
+	write("tasks/archive/bad-month/same/task.json", `{"title":"Invalid"}`)
+	spec, err := os.OpenRoot(filepath.Join(root, ".specrune"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spec.Close()
+	var idx index
+	check := func(active string, latest string) {
+		t.Helper()
+		c := idx.scan(spec, root)
+		idx.prune()
+		if len(c.Tasks) != 3 || len(idx.files) != 3 {
+			t.Fatalf("tasks=%v cached=%d", c.Tasks, len(idx.files))
+		}
+		selected := c.Find(idx.taskFor(root, "same"))
+		if selected == nil || selected.ID != active || selected.Title != latest {
+			t.Fatalf("selected=%+v", selected)
+		}
+		older := c.Find(idx.taskFor(root, "tasks/archive/2026-10/same"))
+		if older == nil || older.Title != "October" || !older.Archived {
+			t.Fatalf("older=%+v", older)
+		}
+	}
+	check("same", "Current")
+	check("same", "Current")
+	if err := spec.Mkdir("tasks/archive/2026-12", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := spec.Rename("tasks/same", "tasks/archive/2026-12/same"); err != nil {
+		t.Fatal(err)
+	}
+	write("tasks/archive/2026-12/same/task.json", `{"title":"December"}`)
+	check("archive/2026-12/same", "December")
+}
+
 func TestHostSelectionAndPointerFallback(t *testing.T) {
 	root, write := fixture(t)
 	write("tasks/a/task.json", `{"title":"Alpha","status":"planning"}`)

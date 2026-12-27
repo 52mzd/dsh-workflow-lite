@@ -3,12 +3,14 @@
 package follow
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 )
 
 // A candidate is for discovery only. The caller must check the live pointer
@@ -19,7 +21,8 @@ type Candidate struct {
 }
 
 func BindingCandidates(folder string) ([]Candidate, error) {
-	nav, err := NewFeed().navigation(folder)
+	// A manual candidate still needs its own resume proof and confirmation.
+	nav, err := NewFeed().historyCatalog(context.Background(), folder)
 	if err != nil {
 		return nil, err
 	}
@@ -36,14 +39,34 @@ func BindingCandidates(folder string) ([]Candidate, error) {
 	return rows, nil
 }
 
-var keySuffix = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?$`)
+type sessionPointer struct {
+	Task     string `json:"current_task"`
+	Seen     string `json:"last_seen_at"`
+	Platform string `json:"platform"`
+}
+
+// Older CLIs wrote "session" or omitted the platform. An explicit
+// conflicting platform must not associate a native store with this task.
+func readPointer(data []byte, host string) *sessionPointer {
+	var p *sessionPointer
+	if json.Unmarshal(data, &p) != nil || p == nil {
+		return nil
+	}
+	if (host == "opencode" || host == "pi") && p.Platform != "" && p.Platform != "session" && p.Platform != host {
+		return nil
+	}
+	return p
+}
 
 // Match SpecRune's SanitizeKey, rejecting lossy substitutions or truncation
 // for control. DSH clients return either the full session ID or the bare ID.
 func SessionKey(host, session string) (string, error) {
-	id := strings.TrimPrefix(session, "session-")
+	id := session
+	if host == "dsh" {
+		id = strings.TrimPrefix(session, "session-")
+	}
 	key := host + "_" + id
-	if (host != "codex" && host != "dsh") || !keySuffix.MatchString(id) || len(key) > 160 {
+	if !client.SupportsRelay(host) || !keySuffix.MatchString(id) || len(key) > 160 {
 		return "", errors.New("无效的客户端会话标识。")
 	}
 	return key, nil
@@ -78,11 +101,8 @@ func CurrentBinding(project *os.Root, host, session string) (Binding, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		var p *struct {
-			Task string `json:"current_task"`
-			Seen string `json:"last_seen_at"`
-		}
-		if err != nil || json.Unmarshal(raw, &p) != nil || p == nil {
+		p := readPointer(raw, host)
+		if err != nil || p == nil {
 			return Binding{}, errors.New("无法核实 SpecRune 的当前会话绑定。")
 		}
 		b.Ref, b.Seen, b.Bound = strings.TrimSpace(p.Task), stamp, millis(p.Seen)

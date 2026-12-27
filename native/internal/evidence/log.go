@@ -5,6 +5,7 @@ package evidence
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"io"
@@ -34,7 +35,7 @@ func tailAt(f *os.File, offset int64) [32]byte {
 // DSH appends independent zstd frames, Codex appends plain JSON lines.
 // A partially written frame is retried from its start. A partial JSON line
 // likewise stays uncommitted until the writer adds its terminating newline.
-func (l *sessionLog) refresh(root *os.Root, info os.FileInfo, key sessionKey) {
+func (l *sessionLog) refresh(ctx context.Context, root *os.Root, info os.FileInfo, key sessionKey) {
 	f, err := root.Open(l.path)
 	if err != nil {
 		return
@@ -48,6 +49,7 @@ func (l *sessionLog) refresh(root *os.Root, info os.FileInfo, key sessionKey) {
 		tailAt(f, l.offset) != l.tail {
 		*l = sessionLog{path: l.path}
 	}
+	previous := l.stamp
 	l.stamp = info
 	if l.header && !l.valid {
 		return
@@ -71,8 +73,17 @@ func (l *sessionLog) refresh(root *os.Root, info os.FileInfo, key sessionKey) {
 		input = decoder
 	}
 	stream := bufio.NewReaderSize(input, 64<<10)
+	var lines recordBuffer
+	if key.host == "codex" {
+		lines.skip = next.skipNonCall
+	}
 	for {
-		line, size, err := readLine(stream)
+		if ctx.Err() != nil {
+			// The next read must still see the uncommitted suffix.
+			l.stamp = previous
+			return
+		}
+		line, size, err := lines.read(stream)
 		if err == io.EOF {
 			if compressed {
 				if size != 0 {
@@ -102,24 +113,59 @@ func (l *sessionLog) refresh(root *os.Root, info os.FileInfo, key sessionKey) {
 	*l = next
 }
 
-// Ignore oversized records (typically image data) without retaining them
-// or preventing subsequent small tool calls from reaching the canvas.
+// A one-off header.
 func readLine(r *bufio.Reader) ([]byte, int64, error) {
+	var line recordBuffer
+	return line.read(r)
+}
+
+// Drain to the exact next line boundary without copying even a partial image
+// or compacted transcript. An unterminated line must be retried on append.
+func discardLine(r *bufio.Reader) (int64, error) {
+	var n int64
+	for {
+		part, err := r.ReadSlice('\n')
+		n += int64(len(part))
+		if err != bufio.ErrBufferFull {
+			return n, err
+		}
+	}
+}
+
+// Ownership ends with a single scan. Long lines (often screenshots) share
+// scratch space, never retained in a session cursor or pooled between tasks.
+// Like ReadSlice, the result is valid only until the next read.
+type recordBuffer struct {
+	scratch []byte
+	skip    func(prefix []byte) bool
+}
+
+func (b *recordBuffer) read(r *bufio.Reader) ([]byte, int64, error) {
 	const maxRecord = 8 << 20
-	var line []byte
+	b.scratch = b.scratch[:0]
 	var size int64
 	for {
 		part, err := r.ReadSlice('\n')
+		first := size == 0
 		size += int64(len(part))
-		if size > maxRecord {
-			line = nil
-		} else if len(line) == 0 && err == nil {
-			return part, size, nil
-		} else {
-			line = append(line, part...)
+		if size > maxRecord || first && b.skip != nil && b.skip(part) {
+			if err == bufio.ErrBufferFull {
+				rest, end := discardLine(r)
+				return nil, size + rest, end
+			}
+			return nil, size, err
 		}
+		if len(b.scratch) == 0 && err != bufio.ErrBufferFull {
+			return part, size, err
+		}
+		if size > int64(cap(b.scratch)) {
+			grown := make([]byte, len(b.scratch), min(maxRecord, size*2))
+			copy(grown, b.scratch)
+			b.scratch = grown
+		}
+		b.scratch = append(b.scratch, part...)
 		if err != bufio.ErrBufferFull {
-			return line, size, err
+			return b.scratch, size, err
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 )
@@ -31,7 +32,7 @@ func managementHarness(t *testing.T) (executionScreen, managementRequest) {
 			fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q}}`+"\n", id, c.root))
 	}
 	bindingFile(t, filepath.Join(c.root, ".specrune/.runtime/sessions/dsh_worker.json"), `{"current_task":"demo"}`)
-	key := "--" + strings.ReplaceAll(strings.Trim(c.root, "/"), "/", "-") + "--"
+	key := evidence.DSHProjectKey(c.root)
 	bindingFile(t, filepath.Join(os.Getenv("DSH_HOME"), "sessions", key, "session-worker/session.v4.jsonl"),
 		fmt.Sprintf(`{"type":"session","id":"session-worker","cwd":%q}`+"\n", c.root))
 	return c, managementRequest{Root: c.root, Task: tasks[0].ID, Generation: tasks[0].Generation, Goal: "核实任务进展",

@@ -201,43 +201,20 @@ func TestVerifiedExternalSessionCanBeUnavailable(t *testing.T) {
 	}
 }
 
-const mockSpec = `#!/bin/sh
-set -eu
-test -z "${DSH_SESSION_ID-}${CODEX_THREAD_ID-}${SPECRUNE_CONTEXT_ID-}"
-test "$3 $4" = "--repo ."
-case "$1 $2" in
-  "task start")
-    test "$5 $6 $7 $8" = "--json --context-key dsh_local .specrune/tasks/demo"
-    mkdir -p .specrune/.runtime/sessions
-    echo '{"current_task":".specrune/tasks/demo"}' > .specrune/.runtime/sessions/dsh_local.json
-    echo '{"taskRef":".specrune/tasks/demo","degraded":false}'
-    ;;
-  "context compile")
-    test "$5 $6 $7 $8" = "--role check --task .specrune/tasks/demo"
-    echo '{"task":".specrune/tasks/demo","role":"check","context":"the task","warnings":["warning"]}'
-    ;;
-  *) exit 1 ;;
-esac
-if test -f replace; then
-    mv .specrune/tasks/demo .specrune/tasks/before
-    cp -R .specrune/tasks/before .specrune/tasks/demo
-fi
-`
-
 func TestBindingCLIRechecksBothBoundaries(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
-	}
 	for _, mode := range []string{"ok", "context", "task"} {
 		t.Run(mode, func(t *testing.T) {
 			ws, e := bindingProject(t)
-			trusted := t.TempDir()
-			for path, text := range map[string]string{ws.path: "#!/bin/sh\nexit 1", trusted: mockSpec} {
-				if err := os.WriteFile(filepath.Join(path, "specrune"), []byte(text), 0700); err != nil {
-					t.Fatal(err)
-				}
+			trusted := filepath.Join(t.TempDir(), "全局工具 & (%TEMP%)!")
+			if err := os.Mkdir(trusted, 0700); err != nil {
+				t.Fatal(err)
 			}
-			t.Setenv("PATH", strings.Join([]string{".", ws.path, trusted, "/bin", "/usr/bin"}, ":"))
+			fixtureClient(t, trusted, "specrune")
+			shadow := fixtureClient(t, ws.path, "specrune")
+			if err := os.WriteFile(shadow, []byte("exit 1\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", strings.Join([]string{".", ws.path, trusted}, string(os.PathListSeparator)))
 			for _, v := range []string{"CODEX_THREAD_ID", "DSH_SESSION_ID", "SPECRUNE_CONTEXT_ID"} {
 				t.Setenv(v, "outside")
 			}

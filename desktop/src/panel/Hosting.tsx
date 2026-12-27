@@ -3,10 +3,9 @@ import { PackageCheck, RefreshCw } from 'lucide-react'
 import { Dialog } from '../ui'
 import { base } from '../model'
 import DshPlugin from './DshPlugin'
-import { type HostStatus, request } from './bridge'
+import { hostTitles as titles, type HostStatus, request } from './bridge'
 import './panel.css'
 
-const titles = { pi: 'Pi', claude: 'Claude Code', opencode: 'OpenCode', codex: 'Codex' }
 interface Plan {
   row: HostStatus
   output: string
@@ -43,7 +42,7 @@ export default function Hosting({
         '/specrune/hosts' + (root ? '?dir=' + encodeURIComponent(root) : ''),
       )
       if (!result.hosts?.length) throw Error(result.error || '未读取到宿主列表')
-      setRows(result.hosts.filter((r) => r.manageable))
+      setRows(result.hosts.filter((r) => r.manageable && Object.hasOwn(titles, r.host)))
     } catch (e) {
       setError(String(e))
     } finally {
@@ -93,7 +92,7 @@ export default function Hosting({
                 检查适配
               </button>
             </div>
-            <p>检查时会通过 npx 下载并运行与本机 SpecRune 匹配的安装器。安装或卸载前可预览变更。</p>
+            <p>Codex 使用应用内置的安装器，其他宿主通过 npx 获取。安装或卸载前可预览变更。</p>
             <p>安装宿主会自动安装全局 Skills，卸载宿主时保留。</p>
             <p>
               {root

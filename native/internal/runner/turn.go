@@ -6,6 +6,9 @@ import "context"
 // program path, a protocol request id, or an arbitrary resume argument.
 type Turn struct {
 	Engine, Executable, Workspace, Prompt, Model, Provider, Resume string
+	// Resolved by the host from verified local Pi metadata. Passing a
+	// prefix to --session could otherwise match an unrelated session.
+	SessionFile string
 }
 
 // Protocol adapters call hooks serially. A request context ends when the

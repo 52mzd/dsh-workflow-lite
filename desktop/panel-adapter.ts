@@ -45,6 +45,13 @@ export function adapt(source: string) {
   )
   replace('const plats = p.platforms || {};', 'const plats = {...p.platforms, dsh: false};')
   replace('{ key: "dsh", label: "DSH", fixed: true },', '')
+  // The pinned DSH panel also serves other products. Limit both its setup
+  // wizard and its host picker to the desktop application's adapters.
+  replace(
+    '{ key: "claude", label: "Claude Code", hint: "项目级装配 .claude/（全局装配请去「宿主适配」区）" },',
+    '',
+  )
+  replace('{ key: "claude", label: "Claude Code" },', '')
   replace('useEffect(() => { refreshHosts(meta.active); }, [meta.active, refreshHosts]);', '')
   // Global installers are only queried from the desktop host sheet, on demand.
   replace('return refreshHosts(meta.active);', '')

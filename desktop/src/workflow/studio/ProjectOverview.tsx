@@ -18,11 +18,11 @@ import {
   Workflow,
 } from 'lucide-react'
 import { errorMessage } from '../../../../src/client/rpc'
-import { base } from '../../model'
+import { base, clientName } from '../../model'
 import { invoke } from '../../shell'
 import { request } from '../../panel/bridge'
 import type { Project } from '../../projects/catalog'
-import { type TaskRow, taskStatus } from './model'
+import { isAutoTask, type TaskRow, taskStatus } from './model'
 import { DocReader, TaskDocuments } from './TaskDocuments'
 import { LibraryArt } from './StudioArtwork'
 import { ProjectHosts } from './ProjectHosts'
@@ -76,6 +76,7 @@ function TaskLine({
   archive: () => void
   disabled: boolean
 }) {
+  const host = clientName(row.host)
   const Icon = row.archived
     ? Archive
     : row.status === 'completed'
@@ -93,12 +94,12 @@ function TaskLine({
           <strong>{row.title}</strong>
           <small>
             {taskStatus(row)}
-            {row.host && ' · ' + (row.host === 'dsh' ? 'DSH' : 'Codex')}
+            {host && ' · ' + host}
             {row.archived && ' · ' + row.id.split('/')[1]}
             {row.updated > 0 && !row.archived && ' · ' + date.format(row.updated)}
           </small>
         </span>
-        {row.active && !row.archived && (
+        {isAutoTask(row) && !row.archived && (
           <span className={css.live} title="当前会话">
             <Radio size={14} />
           </span>

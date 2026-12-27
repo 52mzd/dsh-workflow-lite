@@ -34,6 +34,15 @@ func TestManagedLauncherControls(t *testing.T) {
 		t.Fatal("temporary task is actionable")
 	}
 	p.Temporary = false
+	for _, host := range []string{"pi", "opencode", "multiple"} {
+		p.Host = host
+		refresh("list", "")
+		if app.Exists("id:launcher-manage") {
+			t.Fatal("unattended management for", host)
+		}
+		press("sessions", "sessions", p.Root)
+	}
+	p.Host = "codex"
 	refresh("list", "")
 	press("manage", "manage", p.Root)
 	p.Managed, p.JobID, p.Round, p.Phase, p.Status = true, "job-1", 2, "独立审查", "running"

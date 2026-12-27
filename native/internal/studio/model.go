@@ -68,7 +68,7 @@ func (a *app) notify(message string) {
 }
 func (a *app) problem(err error) {
 	if err != nil {
-		a.cx.ShowAlert(core.AlertConfig{Title: "Workflow Lite", Message: err.Error()}, nil)
+		a.cx.ShowAlert(core.AlertConfig{Title: appName, Message: err.Error()}, nil)
 	}
 }
 

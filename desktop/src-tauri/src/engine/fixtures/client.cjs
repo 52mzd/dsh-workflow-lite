@@ -88,6 +88,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   const { jsonrpc, method, params, id, result } = JSON.parse(line)
   assert.equal(jsonrpc, dsh ? '2.0' : undefined)
   const reply = (result = {}) => send({ id, result })
+  if (dsh && method?.startsWith('session/') && !params.sessionId) {
+    assert.deepEqual(params, {})
+    const message = {
+      'session/wait': 'session/wait requires a sessionId string',
+      'session/resume': 'session/resume requires a non-empty sessionId string',
+      'session/working-directory/get': 'working-directory requests require a non-empty sessionId',
+    }[method]
+    assert.ok(message)
+    return send({ id, error: { code: -32603, message } })
+  }
   switch (method) {
     case 'initialize':
       if (dsh) {
@@ -98,8 +108,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       }
       return reply(dsh ? { serverInfo: { name: 'deepseek-harness-sdk-runtime' } } : {})
     case 'initialized':
-    case 'shutdown':
       return
+    case 'shutdown':
+      return reply()
     case 'session/resume':
       return reply()
     case 'session/working-directory/get':

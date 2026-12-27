@@ -10,11 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/panel"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 )
 
@@ -122,15 +122,7 @@ func (ws *workspace) cliTask(entry follow.Entry) (follow.Entry, error) {
 // Desktop launchers can inherit a minimal PATH. Search only absolute
 // directories outside the project, including for npm's node interpreter.
 func specProgram(root string) (string, string, error) {
-	paths := filepath.SplitList(os.Getenv("PATH"))
-	if dir, err := os.UserHomeDir(); err == nil {
-		for _, sub := range []string{".local/bin", ".volta/bin", ".npm-global/bin", ".cargo/bin", "AppData/Roaming/npm", "AppData/Local/Programs/nodejs"} {
-			paths = append(paths, filepath.Join(dir, sub))
-		}
-	}
-	if runtime.GOOS != "windows" {
-		paths = append(paths, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
-	}
+	paths := filepath.SplitList(panel.SearchPath())
 	outside := func(path string) bool {
 		if !filepath.IsAbs(path) {
 			return false
@@ -183,11 +175,16 @@ func (ws *workspace) runSpec(parent context.Context, out any, args ...string) er
 	}
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd, err := runner.ClientCommand(ctx, exe, args...)
+	if err != nil {
+		return err
+	}
 	cmd.Dir = ws.path
 	cmd.WaitDelay = 2 * time.Second
 	runner.PrepareCommand(cmd)
-	for _, pair := range cmd.Environ() {
+	env := cmd.Environ()
+	cmd.Env = nil
+	for _, pair := range env {
 		name, _, _ := strings.Cut(pair, "=")
 		key := strings.ToUpper(name)
 		if key == "PATH" || key == "CODEX_THREAD_ID" || key == "SPECRUNE_CONTEXT_ID" || key == "CURSOR_CONVERSATION_ID" || key == "CURSOR_CONVERSATIONID" || key == "COPILOT_SESSIONID" ||

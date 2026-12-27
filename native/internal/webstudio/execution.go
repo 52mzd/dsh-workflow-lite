@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -153,7 +154,10 @@ func (w *Window) startPlan(p executionPlan, respond answer) {
 	dir := filepath.Join(w.data, "runs")
 	// Storage belongs to the event loop. Probe the SDK only after the
 	// requested stages (including any recorded session) have been resolved.
-	available := map[string]clientInfo{"codex": w.client("codex"), "dsh": w.client("dsh")}
+	available := map[string]clientInfo{}
+	for _, c := range w.clients() {
+		available[c.Host] = c
+	}
 	ctx, override := cx.Context(), w.sdkOverride()
 	go func() {
 		err := p.resolve(ws, dir)
@@ -185,9 +189,22 @@ func planClients(ctx context.Context, p *executionPlan, available map[string]cli
 		if _, ok := clients[s.Host]; ok {
 			continue
 		}
-		c := available[s.Host]
+		c, ok := available[s.Host]
+		if !ok || c.Host != s.Host || !client.SupportsRelay(c.Host) {
+			return nil, core.AlertConfig{}, errors.New("找不到指定的接力客户端。")
+		}
 		if !c.Available {
 			return nil, core.AlertConfig{}, errors.New(c.Error)
+		}
+		if c.Host == "dsh" {
+			path, err := runner.ResolveDSHSDK(ctx, c.Path, p.Root, c.Custom, p.needsDSHResume())
+			if err != nil {
+				return nil, core.AlertConfig{}, err
+			}
+			if path != c.Path {
+				programs = append(programs, sdkDesktopNotice)
+				c.Path = path
+			}
 		}
 		if p.original != nil && !legacyDSH {
 			c.Model, c.Provider = p.original.Model, p.original.Provider
@@ -197,6 +214,11 @@ func planClients(ctx context.Context, p *executionPlan, available map[string]cli
 				return nil, core.AlertConfig{}, err
 			}
 			c.Model, c.Provider = sdk.Model, sdk.Provider
+		}
+		if c.Host != "dsh" {
+			if err := runner.ValidateModel(c.Host, c.Model); err != nil {
+				return nil, core.AlertConfig{}, err
+			}
 		}
 		clients[s.Host] = c
 		model := cmp.Or(c.Model, "客户端默认模型")
@@ -227,13 +249,19 @@ func planClients(ctx context.Context, p *executionPlan, available map[string]cli
 			}
 			summary = fmt.Sprintf("本机执行 · 第 %d 步「%s」\n%s\n%s", p.continuing.Stage+1, p.original.Name, p.session, modelSource)
 		}
-		if p.Stages[0].Host == "codex" {
+		switch p.Stages[0].Host {
+		case "codex":
 			summary += "\n如本机会话可共享，将沿用原会话权限。请勿在两端同时发送。"
+		case "opencode", "pi":
+			summary += "\n请先结束原客户端的当前操作，接管期间请勿在原端同时发送。"
 		}
 		summary += "\n仅追加一轮，不重放后续步骤。"
 	}
 	if p.Task != "" {
 		summary += "\n关联任务 · " + p.task.Title
+	}
+	if _, ok := clients["opencode"]; ok {
+		summary += "\nOpenCode 沿用原客户端的权限设置，已授权的工具可直接运行。"
 	}
 	msg := strings.Join([]string{p.Root, summary, strings.Join(programs, "\n"), "指令、任务资料和交接内容将发送给所选模型，可能产生费用并修改文件。客户端提出的审批仍需逐项处理。"}, "\n\n")
 	return clients, core.AlertConfig{Title: title, Message: msg, Cancelable: true, Actions: []core.AlertAction{{Label: button}, {Label: "取消", Role: core.AlertCancel}}}, nil
@@ -287,10 +315,7 @@ func (w *Window) confirmPlan(ws *workspace, p *executionPlan, dir string, client
 }
 
 func clientName(host string) string {
-	if host == "dsh" {
-		return "DSH"
-	}
-	return "Codex"
+	return client.Lookup(host).Name
 }
 
 var codexWriterConflict = regexp.MustCompile(`^thread [A-Za-z0-9][A-Za-z0-9._-]* already has an active writer$`)

@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('Save before closing Workflow Lite', () => {
+describe('Save before closing SpecRune', () => {
   it('waits for the current editor and holds changes through native confirmation', async () => {
     vi.useFakeTimers()
     const flush = vi.fn(

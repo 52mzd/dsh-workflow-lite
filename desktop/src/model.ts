@@ -7,9 +7,18 @@ import {
   type Workflow,
 } from './workflow'
 import { uid } from './uid'
+import { clientNames, type Host, type RelayHost } from './clientHosts'
 export { uid } from './uid'
+export {
+  clientName,
+  isWorkflowHost,
+  isRelayHost,
+  relayHosts,
+  workflowHosts,
+  type Host,
+  type RelayHost,
+} from './clientHosts'
 
-export type Host = 'dsh' | 'codex'
 export type Role = 'research' | 'implement' | 'check'
 export type Tool = Host | 'specrune' | 'node'
 export type Settings = { recent: string[]; tools: Partial<Record<Tool, string>> }
@@ -40,19 +49,19 @@ export type Task = {
   prd: string
   bindings: Binding[]
 }
-export type Stage = {
+export type Stage<H extends RelayHost = Host> = {
   title: string
   role: Role
-  host: Host
+  host: H
   prompt: string
   model?: string
   provider?: string
 }
-export type Plan = {
+export type Plan<H extends RelayHost = Host> = {
   root: string
   task: string | null
   name: string
-  stages: Stage[]
+  stages: Stage<H>[]
   instance?: string
   auto: boolean
   resume?: string | null
@@ -69,9 +78,9 @@ export type InputQuestion = {
 }
 export type Answer = { id: string; selected: string[]; custom?: string }
 export type InputReply = { kind: 'cancel' } | { kind: 'submit'; answers: Answer[] }
-export type Run = {
+export type Run<H extends RelayHost = Host> = {
   id: string
-  plan: Plan
+  plan: Plan<H>
   status: 'running' | 'waiting' | 'finished' | 'failed' | 'stopped' | 'interrupted'
   index: number
   started: number
@@ -91,14 +100,18 @@ export type Run = {
     ended: boolean
   }[]
 }
-export type Node = Stage & { id: string; phase?: WorkflowStep }
-export type Flow = { id: string; name: string; nodes: Node[]; source?: string }
+export type Node<H extends RelayHost = Host> = Stage<H> & { id: string; phase?: WorkflowStep }
+export type Flow<H extends RelayHost = Host> = {
+  id: string
+  name: string
+  nodes: Node<H>[]
+  source?: string
+}
 export type Page = 'studio' | 'flow' | 'tasks' | 'runs' | 'clients' | 'panel'
 export const defaults: Profile = { dsh: '', provider: '', codex: '', theme: 'auto' }
 export const roleNames = { research: '调研', implement: '实现', check: '审查' }
 export const names: Record<string, string> = {
-  dsh: 'DSH',
-  codex: 'Codex',
+  ...clientNames,
   specrune: 'SpecRune',
   node: 'Node.js',
 }
@@ -125,7 +138,12 @@ export const timeText = (time: string | number) =>
       })
     : '暂无记录'
 export const live = (run: Run) => run.status === 'running' || run.status === 'waiting'
-export function newNode(role: Role, host: Host, title: string, prompt: string): Node {
+export function newNode<H extends RelayHost>(
+  role: Role,
+  host: H,
+  title: string,
+  prompt: string,
+): Node<H> {
   return { id: 'step-' + uid(), role, host, title, prompt }
 }
 export function starter(): Flow {
@@ -168,7 +186,7 @@ export function imported(flow: Workflow): Flow {
     })),
   }
 }
-export function documentOf(flow: Flow) {
+export function documentOf(flow: Flow<RelayHost>) {
   if (flow.source) return parseWorkflow(flow.source, flow.name)
   if (!flow.name.trim() || flow.nodes.some((n) => !n.title.trim() || !n.prompt.trim()))
     throw Error('请填写工作流名称、步骤名称和执行指令')
@@ -177,7 +195,7 @@ export function documentOf(flow: Flow) {
     flow.nodes.map((n) => ({ id: n.id, title: n.title, description: n.prompt })),
   )
 }
-export function stagesOf(flow: Flow): Stage[] {
+export function stagesOf<H extends RelayHost>(flow: Flow<H>): Stage<H>[] {
   const doc = documentOf(flow)
   if (flow.source)
     return [
@@ -197,7 +215,7 @@ export function withModels(steps: Stage[], profile: Profile) {
     provider: s.host === 'dsh' ? profile.provider.trim() || undefined : undefined,
   }))
 }
-export function move(nodes: Node[], id: string, index: number) {
+export function move<H extends RelayHost>(nodes: Node<H>[], id: string, index: number) {
   const copy = nodes.slice(),
     at = copy.findIndex((n) => n.id === id)
   if (at < 0 || index < 0 || index >= copy.length) return nodes

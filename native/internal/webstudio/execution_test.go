@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 )
 
@@ -325,7 +327,7 @@ func exerciseExternalThread(t *testing.T, host string) {
 	header := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"original","cwd":%q}}`+"\n", c.root)
 	if host == "dsh" {
 		session, method = "session-original", "session/resume"
-		key := "--" + strings.ReplaceAll(strings.Trim(c.root, "/"), "/", "-") + "--"
+		key := evidence.DSHProjectKey(c.root)
 		log = filepath.Join(os.Getenv("DSH_HOME"), "sessions", key, session, "session.v4.jsonl")
 		header = fmt.Sprintf(`{"type":"session","id":%q,"cwd":%q}`+"\n", session, c.root)
 	}
@@ -464,5 +466,187 @@ func TestExecutionAutoStillAsksAndResumesDSH(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(c.root, "response"))
 	if err != nil || !strings.Contains(string(data), `"selected":["A","B"]`) || !strings.Contains(string(data), "补充说明") {
 		t.Fatal(string(data), err)
+	}
+}
+
+func TestDSHWorkflowUsesConfirmedDesktopOnly(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS user Applications lookup")
+	}
+	c := executionHarnessWithClient(t, func(js string) string {
+		return strings.Replace(js, "  const reply =", `
+  if (method === 'session/prompt') fs.appendFileSync(__dirname + '/sent-count', '1')
+  const reply =`, 1)
+	})
+	cli := c.window.client("dsh").Path
+	body, err := os.ReadFile(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources := filepath.Join(os.Getenv("HOME"), "Applications/DeepSeek Harness.app/Contents/Resources")
+	desktop := filepath.Join(resources, "runtime/cli/bin/dsh")
+	if err := os.MkdirAll(filepath.Dir(desktop), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(resources, "app.asar"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	modern := strings.NewReplacer("deepseek-official", "desktop-provider", "deepseek-flash", "desktop-model").Replace(string(body))
+	withoutWait := func(src string) []byte {
+		return []byte(strings.Replace(src, "session/wait requires a sessionId string", "unknown DeepSeek Harness SDK runtime method: session/wait", 1))
+	}
+	legacy := withoutWait(string(body))
+	if err := os.WriteFile(desktop, []byte(modern), 0700); err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(os.Getenv("HOME"), ".dsh/core-versions/0.2.0-rc.2/dsh")
+	if err := os.MkdirAll(filepath.Dir(core), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core, legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexec \"$HOME/.dsh/core-versions/0.2.0-rc.2/dsh\" \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	desktop, _ = filepath.EvalSymlinks(desktop)
+	p := c.relay()
+	p.Stages = p.Stages[1:]
+	if _, err := c.invoke("studio_relay", p, nil); err == nil || !strings.Contains(err.Error(), "session/wait") {
+		t.Fatal("replaced a manually selected CLI", err)
+	}
+	if _, err := c.invoke("studio_reset_client", map[string]string{"host": "dsh"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sdk, err := c.invoke("studio_sdk", nil, nil)
+	if err != nil || !strings.Contains(sdk.(map[string]string)["sdkNotice"], desktop) || sdk.(map[string]string)["provider"] != "desktop-provider" {
+		t.Fatal(sdk, err)
+	}
+	confirm := func(msg string) int {
+		if !strings.Contains(msg, desktop) || !strings.Contains(msg, "desktop-provider / desktop-model") || strings.Contains(msg, cli) {
+			t.Fatal("wrong program/model in confirmation", msg)
+		}
+		return 0
+	}
+	if _, err := c.invoke("studio_relay", p, func(msg string) int {
+		// The originally detected CLI becomes compatible while the user
+		// reads the dialog. Its model and path are still not authorized.
+		if err := os.WriteFile(core, body, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return confirm(msg)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.reply(c.waiting("approval").ID, false); err != nil {
+		t.Fatal(err)
+	}
+	report := c.completed("finished")
+	if report.Steps[0].Provider != "desktop-provider" || report.Steps[0].Model != "desktop-model" || c.window.client("dsh").Path != cli {
+		t.Fatal("fallback altered stored settings or recorded the wrong model", report.Steps[0])
+	}
+	if err := os.WriteFile(core, legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.invoke("studio_relay", p, func(msg string) int {
+		if err := os.WriteFile(desktop, withoutWait(modern), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return confirm(msg)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failed := c.completed("failed")
+	if failed.Steps[0].Session != "" || !strings.Contains(failed.Failure, "session/wait") {
+		t.Fatal("bound before recheck", failed)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(core), "sent-count")); !os.IsNotExist(err) {
+		t.Fatal("sent to standalone CLI", err)
+	}
+	if count, err := os.ReadFile(filepath.Join(filepath.Dir(desktop), "sent-count")); err != nil || string(count) != "1" {
+		t.Fatal("desktop submission count", string(count), err)
+	}
+}
+
+func TestSDKVersionLauncherUsesOnlyTemporaryProfile(t *testing.T) {
+	home, bin, workspace := t.TempDir(), t.TempDir(), t.TempDir()
+	root := filepath.Join(home, ".dsh")
+	core := filepath.Join(root, "core-versions")
+	version := filepath.Join(core, "0.2.0-rc.2")
+	if err := os.MkdirAll(version, 0700); err != nil {
+		t.Fatal(err)
+	}
+	actual := fixtureClient(t, version, "dsh")
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	original := read(actual)
+	t.Setenv("HOME", home)
+	t.Setenv("DSH_HOME", root)
+	t.Setenv("TMPDIR", t.TempDir())
+	launcher := filepath.Join(bin, "dsh")
+	const wrapper = `#!/bin/sh
+set -eu
+test "$DSH_HOME" = "$HOME/.dsh"
+test -L "$HOME/.dsh/core-versions"
+test ! -e "$DSH_HOME/sessions"
+test ! -e "$DSH_HOME/profiles/sdk/cordis.yml"
+if test "${3-}" = "--dump-config"; then
+  test -f "$DSH_HOME/profiles/sdk/cordis.patch.yml"
+else
+  test ! -e "$DSH_HOME/profiles"
+fi
+mkdir -p "$DSH_HOME/profiles/sdk"
+echo rewritten > "$DSH_HOME/profiles/sdk/cordis.yml"
+printf '%s\n' "$HOME" >> "${0%/*}/calls"
+exec "$HOME/.dsh/core-versions/0.2.0-rc.2/dsh" "$@"
+`
+	if err := os.WriteFile(launcher, []byte(wrapper), 0700); err != nil {
+		t.Fatal(err)
+	}
+	sentinels := []string{"profiles/sdk/cordis.yml", "profiles/sdk/cordis.patch.yml", "sessions/session"}
+	for _, name := range sentinels {
+		bindingFile(t, filepath.Join(root, name), "unchanged")
+	}
+	c := clientHarness(t)
+	c.window.ws.path = workspace
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	value, err := c.command(t, "studio_sdk", "{}")
+	if err != nil || value.(map[string]string)["provider"] != "test-company" {
+		t.Fatal(value, err)
+	}
+	probes := strings.Split(strings.TrimSpace(read(filepath.Join(bin, "calls"))), "\n")
+	if len(probes) != 2 || probes[0] == probes[1] {
+		t.Fatal("expected independent SDK and dump directories", probes)
+	}
+	for _, dir := range probes {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatal("temporary directory survived probe", dir, err)
+		}
+	}
+	for _, name := range sentinels {
+		if read(filepath.Join(root, name)) != "unchanged" {
+			t.Fatal("changed original data", name)
+		}
+	}
+	if read(actual) != original || read(launcher) != wrapper {
+		t.Fatal("changed installed CLI or launcher")
+	}
+	if _, err := runner.ResolveDSHSDK(t.Context(), launcher, root, true, false); err == nil {
+		t.Fatal("exposed a workspace-owned version tree")
+	}
+	if err := os.Rename(core, filepath.Join(root, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "moved"), core); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.ResolveDSHSDK(t.Context(), launcher, workspace, true, false); err == nil {
+		t.Fatal("followed a redirected version tree")
 	}
 }

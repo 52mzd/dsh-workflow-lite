@@ -1,3 +1,8 @@
+.filters {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
 .list {
   flex: 1;
   min-height: 0;

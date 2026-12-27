@@ -73,6 +73,65 @@ it('does not reuse old project or task identities in the workflow picker', () =>
   ).toHaveLength(0)
   expect(canvasSessions(run.workspace, [run], [{ ...task, archived: true }])).toHaveLength(0)
 })
+
+it('keeps distinct four-client sessions without shadowing the original canvas choice', () => {
+  const hosts = ['codex', 'dsh', 'opencode', 'pi'] as const
+  const steps = hosts.map((host) => ({ ...run.steps[0], host, session: 'same' }))
+  const runs = canvasSessions(run.workspace, [{ ...run, index: 3, steps }], [task])
+  const rows = threads(runs, [], [task])
+  expect(rows.map((s) => s.host)).toEqual(['pi', 'opencode', 'dsh', 'codex'])
+  expect(clientSessions(runs).map((s) => s.host)).toEqual(['dsh'])
+  expect(filterThreads(rows, '', 'pi')).toEqual({
+    counts: { all: 4, pi: 1, opencode: 1, dsh: 1, codex: 1 },
+    rows: [rows[0]],
+  })
+  const html = renderToStaticMarkup(
+    <Sessions
+      root={run.workspace}
+      runs={runs}
+      tasks={[task]}
+      busy={false}
+      resume={vi.fn()}
+      openRun={vi.fn()}
+      choose={vi.fn()}
+      manage={vi.fn()}
+    />,
+  )
+  expect(html.match(/会话托管/g)).toHaveLength(2)
+  expect(html).toContain('OpenCode')
+  expect(html).toContain('Pi')
+})
+
+it.each([
+  ['opencode', 'OpenCode'],
+  ['pi', 'Pi'],
+] as const)('confirms the existing %s session without changing the target', (host, name) => {
+  const existing: Bound = {
+    host,
+    session: 'original',
+    task: task.id,
+    generation: task.generation,
+    title: task.title,
+  }
+  const [row] = threads([], [existing], [task])
+  expect(row.from).toEqual({ external: existing })
+  const html = renderToStaticMarkup(<Compose thread={row} resume={vi.fn()} close={vi.fn()} />)
+  expect(html).toContain(name)
+  expect(html).toContain('接管已有会话')
+  expect(html).toContain('向原会话追加一轮')
+  const blocked = threads([], [{ ...existing, unavailable: '会话正在运行' }], [task])[0]
+  expect(blocked.unavailable).toBe('会话正在运行')
+  expect(
+    threads(
+      [],
+      [
+        { ...existing, task: '' },
+        { ...existing, generation: '' },
+      ],
+      [task],
+    ),
+  ).toEqual([])
+})
 it('keeps equal client IDs separate and keeps original indexes for partially valid runs', () => {
   const duplicate = {
     ...run,
@@ -230,7 +289,7 @@ it('narrows both thread origins by client and searches across task, title, and I
   }
   const all = threads(canvasSessions(run.workspace, [run], [task]), [external])
   expect(filterThreads(all, '  ReVIEW ', 'dsh')).toEqual({
-    counts: { all: 3, codex: 2, dsh: 1 },
+    counts: { all: 3, codex: 2, dsh: 1, opencode: 0, pi: 0 },
     rows: [all[1]],
   })
   expect(filterThreads(all, '复核  9A3', 'all').rows).toEqual([all[2]])

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,13 +47,25 @@ func visibleMessage(turn, text string, at int64, user bool) string {
 
 func requireDialogue(t *testing.T, s snapshot, token string, want ...string) {
 	t.Helper()
-	result := s.conversation(new(evidence.DialogueReader), token)
+	result := s.conversation(t.Context(), new(evidence.DialogueReader), token)
 	var got []string
 	for _, m := range result.Messages {
 		got = append(got, m.Text)
 	}
 	if !slices.Equal(got, want) || (len(want) == 0) != (result.Note != "") {
 		t.Errorf("visit %s got %q, note %q, want %q", token, got, result.Note, want)
+	}
+}
+
+func TestRelayVisitsExplainReceiptOnlyClients(t *testing.T) {
+	for host, name := range map[string]string{"pi": "Pi", "opencode": "OpenCode"} {
+		v := mockVisit("visit", "2.1", 100)
+		v.Host, v.Key = host, host+"_external"
+		s := snapshot{Visits: []visit{v}}
+		result := s.conversation(t.Context(), new(evidence.DialogueReader), "visit")
+		if len(result.Messages) != 0 || !strings.Contains(result.Note, name) || !strings.Contains(result.Note, "原客户端") {
+			t.Errorf("%s: %q", host, result.Note)
+		}
 	}
 }
 

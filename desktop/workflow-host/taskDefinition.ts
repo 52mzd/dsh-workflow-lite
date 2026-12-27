@@ -3,11 +3,8 @@ import type { GraphSource } from '../../src/shared/graphSource.ts'
 import { isResource, isStep, makeEdgeId } from '../../src/shared/model.ts'
 import type { InstanceView } from '../../src/shared/runState.ts'
 import type { WorkflowDocument, WorkflowNode } from '../../src/shared/types.ts'
-import {
-  artifactEvidence,
-  deriveDocument,
-  SPECRUNE_STEP_PRESETS,
-} from '../../src/sources/specrune/graph.ts'
+import { artifactEvidence, deriveDocument, stepPreset } from '../../src/sources/specrune/graph.ts'
+import { nativeReviewSteps, reviewSteps } from '../../src/sources/specrune/reviewSteps.ts'
 import type { FollowTask } from '../../src/sources/specrune/tasks.ts'
 import { displayStepTitle, isStandardStep } from '../shared/specRuneSteps.ts'
 import { taskExample } from './taskExample.ts'
@@ -24,7 +21,8 @@ export function taskCards(
   restored?: boolean,
 ) {
   const nodesById = state?.nodes
-  const titles = new Map(task?.steps.map((step) => [step.id, displayStepTitle(step)]))
+  const roles = task && reviewSteps(task.steps)
+  const titles = new Map(task?.steps.map((step) => [step.id, displayStepTitle(step, roles)]))
   let artifacts: Set<string> | undefined
   const nodes = document.nodes.map((node): WorkflowNode => {
     if (!isStep(node) || !task) return card(node)
@@ -36,10 +34,10 @@ export function taskCards(
     // A graph can contain the phase's first step or an artifact-derived
     // card even when no run has ever reported the step.
     if (!restored && (!status || status === 'pending')) {
-      artifacts ??= new Set(artifactEvidence(task.fact, task.files).map((step) => step.id))
+      artifacts ??= new Set(artifactEvidence(task.fact, task.files, roles).map((step) => step.id))
       description = artifacts.has(node.id)
         ? '文档推断 · 暂无执行记录'
-        : nodesById && node.id === '2.4'
+        : nodesById && node.id === roles?.rollback
           ? '可能回滚 · 根据会话操作推断'
           : nodesById
             ? '根据任务内容推断 · 暂无执行记录'
@@ -47,7 +45,7 @@ export function taskCards(
     } else if (label !== node.data.label) {
       // A renamed step can reuse a stock ID. Keep the adapter's subagent
       // and inference markers, including snapshots without timestamps.
-      const preset = SPECRUNE_STEP_PRESETS[node.id]
+      const preset = stepPreset(node.id, roles)
       if (preset)
         description = description?.replace(preset.description, restored ? '历史步骤' : '会话记录')
     }
@@ -83,29 +81,38 @@ export function withTaskCards(
 const exampleSteps = taskExample.nodes.filter(isStep)
 const positions = new Map(taskExample.nodes.map((node) => [node.id, node.position]))
 
-// Only a complete match by ordered step ID can use the example's branches.
-// A custom definition supplies an order, without any evidence of a branch.
+// The example layout is tied to the stock review cycle and step order.
+// Keep a complete, explicitly remapped cycle from the project's own guide.
 export function taskDefinition({ fact, steps, files }: FollowTask): WorkflowDocument {
+  const roles = reviewSteps(steps)
+  const remapped = roles.review !== nativeReviewSteps.review
   const standard =
-    steps.length === exampleSteps.length && steps.every(({ id }, i) => id === exampleSteps[i].id)
-  const document = deriveDocument({ task: fact, steps, files })
+    !remapped &&
+    steps.length === exampleSteps.length &&
+    steps.every(({ id }, i) => id === exampleSteps[i].id)
+  const document = deriveDocument({ task: fact, steps, files, roles })
   const definitions = new Map(steps.map((step) => [step.id, step]))
   const nodes = document.nodes.map((node): WorkflowNode => {
     const position = (standard && positions.get(node.id)) || node.position
     if (!isStep(node)) return card({ ...node, position })
     const step = definitions.get(node.id)
     if (!step) return node
-    const label = `${node.id} ${displayStepTitle(step)}`
+    const label = `${node.id} ${displayStepTitle(step, roles)}`
     return {
       ...node,
       position,
       data: {
-        ...(isStandardStep(step) && node.data),
+        ...(isStandardStep(step, roles) && node.data),
         label,
         prompt: `项目工作流定义 · ${label}\n.specrune/workflow.md`,
       },
     }
   })
+  if (
+    remapped &&
+    [roles.work, roles.review, roles.fix, roles.exit].every((id) => definitions.has(id))
+  )
+    return { ...document, nodes }
   const ids = new Set(nodes.map((node) => node.id))
   const edges = standard
     ? taskExample.edges.filter(({ source, target }) => ids.has(source) && ids.has(target))

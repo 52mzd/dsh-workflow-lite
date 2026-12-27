@@ -76,6 +76,38 @@ test('cold handoff replays all clients and turns, without borrowing another task
     assert.deepEqual(await graph(rpc, 'Replay'), expected.steps)
   }))
 
+test('desktop graph list binds each source key to its directory generation across archive and reuse', () =>
+  fixture(async ({ root, rpc, graph }) => {
+    const generation = (path) => {
+      const info = statSync(path, { bigint: true })
+      return [info.dev, info.ino, info.birthtimeNs].join(':')
+    }
+    await graph('Editable')
+    const path = task(root, 'Shared')
+    const first = generation(path)
+    const ref = '.specrune/tasks/demo'
+    const entries = async () => (await rpc('graph/list')).workflows
+    const initial = (await entries()).find((entry) => entry.sourceRef === ref)
+    assert.equal(initial.sourceGeneration, first)
+    const archive = '.specrune/tasks/archive/2026-12'
+    mkdirSync(join(root, archive), { recursive: true })
+    renameSync(path, join(root, archive, 'demo'))
+    const second = generation(task(root, 'Shared'))
+    assert.notEqual(second, first)
+    const rows = await entries()
+    const moved = rows.find((entry) => entry.sourceRef === archive + '/demo')
+    const replacement = rows.find((entry) => entry.sourceRef === ref)
+    assert.equal(moved.sourceGeneration, first)
+    assert.equal(replacement.sourceGeneration, second)
+    assert.notEqual(replacement.sourceKey, initial.sourceKey)
+    assert.notEqual(moved.sourceKey, replacement.sourceKey)
+    assert.equal(rows.find((entry) => entry.name === 'Editable').sourceGeneration, undefined)
+    await assert.rejects(
+      rpc('graph/load', { name: initial.name, sourceKey: initial.sourceKey }),
+      /来源/,
+    )
+  }))
+
 test('refresh sees in-place edits, completion and archiving without restarting', () =>
   fixture(async ({ root, rpc, context }) => {
     const path = task(root, 'Initial', 'demo', 'planning')

@@ -82,9 +82,13 @@ file that no row links is reported as an `index-orphan`.
 
 ## 桌面监控的显示与输入区域 {#monitor-surfaces}
 
-**Trigger** 切换监控外观、移动浮窗或展开全桌面仪表。
+**Trigger** 切换监控外观、移动浮窗或展开全桌面星环。
 
-**Constraint** 监控沿用同一窗口、只读订阅和受权限约束的操作入口。外观恢复见 req:frontend/index#studio-appearance。全桌面使用显示器工作区，收起时恢复浮窗锚点，不能把系统回报的全桌面尺寸当作拖动。透明根视图不绘制背景，装饰性仪表底板和连线禁用指针事件。部分窗口系统按矩形计算输入区域，仅靠圆角会挡住背后的桌面。参考 `native/internal/launcher/placement.go`、`arc_desktop.go` 和 `arc_instrument.go`。
+**Constraint** 监控沿用同一窗口、只读订阅和受权限约束的操作入口。外观恢复见 req:frontend/index#studio-appearance。全桌面使用显示器工作区，收起时恢复浮窗锚点，不能把系统回报的全桌面尺寸当作拖动。透明根视图不绘制背景，装饰性星环背景和连线禁用指针事件，旋转和点选的输入区域限制在环内。部分窗口系统按矩形计算输入区域，仅靠圆角会挡住背后的桌面。参考 `native/internal/launcher/placement.go`、`arc_desktop.go` 和 `stellar_scene_desktop.go`。
+
+桌面监控共用工作台的星环渲染器时，保持监控页面的资源和消息通道独立。网页透明不保证鼠标穿透。验收同时检查空白处能操作下层窗口，以及大角度斜视时每个可见标签中心仍能点选。仅测网页内的拾取会漏掉原生窗口提前放行的点击。见 `native/internal/launcher/orbit_scene_test.go`。
+
+来源：transparent-orbit（2026-12-22）。补充 req:frontend/index#monitor-surfaces。
 
 ## 主窗口与桌面监控的外观偏好 {#studio-appearance}
 
@@ -94,6 +98,10 @@ file that no row links is reported as an `index-orphan`.
 
 来源：specrune-macos-icon（2026-12-22）。取代：req:frontend/index#monitor-surfaces 中关于主窗口外观独立保存的约定。
 
+全桌面星环只在用户操作图钉时保存固定偏好。悬停展开、收起和切换窗口层级都不能改变该偏好，否则重新打开监控时会误将临时展开恢复为固定预览。恢复规则见 `native/internal/webstudio/launcher_pin_test.go`。
+
+来源：holiday-turn-and-monitor-pin（2026-12-25）。补充 req:frontend/index#studio-appearance，独立于窗口层级。
+
 ## 经典与符文星环功能同步 {#studio-mode-parity}
 
 **Trigger** 修改桌面工作区的导航、项目管理、工具栏动作、执行与权限，或增加用户功能。
@@ -101,3 +109,33 @@ file that no row links is reported as an `index-orphan`.
 **Constraint** 两套外观必须在同一变更中提供等效入口、可用条件和结果。页面复用 Workspace 的组件与操作，工具栏从 studio/commands 的同一清单派生。新增页面同步检查经典导航及星环入口。星环全窗独立显示，在场景上打开面板，保留镜头和任务，关闭后核验权限再显示。禁止以切回经典代替星环接入。验收覆盖两种外观的可达性、往返和只读限制，见 TestWKWebViewRing 和 commands.spec.ts。
 
 来源：native-specrune-ring（2026-12-22）。与 req:frontend/index#studio-appearance 中的桌面监控偏好相互独立。
+
+展示 Pi 和 OpenCode 时，分别说明内置组件是否已校验、安装文件是否匹配、客户端加载与信任如何核实、当前绑定是否收到活动、步骤是否有确认结果。用文字显示失效原因和评审轮次，不能只靠颜色。自动模式沿用原生层选定的任务，手动查看按工作区和任务代次固定，不能按同名目录或标题切换。隐藏时停止轮询，返回先核实任务再更新原图。断线或权限变化后不得显示旧对话，外部回执不提供会话控制。回归见 `Tasks.spec.tsx`、`ProjectHosts.spec.tsx`、`workbenchPoll.spec.ts` 和 `monitorProjection.spec.ts`。
+
+工作台的任务列表与图列表分开读取。手选、自动跟随、启动器和恢复入口均须核对图来源对应的工作区、目录引用和实际代次。只按路径匹配会把重建的任务当作原任务。归档时按原代次重新确定图来源。回归见 `goTasks.spec.ts` 和 `projection.test.mjs`。
+
+回执版本变化或消失时，保留手选并遮住未复核的进度，直至同一来源的当前图读取成功。主宿主仍为 Codex 或 DSH、另一端只发送心跳时也要核验次要来源。重选已挂载的实例不能确认其下层缓存图。断线返回、读取失败或旧请求迟到不能恢复旧进度。复核后保留独立宿主的原有权限。回归见 `Tasks.spec.tsx` 和 `workflowChoice.spec.tsx`。
+
+星环用 `task-refresh` 复核手选任务。活动列表或请求通道暂时中断，或原生返回 `unavailable` 时，保留任务和访次标识，遮住详情、清空对话、拒绝迟到回复并继续重试。只有 `ready` 返回原项目和任务标识后才能恢复详情，重新读取对话前还要核对步骤和访次。收到 `missing` 或身份不一致时清空选择，不能跟到同名任务。回归见 `monitorRefresh.spec.js`。
+
+来源为 12-26-app-follow-integration（2026-12-27），活动判定见 req:backend/desktop-sessions#receipt-source。
+
+## 透明浮窗的悬停边界 {#monitor-hover}
+
+**Trigger** 监听桌面监控的指针进出或在多块玻璃之间共享悬停状态。
+
+**Constraint** 仅在有实际内容的顶栏、面板和按钮上监听进出，在窗口作用域共享延迟状态。NSGo 会将监听进出的视图判为可接收指针事件，透明根容器上的监听会阻断用户操作背后的桌面。用 TestRingHoverPreviewAndPin 验证间隙和展开行为。
+
+来源：arc-ring-monitor（2026-12-22）。补充 req:frontend/index#monitor-surfaces，不取代原有约束。
+
+切换星环或刷新项目时，卸载的视图可能收不到移出事件。未固定的预览由菜单维护收起计时，保留的面板应继续响应悬停。当前目标消失时开始计时，进入新目标时取消。回归用例见 `native/internal/launcher/peek_menu_test.go` 和 `native/internal/launcher/orbit_gesture_test.go`。
+
+来源：holiday-turn-and-monitor-pin（2026-12-25）。补充 req:frontend/index#monitor-hover，沿用原有悬停边界。
+
+月相展开时，窗口扩展和网页初始化会消耗整段过渡时间。保留可交互的月相，等当前场景首次有效投影或原生降级就绪再启动星环缩放。等待时避免挂载透明的工具按钮，单设透明度仍可能拦截桌面点击。参见 `native/internal/launcher/lunar_transition_test.go`。
+
+来源：lunar-hover（2026-12-22）。补充 req:frontend/index#monitor-hover，沿用现有悬停边界。
+
+星环悬停只负责临时高亮。点击记录可能直接卸载该行，系统不会再通知鼠标离开。行卸载时也要释放它持有的高亮，避免把旧轮次的颜色留给下一条记录。渲染器中的位置只在当前场景内有效，打开对话仍须遵守 req:backend/desktop-sessions#monitor-visit。参见 `native/internal/launcher/observatory_replay_test.go` 和 `native/internal/launcher/orbit_scene_test.go`。
+
+来源：desktop-ring-hover（2026-12-24）。补充 req:frontend/index#monitor-hover，不取代现有约束。

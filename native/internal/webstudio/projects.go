@@ -180,7 +180,7 @@ func (w *Window) selectProject(store projects.Store, requested string, respond a
 				if next.path != current.path || !os.SameFile(current.identity, next.identity) {
 					w.run = nil
 					next.setHistoryDir(filepath.Join(w.data, "runs"))
-					w.ws = next
+					w.useWorkspace(next)
 				}
 				if w.monitor != nil {
 					w.monitor.include(w, []string{next.path}, false)

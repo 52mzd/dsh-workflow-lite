@@ -1,0 +1,3 @@
+{"file":".specrune/spec/backend/index.md","reason":"遵守桌面主窗口、系统外观、星环和本地状态的约束"}
+{"file":".specrune/spec/frontend/index.md","reason":"遵守桌面主窗口、系统外观、星环和本地状态的约束"}
+{"file":".specrune/tasks/archive/2026-12/12-25-desktop-spring-splash/research/spring-entry.md","reason":"主窗口、播放器、键盘与托盘的生命周期边界"}

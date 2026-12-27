@@ -111,7 +111,55 @@ it('opens the requested step with its transcript instead of the last step', () =
 
 it('describes completed relays by all clients and preserves old single-client reports', () => {
   expect(recordClients({ ...entry, hosts: ['dsh', 'codex'] })).toBe('DSH · Codex')
+  expect(recordClients({ ...entry, hosts: ['opencode', 'dsh', 'pi', 'codex'] })).toBe(
+    'OpenCode · DSH · Pi · Codex',
+  )
   expect(recordClients(entry)).toBe('Codex')
+})
+
+it('keeps unrecognized historical output visible without offering a new turn', () => {
+  const html = renderToStaticMarkup(
+    <RecordReader
+      root="/project"
+      entry={entry}
+      run={{
+        ...relay,
+        state: 'finished',
+        index: 0,
+        steps: [{ ...relay.steps[0], host: 'unsupported' as never }],
+      }}
+      resume={vi.fn()}
+      {...actions}
+    />,
+  )
+  expect(html).toContain('未知客户端')
+  expect(html).toContain('first reply')
+  expect(html).not.toContain('继续会话')
+})
+
+it('identifies the Pi approval even while reading an earlier OpenCode stage', () => {
+  const html = renderToStaticMarkup(
+    <RecordReader
+      root="/project"
+      entry={entry}
+      run={{
+        ...relay,
+        state: 'waiting',
+        steps: [
+          { ...relay.steps[0], host: 'opencode' },
+          { ...relay.steps[1], host: 'pi' },
+        ],
+        question: { id: 'q', kind: 'approval', message: '写入文件' },
+      }}
+      requested={{ report: entry.id, stage: 0 }}
+      {...actions}
+    />,
+  )
+  expect(html).toContain('data-host="opencode"')
+  expect(html).toContain('first reply')
+  expect(html).toContain('Pi 请求审批')
+  expect(html).toContain('返回请求所在步骤')
+  expect(html).not.toContain('Codex 请求审批')
 })
 
 it('keeps output visible when a step is no longer resumable or was replaced in the index', () => {

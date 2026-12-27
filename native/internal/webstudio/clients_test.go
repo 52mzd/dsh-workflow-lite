@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +52,8 @@ func (c clientScreen) change(t *testing.T, name, args string) clientInfo {
 		t.Fatal(err)
 	}
 	clients, ok := value.([]clientInfo)
-	if !ok || len(clients) != 2 || clients[0].Host != "codex" || clients[1].Host != "dsh" || clients[1].Model != "" {
+	if !ok || len(clients) != 4 || clients[0].Host != "codex" || clients[1].Host != "dsh" || clients[1].Model != "" ||
+		clients[2].Host != "opencode" || clients[3].Host != "pi" {
 		t.Fatalf("unexpected client list: %+v", value)
 	}
 	return clients[0]
@@ -61,6 +61,7 @@ func (c clientScreen) change(t *testing.T, name, args string) clientInfo {
 
 func TestSDKSettingsRequireAnExplicitPair(t *testing.T) {
 	c := clientHarness(t)
+	t.Setenv("PATH", filepath.Dir(fixtureClient(t, t.TempDir(), "dsh")))
 	if _, err := c.command(t, "studio_sdk", `{"model":"alpha","provider":"beta"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -93,17 +94,8 @@ func TestClientChangesOnlyTrustNativeFilePicker(t *testing.T) {
 		t.Fatal("invalid command showed picker")
 	}
 	dir := t.TempDir()
-	name := "codex"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	explicit := filepath.Join(dir, "selected-"+name)
-	detected := filepath.Join(dir, name)
-	for _, path := range []string{explicit, detected} {
-		if err := os.WriteFile(path, nil, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	explicit := fixtureClient(t, dir, "selected-codex")
+	detected := fixtureClient(t, dir, "codex")
 	t.Setenv("PATH", dir)
 	if found := c.change(t, "studio_clients", "{}"); found.Path != detected || !found.Available || found.Custom {
 		t.Fatal(found)
@@ -137,17 +129,11 @@ func TestClientChangesOnlyTrustNativeFilePicker(t *testing.T) {
 }
 
 func TestPickerModelAndSelectedExecutableUsedAfterConfirmation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fixture uses a POSIX script")
-	}
 	c := clientHarness(t)
 	w := c.window
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	program := filepath.Join(dir, "fixture cli")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\n/bin/cat >/dev/null\nprintf 'fixture %s' \"$*\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	program := fixtureClient(t, dir, "fixture cli")
 	c.PickFiles = func(nsgotest.FilePick) []core.File { return []core.File{{Path: program}} }
 	c.change(t, "studio_pick_client", `{"host":"codex"}`)
 	client := c.change(t, "studio_set_model", `{"host":"codex","model":"test-model"}`)
@@ -189,4 +175,36 @@ func TestPickerModelAndSelectedExecutableUsedAfterConfirmation(t *testing.T) {
 	if len(list) != 1 || list[0].ID != w.run.ID || list[0].Model != "test-model" || list[0].Instance != "inst" {
 		t.Fatal(list)
 	}
+}
+
+func TestClientRecheckAndSDKSkipWorkspace(t *testing.T) {
+	t.Setenv("DSH_HOME", t.TempDir())
+	c := clientHarness(t)
+	project, user, other := t.TempDir(), t.TempDir(), t.TempDir()
+	c.window.ws.path = project
+	fixtureClient(t, project, "dsh")
+	fallback := fixtureClient(t, other, "dsh")
+	t.Setenv("PATH", strings.Join([]string{project, user, other}, string(os.PathListSeparator)))
+	check := func(expected string) {
+		t.Helper()
+		v, err := c.command(t, "studio_clients", "{}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := v.([]clientInfo)[1]
+		if client.Host != "dsh" || client.Custom || !client.Available || client.Path != expected {
+			t.Fatal(client)
+		}
+		sdk, err := c.command(t, "studio_sdk", "{}")
+		if err != nil || sdk.(map[string]string)["provider"] != "test-company" {
+			t.Fatal(sdk, err)
+		}
+	}
+	check(fallback)
+	preferred := fixtureClient(t, user, "dsh")
+	check(preferred)
+	if err := os.Remove(preferred); err != nil {
+		t.Fatal(err)
+	}
+	check(fallback)
 }

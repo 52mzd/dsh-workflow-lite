@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 )
 
 type Stage struct {
@@ -100,8 +102,12 @@ func startRelay(req Relay, notify func(Run), invokeTurn clientTurn) (*Job, error
 	r := Run{ID: "run-" + rand.Text(), Name: req.Name, Workspace: req.Workspace, WorkspaceID: req.WorkspaceID, Instance: req.Instance, Task: req.Task, Generation: req.Generation, Started: now, Updated: now, Status: "running", Engine: req.Stages[0].Turn.Engine, Model: req.Stages[0].Turn.Model}
 	for i, s := range req.Stages {
 		t := s.Turn
-		if t.Workspace != req.Workspace || (t.Engine != "codex" && t.Engine != "dsh") || strings.TrimSpace(t.Prompt) == "" || (t.Resume != "" && len(req.Stages) != 1 && req.Management == nil) {
+		c := client.Lookup(t.Engine)
+		if t.Workspace != req.Workspace || c.ID == "" || req.Management != nil && !c.Workflow || strings.TrimSpace(t.Prompt) == "" || (t.Resume != "" && len(req.Stages) != 1 && req.Management == nil) {
 			return nil, errors.New("客户端或执行指令无效。")
+		}
+		if !c.Workflow && (t.Provider != "" || ValidateModel(t.Engine, t.Model) != nil) {
+			return nil, errors.New("请确认接力客户端的模型设置。")
 		}
 		r.Steps = append(r.Steps, stageResult(s, i))
 	}
@@ -311,7 +317,7 @@ func (x *relayRun) execute(ctx context.Context, invokeTurn clientTurn, slot int,
 			if err := x.req.Bind(ctx, slot, id); err != nil {
 				return err
 			}
-			if t.Engine == "codex" && t.Resume != "" {
+			if t.Engine != "dsh" && t.Resume != "" {
 				pending = id
 				return nil
 			}

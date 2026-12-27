@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/hostkit"
 )
 
 var (
@@ -45,10 +47,30 @@ func Parse(method, path string) (*url.URL, error) {
 			target = true
 		}
 	}
+	if q.Has("source") && u.Path != "/specrune/host" {
+		return nil, invalid
+	}
+	if u.Path == "/specrune/hosts" {
+		if method != "GET" || (q.Has("codex") && q.Get("codex") != "local" && q.Get("codex") != "1") || (q.Has("pscope") && (q.Get("pscope") != "1" || q.Get("dir") == "")) {
+			return nil, invalid
+		}
+		if q.Has("host") && (!validHost(q.Get("host")) || q.Has("codex") || q.Has("dir") != q.Has("pscope")) {
+			return nil, invalid
+		}
+		for key := range q {
+			if key != "dir" && key != "codex" && key != "pscope" && key != "host" {
+				return nil, invalid
+			}
+		}
+	}
 	if (u.Path == "/specrune/host" || u.Path == "/specrune/skills") && !validInstall(method, u.Path, q) {
 		return nil, errors.New("无效的宿主或技能操作，请重新检查并预览。")
 	}
 	return u, nil
+}
+
+func validHost(host string) bool {
+	return slices.Contains(hostkit.StandaloneHosts(), host)
 }
 
 // The legacy panel omits skills and implies project scope for Codex.
@@ -58,7 +80,7 @@ func projectHost(q url.Values) bool {
 }
 
 func validInstall(method, path string, q url.Values) bool {
-	if method != "POST" || !slices.Contains([]string{"codex", "claude", "opencode", "pi"}, q.Get("host")) {
+	if method != "POST" || !validHost(q.Get("host")) {
 		return false
 	}
 	only := func(keys ...string) bool {
@@ -74,7 +96,7 @@ func validInstall(method, path string, q url.Values) bool {
 		return only("host", "scope", "verb", "dry") && install && q.Get("scope") == "global" &&
 			(!q.Has("dry") || q.Get("dry") == "1")
 	}
-	if !only("host", "verb", "dir", "pscope", "force", "dry", "skills") || (!install && q.Get("verb") != "uninstall") {
+	if !only("host", "verb", "dir", "pscope", "force", "dry", "skills", "source", "version") || (!install && q.Get("verb") != "uninstall") {
 		return false
 	}
 	legacy := !q.Has("skills")
@@ -84,6 +106,16 @@ func validInstall(method, path string, q url.Values) bool {
 		}
 	}
 	project := projectHost(q)
+	if q.Has("source") && (legacy || project || !install || (q.Get("source") != "local" && q.Get("source") != "online")) {
+		return false
+	}
+	if q.Has("version") {
+		version := q.Get("version")
+		if !install || q.Get("host") == "codex" ||
+			(version != hostkit.Version() && (version != hostkit.ReceiptVersion() || q.Get("source") == "online")) {
+			return false
+		}
+	}
 	if project != q.Has("dir") || (project && q.Get("dir") == "") {
 		return false
 	}
@@ -112,15 +144,11 @@ func WritesGlobal(u *url.URL) bool {
 	return q.Get("verb") == "install" || !projectHost(q)
 }
 
-func skillsImpact(host string, install bool) string {
+func skillsImpact(install bool) string {
 	if !install {
-		return "保留项目和全局技能，不安装或移除技能。"
+		return "保留项目和全局技能中的共享内容，随宿主移除受管理的 specrune-goal。"
 	}
-	dirs := "~/.agents/skills"
-	if host == "claude" {
-		dirs += "、~/.claude/skills"
-	}
-	return "将在当前用户目录安装全局共享技能（" + dirs + "）。"
+	return "将在当前用户目录安装全局共享技能（~/.agents/skills）。"
 }
 
 // Confirmation returns a native prompt for a parsed POST, including the
@@ -145,7 +173,7 @@ func Confirmation(u *url.URL) (title, message string) {
 	case "/specrune/project/update":
 		return "确认覆盖项目模板？", fmt.Sprintf("将在 %s 执行强制更新或降级，并清理与全局相同的项目技能副本。", repo)
 	case "/specrune/skills":
-		return "安装全局共享技能？", fmt.Sprintf("将为 %s 安装 SpecRune 技能，不改动宿主配置。\n%s", q.Get("host"), skillsImpact(q.Get("host"), true))
+		return "安装全局共享技能？", fmt.Sprintf("将为 %s 安装 SpecRune 技能，不改动宿主配置。\n%s", q.Get("host"), skillsImpact(true))
 	case "/specrune/host":
 		install := q.Get("verb") == "install"
 		scope, dest := "全局", "将影响当前用户的所有项目。"
@@ -156,7 +184,7 @@ func Confirmation(u *url.URL) (title, message string) {
 			if home == "" {
 				home = filepath.Join("~", ".codex")
 			}
-			dest += fmt.Sprintf("\nHooks 文件 %s\n子代理目录 %s", filepath.Join(home, "hooks.json"), filepath.Join(home, "agents"))
+			dest += fmt.Sprintf("\n本地插件 %s\n旧版 Hooks 文件 %s\n子代理目录 %s", filepath.Join(home, "specrune-desktop-marketplace"), filepath.Join(home, "hooks.json"), filepath.Join(home, "agents"))
 			if install {
 				dest += "\n项目中已有相同 Hooks 时可能重复执行。受管的旧版插件市场将自动迁移。安装后请在 Codex /hooks 中核对信任状态。"
 			}
@@ -168,7 +196,17 @@ func Confirmation(u *url.URL) (title, message string) {
 				dest += "\n将强制删除已修改的适配器文件。"
 			}
 		}
-		return verb + scope + "适配器？", fmt.Sprintf("将通过 npx 获取并运行 %s 的 SpecRune 安装器。\n%s\n%s", q.Get("host"), dest, skillsImpact(q.Get("host"), install))
+		host := q.Get("host")
+		source := fmt.Sprintf("将使用应用内置的 %s 安装器。", host)
+		if q.Get("source") == "online" {
+			source = fmt.Sprintf("将从 npm 官方源下载并校验 %s 安装器。", host)
+			if host != "codex" {
+				source += "线上版本 " + hostkit.Version() + " 不支持工作流回执。"
+			}
+		} else if q.Has("version") {
+			source += "版本 " + q.Get("version") + "。"
+		}
+		return verb + scope + "适配器？", strings.Join([]string{source, dest, skillsImpact(install)}, "\n")
 	}
 	return "", ""
 }

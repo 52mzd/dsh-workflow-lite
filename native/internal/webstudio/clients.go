@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -25,7 +26,7 @@ type clientInfo struct {
 
 func clientPathKey(host string) string { return "studio.client." + host + ".path" }
 
-const codexModelKey = "studio.client.codex.model"
+func clientModelKey(host string) string { return "studio.client." + host + ".model" }
 
 // Only native storage, never the WebView, supplies the executable. Display
 // missing custom paths exactly as configured so they can be repaired or reset.
@@ -33,10 +34,10 @@ func (w *Window) client(host string) clientInfo {
 	store := w.cx.Storage()
 	path, _ := store.GetItem(clientPathKey(host))
 	c := clientInfo{Host: host, Path: path, Custom: path != ""}
-	if host == "codex" {
-		c.Model, _ = store.GetItem(codexModelKey)
+	if host != "dsh" {
+		c.Model, _ = store.GetItem(clientModelKey(host))
 	}
-	resolved, err := runner.Resolve(host, path)
+	resolved, err := runner.ResolveForWorkspace(host, path, w.ws.path)
 	if err != nil {
 		c.Error = err.Error()
 		return c
@@ -46,7 +47,12 @@ func (w *Window) client(host string) clientInfo {
 }
 
 func (w *Window) clients() []clientInfo {
-	return []clientInfo{w.client("codex"), w.client("dsh")}
+	all := client.All()
+	out := make([]clientInfo, 0, len(all))
+	for _, v := range all {
+		out = append(out, w.client(v.ID))
+	}
+	return out
 }
 
 type clientChange struct {
@@ -58,7 +64,7 @@ func decodeClientChange(r web.Request) (clientChange, error) {
 	var a clientChange
 	decoder := json.NewDecoder(bytes.NewReader(r.Args))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&a) != nil || (a.Host != "codex" && a.Host != "dsh") ||
+	if decoder.Decode(&a) != nil || !client.SupportsRelay(a.Host) ||
 		(r.Cmd == "studio_set_model") != (a.Model != nil) {
 		return a, errors.New("无效的客户端设置。")
 	}
@@ -96,6 +102,7 @@ func (w *Window) clientCommand(r web.Request, respond answer) bool {
 		w.readSDKSettings(respond)
 		return true
 	case "studio_clients":
+		runner.RefreshClients()
 		respond(w.clients(), nil)
 		return true
 	case "studio_pick_client", "studio_reset_client", "studio_set_model":
@@ -120,15 +127,16 @@ func (w *Window) clientCommand(r web.Request, respond answer) bool {
 	}
 	switch r.Cmd {
 	case "studio_reset_client":
+		runner.RefreshClients()
 		save(clientPathKey(a.Host), "")
 	case "studio_set_model":
 		model := strings.TrimSpace(*a.Model)
-		if a.Host != "codex" {
+		if a.Host == "dsh" {
 			respond(nil, errors.New("请在 DSH 设置中一起保存模型和提供方。"))
 		} else if err := runner.ValidateModel(a.Host, model); err != nil {
 			respond(nil, err)
 		} else {
-			save(codexModelKey, model)
+			save(clientModelKey(a.Host), model)
 		}
 	case "studio_pick_client":
 		caption := "选择可信的 " + a.Host + " 可执行文件"
@@ -143,7 +151,7 @@ func (w *Window) clientCommand(r web.Request, respond answer) bool {
 			case w.launching || w.job != nil || w.closing != nil:
 				respond(nil, errors.New("客户端正在执行，请稍后重试。"))
 			default:
-				path, err := runner.Resolve(a.Host, files[0].Path)
+				path, err := runner.ResolveForWorkspace(a.Host, files[0].Path, w.ws.path)
 				if err != nil {
 					respond(nil, err)
 					return

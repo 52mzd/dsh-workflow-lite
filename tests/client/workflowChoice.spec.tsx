@@ -203,6 +203,91 @@ it('复审只更新进度，不换图，解除绑定时清除状态和已走连�
   expect(wf.toast).toBeNull()
 })
 
+it('只读进度连续读取失败后，只有同源有效结果才能确认恢复', async () => {
+  await open({ sourceKey: 'alpha' })
+  rpc.call.mockResolvedValueOnce(review(2))
+  await act(async () => wf.reload())
+  const before = wf.state
+  for (let i = 0; i < 2; i++) {
+    rpc.call.mockRejectedValueOnce(Error('工作流服务不可用'))
+    await act(async () => {
+      expect(await wf.refreshProgress('alpha')).toBe(false)
+    })
+    expect(wf.state).toBe(before)
+  }
+  rpc.call.mockResolvedValueOnce({ ...progress('2.1'), sourceKey: 'beta' })
+  await act(async () => {
+    expect(await wf.refreshProgress('alpha')).toBe(false)
+  })
+  expect(wf.state).toBe(before)
+  for (let i = 0; i < 2; i++) {
+    rpc.call.mockResolvedValueOnce(progress('2.1'))
+    await act(async () => {
+      expect(await wf.refreshProgress('alpha')).toBe(true)
+    })
+    expect(wf.state.progress).toBeUndefined()
+    expect(wf.state.doc?.nodes.map((node) => node.id)).toEqual(['2.1'])
+    expect(wf.state.loadSeq).toBe(before.loadSeq)
+  }
+})
+
+it('同源回执失效后，迟到的刷新不能恢复旧评审进度', async () => {
+  await open({ sourceKey: 'alpha' })
+  const before = wf.state
+  let current = true
+  let finish!: () => void
+  rpc.call.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(review(2))
+      }),
+  )
+  const pending = wf.refreshProgress('alpha', () => current)
+  current = false
+  await act(async () => {
+    finish()
+    await pending
+  })
+  expect(wf.state).toBe(before)
+  expect(wf.state.progress).toBeUndefined()
+  expect(await pending).toBe(false)
+})
+
+it.each(['重新加载', '重开同图', '保存布局回读'])(
+  '%s 的旧结果不能覆盖已复核的静态图',
+  async (operation) => {
+    await open({ sourceKey: 'alpha' })
+    rpc.call.mockResolvedValueOnce(review(2))
+    await act(async () => wf.reload())
+    expect(wf.state.progress).toEqual(review(2).progress)
+    let finish!: () => void
+    const late = new Promise((resolve) => {
+      finish = () => resolve(review(2))
+    })
+    let pending: Promise<boolean> | undefined
+    await act(async () => {
+      if (operation === '保存布局回读') {
+        wf.edit({ type: 'moveNodes', positions: { '2.1': { x: 400, y: 200 } } })
+        rpc.call.mockResolvedValueOnce({ hash: '' })
+      }
+      rpc.call.mockReturnValueOnce(late)
+      if (operation === '保存布局回读') pending = wf.flush()
+      else if (operation === '重开同图') pending = wf.open('Renamed', { sourceKey: 'alpha' })
+      else wf.reload()
+    })
+    rpc.call.mockResolvedValueOnce(progress('2.1'))
+    await act(async () => wf.refreshProgress('alpha', () => true))
+    const current = wf.state
+    expect(current.progress).toBeUndefined()
+    expect(current.doc?.nodes.map((node) => node.id)).toEqual(['2.1'])
+    await act(async () => {
+      finish()
+      await pending
+    })
+    expect(wf.state).toBe(current)
+  },
+)
+
 it('重新加载和聚焦同步最新进度，切换到完整流程、模板和其他来源不带入标记', async () => {
   await open({ sourceKey: 'alpha' })
   rpc.call.mockResolvedValueOnce(review(1))

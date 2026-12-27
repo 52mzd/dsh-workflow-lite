@@ -39,7 +39,7 @@ func TestActivityCodexResumeAndBoundaries(t *testing.T) {
 	stale := now.Add(-time.Hour)
 	open := codexActivityLine(now, "task_started", "new")
 	closed := codexActivityLine(now, "task_complete", "new")
-	want := Activity{"codex", "thread", q.Root, now.UnixMilli()}
+	want := Activity{Host: "codex", Session: "thread", Cwd: q.Root, Updated: now.UnixMilli()}
 	r := NewActivityReader()
 	appendBytes(t, file, []byte(header+codexActivityLine(stale, "task_started", "old")+
 		`{"type":"response_item","payload":{"type":"message","content":"task_started"}}`+"\n"))
@@ -76,8 +76,10 @@ func TestActivityLargeRollout(t *testing.T) {
 	open := codexActivityLine(now.Add(-time.Hour), "task_started", "turn")
 	event := codexActivityLine(now, "item_completed", "turn")
 	history := strings.Repeat(`{"type":"response_item","payload":{"type":"message","content":"`+strings.Repeat("x", 1024)+`"}}`+"\n", 2100)
-	want := Activity{"codex", "thread", q.Root, now.UnixMilli()}
-	for _, body := range []string{open + history + event, history + open + event} {
+	want := Activity{Host: "codex", Session: "thread", Cwd: q.Root, Updated: now.UnixMilli()}
+	// A long current turn on an older rollout needs a wider tail scan.
+	old := strings.Repeat(history, 7)
+	for _, body := range []string{open + history + event, history + open + event, old + open + history + event} {
 		if err := os.WriteFile(file, []byte(header+body), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +92,7 @@ func TestActivityLargeRollout(t *testing.T) {
 
 func TestActivityCompressedDSH(t *testing.T) {
 	q := workspace(t, "dsh", "session-shared")
-	file := filepath.Join(os.Getenv("DSH_HOME"), "sessions", projectKey(q.Root), q.Session, "session.v4.jsonl.zstd")
+	file := filepath.Join(os.Getenv("DSH_HOME"), "sessions", DSHProjectKey(q.Root), q.Session, "session.v4.jsonl.zstd")
 	w, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +103,7 @@ func TestActivityCompressedDSH(t *testing.T) {
 	appendBytes(t, file, w.EncodeAll([]byte(header+dshActivityLine(now, "turn/start", 1)), nil))
 	r := NewActivityReader()
 	checkActivity(t, r, now)
-	want := Activity{"dsh", q.Session, q.Root, now.UnixMilli()}
+	want := Activity{Host: "dsh", Session: q.Session, Cwd: q.Root, Updated: now.UnixMilli()}
 	start := w.EncodeAll([]byte(`{"type":"session/end-seed"}`+"\n"+
 		dshActivityLine(now, "turn/start", 2)+dshActivityLine(now, "turn/end", 1)), nil)
 	appendBytes(t, file, start[:len(start)-2])
@@ -134,17 +136,24 @@ func TestActivityMainConversationsOnly(t *testing.T) {
 	for _, depth := range []int{0, 1} {
 		id := fmt.Sprintf("session-%d", depth)
 		log := fmt.Sprintf(`{"type":"session","id":%q,"cwd":%q,"delegationDepth":%d}`+"\n", id, q.Root, depth)
-		appendBytes(t, filepath.Join(dsh, "sessions", projectKey(q.Root), id, "session.v4.jsonl"), []byte(log+dshActivityLine(now, "turn/start", 1)))
+		appendBytes(t, filepath.Join(dsh, "sessions", DSHProjectKey(q.Root), id, "session.v4.jsonl"), []byte(log+dshActivityLine(now, "turn/start", 1)))
 	}
 	appendBytes(t, filepath.Join(codex, "sessions", "main.jsonl"), header("main", ""))
 	r := NewActivityReader()
-	want := Activity{"dsh", "session-0", q.Root, now.UnixMilli()}
-	checkActivity(t, r, now, Activity{"codex", "main", q.Root, now.UnixMilli()}, want)
-	if err := os.RemoveAll(filepath.Join(codex, "sessions")); err != nil {
+	want := Activity{Host: "dsh", Session: "session-0", Cwd: q.Root, Updated: now.UnixMilli()}
+	checkActivity(t, r, now, Activity{Host: "codex", Session: "main", Cwd: q.Root, Updated: now.UnixMilli()}, want)
+	sessions := filepath.Join(codex, "sessions")
+	if err := os.RemoveAll(sessions); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("ignored", filepath.Join(codex, "sessions")); err != nil {
+	if err := os.Symlink("ignored", sessions); err != nil {
 		t.Log("symlink unavailable", err)
+	} else {
+		t.Cleanup(func() {
+			if err := os.Remove(sessions); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 	checkActivity(t, r, now, want)
 	ctx, cancel := context.WithCancel(t.Context())

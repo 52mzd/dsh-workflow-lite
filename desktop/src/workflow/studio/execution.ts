@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Host, Role, Run } from '../../model'
+import type { RelayHost, Role, Run } from '../../model'
 import { invoke } from '../../shell'
 import { canLink, type TaskRow } from './model'
 
@@ -7,7 +7,7 @@ export interface StepResult {
   name: string
   status: string
   role?: Role
-  host?: Host
+  host?: RelayHost
   session?: string
   endedAt?: number
   output?: string
@@ -40,7 +40,7 @@ export interface LiveRun extends ManagedProgress {
 }
 export type Report = { report: string; stage: number }
 export type Bound = {
-  host: Host
+  host: RelayHost
   session: string
   task: string
   generation: string
@@ -48,7 +48,7 @@ export type Bound = {
   updated?: number
   unavailable?: string
 }
-export type SessionRun = Run & { generation?: string; endedAt?: (number | undefined)[] }
+export type SessionRun = Run<RelayHost> & { generation?: string; endedAt?: (number | undefined)[] }
 export type Resume = Report | { external: Bound }
 export type Continue = (from: Resume, prompt: string) => Promise<void>
 interface Summary {

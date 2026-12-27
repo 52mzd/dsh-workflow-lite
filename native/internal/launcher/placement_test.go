@@ -169,7 +169,7 @@ func TestMonitorFillsAnchoredScreenAndRestoresSmallWindow(t *testing.T) {
 		VisibleFrame: core.Bounds{Origin: core.Point{X: -1460, Y: -40}, Size: core.Size{Width: 1400, Height: 700}},
 	}
 	const saved = `{"Display":"left","Right":true,"Bottom":true,"X":72,"Y":44}`
-	compact := desktop.WindowFrame{Move: true, X: -500, Y: 536, Width: 368, Height: 80}
+	compact := desktop.WindowFrame{Move: true, X: -196, Y: 552, Width: moonFrame, Height: moonFrame}
 	panel := desktop.WindowFrame{Move: true, X: -592, Y: 116, Width: 460, Height: 500}
 	full := desktop.WindowFrame{Move: true, X: -1460, Y: -40, Width: 1400, Height: 700}
 	env.WindowFrame = compact
@@ -235,8 +235,8 @@ func TestMonitorFillsAnchoredScreenAndRestoresSmallWindow(t *testing.T) {
 	app.SetEnvironment(env)
 	env.WindowFrame = lastFrame(t, app)
 	app.SetEnvironment(env)
-	check(func() { skin.Set(SkinArc) }, panel)
-	check(func() { page.Set("compact") }, compact)
+	check(func() { skin.Set(SkinRing) }, panel)
+	check(func() { page.Set("compact") }, desktop.WindowFrame{Move: true, X: -500, Y: 536, Width: 368, Height: 80})
 }
 
 func TestMonitorFallsBackToSmallWindow(t *testing.T) {
@@ -270,9 +270,73 @@ func TestMonitorFallsBackToSmallWindow(t *testing.T) {
 	}
 }
 
+func TestMoonFirstHoverKeepsPointerInsideRing(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored string
+		wantY        core.Points
+	}{
+		{"first use", "", 222},
+		{"user chose upper corner", `{"Right":true,"X":20,"Y":36}`, 66},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := launcherDesktop("compact")
+			var moon, bar desktop.WindowFrame
+			var origin orbitFrame
+			area := workArea(env.Displays[1])
+			nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				moon = InitialFrame(cx, moonFrame, moonFrame)
+				bar = InitialFrame(cx, 368, 80)
+				origin = savedAnchor(cx).moonOrigin(area.Size)
+				return core.View{}
+			}, nsgotest.Environment(env), nsgotest.Storage(map[string]string{positionKey: tc.stored}))
+			if moon.Y != tc.wantY || moon.X != 1196 || bar.Y != 66 || bar.X != 892 {
+				t.Fatalf("moon %+v, floating bar %+v", moon, bar)
+			}
+			if origin.x != moon.X-area.Origin.X+moonFrame/2 || origin.y != moon.Y-area.Origin.Y+moonFrame/2 {
+				t.Fatal("transition and native window disagree on the moon centre")
+			}
+			if ring := previewFrame(area.Size, origin); tc.stored == "" && (origin.y != ring.y || origin.x-ring.x >= ring.d/2) {
+				t.Fatalf("first hover would lose the pointer: %+v -> %+v", origin, ring)
+			}
+		})
+	}
+}
+
+func TestMoonReplacesPendingFallbackSize(t *testing.T) {
+	env := launcherDesktop("compact")
+	moon := desktop.WindowFrame{Move: true, X: 1196, Y: 222, Width: moonFrame, Height: moonFrame}
+	env.WindowFrame = moon
+	var skin *core.Signal[Skin]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		// The child can report its transparency after the first layout.
+		skin = core.NewSignal(cx, SkinRing)
+		bindMonitorPlacement(cx, func() string { return "compact" }, skin.Get, func() bool { return false })
+		return core.View{}
+	}, nsgotest.Environment(env))
+	fallback := lastFrame(t, app)
+	if fallback.Width == moonFrame {
+		t.Fatal("expected a transient size request for the floating bar")
+	}
+	app.Post(func() { skin.Set(SkinDesktop) })
+	app.Settle()
+	if got := lastFrame(t, app); got != moon {
+		t.Fatalf("late desktop capability left the moon in a floating bar: %+v", got)
+	}
+	before := len(app.Window)
+	env.WindowFrame = fallback
+	app.SetEnvironment(env)
+	env.WindowFrame = moon
+	app.SetEnvironment(env)
+	app.Advance(moveSettle)
+	if _, saved := app.Storage().GetItem(positionKey); saved || len(app.Window) != before {
+		t.Fatal("late frame notifications moved the resting moon")
+	}
+}
+
 func TestMonitorFoldsBeforeDesktopResizeArrives(t *testing.T) {
 	env := launcherDesktop("compact")
-	compact := env.WindowFrame
+	compact := desktop.WindowFrame{Move: true, X: 1196, Y: 222, Width: moonFrame, Height: moonFrame}
+	env.WindowFrame = compact
 	var page *core.Signal[string]
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		desktop.SetWindowTransparent(cx, true)

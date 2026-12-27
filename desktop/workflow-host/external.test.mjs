@@ -688,6 +688,17 @@ test('private launcher observes two roots, preserves real review order and canno
       graph.recent.map((step) => step.id),
       ['2.1', '2.2', '2.3', '2.2'],
     )
+    assert.deepEqual(graph.recentAt, [at, at + 10, at + 20, at + 30])
+    assert.deepEqual(
+      graph.recent.map(({ host, review }) => [host, review]),
+      [
+        ['dsh', undefined],
+        ['dsh', 1],
+        ['dsh', undefined],
+        [undefined, 2],
+      ],
+    )
+    assert.equal(graph.recent.at(-1).managed, 'only')
     assert.deepEqual(
       graph.recent.map((step) => step.title),
       ['Work', '审查', '修复', '审查'],
@@ -705,6 +716,111 @@ test('private launcher observes two roots, preserves real review order and canno
     assert.deepEqual(readdirSync(other), ['.specrune'])
     assert.deepEqual(readdirSync(join(other, ref)), ['task.json'])
     assert.deepEqual(events, [])
+  }))
+
+test('launcher diagram follows only verified step links and keeps review paths separate', () =>
+  fixture(async ({ root, request, rpc, events, dir }) => {
+    const row = task(root)
+    row.id = 'private-session'
+    for (const file of ['prd', 'design', 'implement', 'review'])
+      writeFileSync(join(root, ref, file + '.md'), 'private-document')
+    const read = (args = {}) =>
+      request({
+        method: 'launcher',
+        sessions: [row],
+        args: { ref, generation: row.external.generation, ...args },
+      })
+    assert.deepEqual(await read({ diagram: true }), { steps: [], edges: [], recent: [] })
+    const at = Date.now()
+    row.external.calls = [call('2.1', at)]
+    const pending = await read({ diagram: true })
+    assert.deepEqual(pending.edges, [{ from: '2.1', to: '2.2', taken: false }])
+    assert.ok(pending.diagram.wires[0].length > 0)
+    assert.equal(pending.diagram.wires[0].samples, undefined)
+
+    row.external.calls.push(call('2.2', at + 10), call('2.3', at + 20), call('2.2', at + 30))
+    const original = await read()
+    assert.ok(!('diagram' in original))
+    for (const diagram of [false, 1, 'true']) assert.deepEqual(await read({ diagram }), original)
+    const { diagram, ...rest } = await read({ diagram: true })
+    assert.deepEqual(rest, original)
+    assert.deepEqual(await read({ ring: true, diagram: true }), await read({ ring: true }))
+    assert.equal(diagram.width, 438)
+    assert.equal(diagram.height, 440)
+    assert.deepEqual(
+      diagram.boxes,
+      original.steps.map(({ id }, i) => ({ id, x: 50, y: 12 + 165 * i, w: 310, h: 86 })),
+    )
+    const { wires } = diagram
+    assert.deepEqual(
+      wires.map(({ from, to }) => [from, to]),
+      original.edges.map(({ from, to }) => [from, to]),
+    )
+    assert.deepEqual(
+      wires.map((wire) => wire.when),
+      [undefined, 'fail', 'pass'],
+    )
+    assert.notEqual(wires[1].labelX, wires[2].labelX)
+    assert.notEqual(wires[1].labelY, wires[2].labelY)
+    const y = (id) => diagram.boxes.find((box) => box.id === id).y + 43
+    for (const { path, from, to, length, samples } of wires) {
+      assert.ok(path.startsWith('M 360 ' + y(from) + ' ') && path.includes(' Q '))
+      assert.ok(path.endsWith(' L 42 ' + y(to)))
+      assert.ok(length > 600)
+      assert.equal(samples.length, 72)
+      assert.deepEqual(samples[0].slice(0, 2), [360, y(from)])
+      assert.deepEqual(samples.at(-1).slice(0, 2), [42, y(to)])
+      assert.ok(samples.every((point) => point.length === 3 && point.every(Number.isFinite)))
+      assert.ok(samples.some(([, , angle]) => Math.abs(angle) > 3))
+    }
+    const json = JSON.stringify(diagram)
+    assert.ok(!json.includes(root))
+    assert.doesNotMatch(
+      json,
+      /private-|task-|\.specrune|\.md|specrune context|Work|审查|修复|prompt|description|generation/u,
+    )
+    assert.deepEqual((await rpc('run/list')).instances, [])
+    assert.deepEqual(readdirSync(dir('data/projections')), [])
+    assert.deepEqual(events, [])
+  }))
+
+test('large launcher tasks keep review links and rounds without sampling routes', () =>
+  fixture(async ({ root, request }) => {
+    const row = task(root)
+    const rest = Array.from({ length: 62 }, (_, i) => '9.' + (i + 1))
+    const ids = ['2.1', '2.2', '2.3', ...rest]
+    writeFileSync(
+      join(root, '.specrune', 'workflow.md'),
+      ids.map((id) => '#### ' + id + ' Work').join('\n'),
+    )
+    const at = Date.now()
+    row.external.calls = ['2.1', '2.2', '2.3', '2.2', ...rest].map((id, i) => call(id, at + i))
+    const read = (diagram) =>
+      request({ method: 'launcher', sessions: [row], args: { ...row.external, diagram } })
+    const { diagram, ...graph } = await read(true)
+    assert.deepEqual(
+      graph.steps.map(({ id }) => id),
+      ids,
+    )
+    assert.deepEqual(graph, await read(false))
+    assert.ok(diagram, 'missing display metadata for a 65-step graph')
+    assert.deepEqual(Object.keys(diagram).sort(), ['rounds', 'wires'])
+    assert.deepEqual(Object.keys(diagram.rounds), ids)
+    assert.deepEqual(
+      diagram.wires.map(({ from, to }) => ({ from, to })),
+      graph.edges.map(({ from, to }) => ({ from, to })),
+    )
+    assert.deepEqual(
+      diagram.wires.filter((wire) => wire.when),
+      [
+        { from: '2.2', to: '2.3', when: 'fail' },
+        { from: '2.3', to: '2.2', when: 'pass' },
+        { from: '2.3', to: '9.1', when: 'fail' },
+      ],
+    )
+    assert.doesNotMatch(JSON.stringify(diagram), /samples|path|length|Work|prompt|command/u)
+    row.external.calls.pop()
+    assert.equal((await read(true)).diagram.boxes.length, 64)
   }))
 
 const implement = (at) => ({ tool: 'specrune_implement', at })
@@ -890,13 +1006,20 @@ for (const host of ['codex', 'dsh']) {
       ]
       const read = () => request({ method: 'launcher', args: row.external, sessions: [row] })
       const graph = await read()
-      assert.deepEqual(graph.recent.map((s) => s.id), ['1.0', '1.4'])
+      assert.deepEqual(
+        graph.recent.map((s) => s.id),
+        ['1.0', '1.4'],
+      )
       assert.equal(graph.current, undefined)
       row.external.calls.push(call('2.1', at + 3))
       const next = await read()
-      assert.deepEqual(next.recent.map((s) => s.id), ['1.0', '1.4', '2.1'])
+      assert.deepEqual(
+        next.recent.map((s) => s.id),
+        ['1.0', '1.4', '2.1'],
+      )
       assert.equal(next.current, '2.1')
-    }))
+    }),
+  )
 }
 
 for (const host of ['codex', 'dsh']) {
@@ -957,6 +1080,72 @@ for (const host of ['codex', 'dsh']) {
     }),
   )
 }
+
+test('monitor separates managed receipts from simultaneous external clients', () =>
+  fixture(async ({ root, request }) => {
+    const row = task(root)
+    const at = Date.now()
+    const managed = {
+      ...row,
+      id: 'managed:' + row.external.generation,
+      host: 'dsh',
+      external: {
+        ...row.external,
+        steps: ['2.2', '2.3', '2.2'].map((id, i) => ({ id, at: at + i, via: 'main' })),
+      },
+    }
+    const other = (host) => ({
+      ...row,
+      id: 'external:' + host + '_private',
+      host,
+      external: { ...row.external, calls: [call('2.2', at)] },
+    })
+    const recent = async (...sessions) => {
+      const graph = await request({ method: 'launcher', args: row.external, sessions })
+      assert.doesNotMatch(JSON.stringify(graph), /private|managed:|generation/u)
+      return graph.recent.map(({ host, managed }) => [host, managed])
+    }
+    assert.deepEqual(await recent(managed), Array(3).fill([undefined, 'only']))
+    for (const host of ['dsh', 'codex']) {
+      assert.deepEqual((await recent(managed, other(host)))[0], [host, 'mixed'])
+      assert.deepEqual((await recent(other(host), managed))[0], [host, 'mixed'])
+    }
+    assert.deepEqual((await recent(other('codex'), managed, other('dsh')))[0], [undefined, 'mixed'])
+  }))
+
+test('monitor labels survive clipping and never guess a client from a tied timestamp', () =>
+  fixture(async ({ root, request }) => {
+    const row = task(root)
+    const at = Date.now()
+    const source = (host, calls) => ({
+      ...row,
+      host,
+      external: { ...row.external, calls, scoped: true },
+    })
+    const recent = async (...sessions) =>
+      (await request({ method: 'launcher', args: row.external, sessions })).recent
+    const clipped = await recent(
+      source(
+        'codex',
+        Array.from({ length: 14 }, (_, i) => call('2.2', at + i)),
+      ),
+    )
+    assert.equal(clipped.length, 12)
+    assert.equal(clipped[0].review, 3)
+    assert.equal(clipped.at(-1).review, 14)
+    const [duplicate] = await recent(
+      source('codex', [call('2.2', at)]),
+      source('dsh', [call('2.2', at)]),
+    )
+    assert.equal(duplicate.id, '2.2')
+    assert.equal(duplicate.host, undefined)
+    const afterGap = await recent(
+      source('codex', [call('2.2', at), call('2.2', at + 1), call('2.2', at + 2)]),
+      source('dsh', [call('2.1', at)]),
+    )
+    assert.equal(afterGap.length, 2)
+    assert.ok(afterGap.every((v) => v.host === 'codex' && v.review === undefined))
+  }))
 
 test('launcher accepts a tie only within one scoped command in one observation', () =>
   fixture(async ({ root, request }) => {
@@ -1115,7 +1304,8 @@ for (const host of ['codex', 'dsh']) {
         confirmed.recent.map((s) => s.id),
         ['2.1', '2.2'],
       )
-      assert.deepEqual(pending, { ...confirmed, recent: pending.recent })
+      assert.deepEqual(confirmed.recentAt, [at, at + 10])
+      assert.deepEqual(pending, { ...confirmed, recent: pending.recent, recentAt: [at + 10] })
       assert.deepEqual((await read([requestOnly])).recent, [])
       // A request and a confirmed dispatch may share the same clock tick.
       const simultaneous = await read([requestOnly, check(at)])
@@ -1136,7 +1326,12 @@ for (const host of ['codex', 'dsh']) {
         ['2.2', '2.3'],
       )
       const prior = await read([fix, check(at + 10), implement(at)])
-      assert.deepEqual(repairing, { ...prior, recent: repairing.recent })
+      assert.deepEqual(prior.recentAt, [at, at + 10, at + 20])
+      assert.deepEqual(repairing, {
+        ...prior,
+        recent: repairing.recent,
+        recentAt: [at + 10, at + 20],
+      })
     }),
   )
 }
@@ -1192,11 +1387,17 @@ for (const [name, sequence] of [
       )
       context.sessions = [row]
       const launcher = await request({ method: 'launcher', args: row.external, sessions: [row] })
-      assert.deepEqual(launcher.recent.slice(-2).map((s) => s.id), ['2.2', '3.4'])
-      assert.deepEqual(launcher.edges.filter((e) => e.to === '3.4'), [
-        { from: '2.2', to: '3.4', taken: true },
-      ])
-      const { name: workflow, sourceKey } = (await rpc('graph/list')).workflows.find((g) => g.sourceRef === ref)
+      assert.deepEqual(
+        launcher.recent.slice(-2).map((s) => s.id),
+        ['2.2', '3.4'],
+      )
+      assert.deepEqual(
+        launcher.edges.filter((e) => e.to === '3.4'),
+        [{ from: '2.2', to: '3.4', taken: true }],
+      )
+      const { name: workflow, sourceKey } = (await rpc('graph/list')).workflows.find(
+        (g) => g.sourceRef === ref,
+      )
       const graph = await rpc('graph/load', { name: workflow, sourceKey, view: 'progress' })
       assert.deepEqual(graph.problems, [])
       assert.deepEqual(graph.warnings ?? [], [])
@@ -1204,5 +1405,6 @@ for (const [name, sequence] of [
       const exit = graph.document.edges.find((e) => e.target === '3.4')
       assert.equal(exit.source, '2.2')
       assert.ok(graph.progress.taken.includes(exit.id))
-    }))
+    }),
+  )
 }

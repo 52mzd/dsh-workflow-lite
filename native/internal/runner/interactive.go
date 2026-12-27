@@ -37,9 +37,28 @@ func interact(ctx context.Context, t Turn, h Hooks) error {
 	switch t.Engine {
 	case "codex":
 		args = []string{"app-server", "--listen", "stdio://"}
+	case "opencode", "pi":
+		if _, err := ResolveForWorkspace(t.Engine, t.Executable, t.Workspace); err != nil {
+			return err
+		}
+		if err := ValidateModel(t.Engine, t.Model); err != nil {
+			return err
+		}
+		if t.Provider != "" {
+			return errors.New("提供方和模型请一起填入模型名称。")
+		}
+		if t.Engine == "pi" {
+			return piSubprocess(ctx, t, h)
+		}
+		args = []string{"acp"}
 	case "dsh":
 		if t.Provider == "" || t.Model == "" || !ValidModelID(t.Provider) || !ValidModelID(t.Model) {
 			return errors.New("请检查 DSH SDK 的模型和提供方。")
+		}
+		// The path is fixed at confirmation. Revalidate it without
+		// discovery in case a launcher now points into the workspace.
+		if _, err := ResolveForWorkspace("dsh", t.Executable, t.Workspace); err != nil {
+			return err
 		}
 		args = []string{"--profile", "sdk"}
 	default:
@@ -66,12 +85,15 @@ func interact(ctx context.Context, t Turn, h Hooks) error {
 	return continueSharedCodex(ctx, t, h, conn, busy)
 }
 
-func subprocessTurn(ctx context.Context, t Turn, h Hooks, args []string) error {
+func subprocessTurn(ctx context.Context, t Turn, h Hooks, args []string) (err error) {
 	// Keep the transport alive briefly on cancellation to send turn/interrupt
 	// or shutdown first. prepare kills the process group if EOF is ignored.
 	lifetime, kill := context.WithCancel(context.Background())
 	defer kill()
-	cmd := exec.CommandContext(lifetime, t.Executable, args...)
+	cmd, err := ClientCommand(lifetime, t.Executable, args...)
+	if err != nil {
+		return err
+	}
 	cmd.Dir = t.Workspace
 	cmd.Env = interactiveEnv(cmd, t.Executable)
 	prepare(cmd)
@@ -95,11 +117,21 @@ func subprocessTurn(ctx context.Context, t Turn, h Hooks, args []string) error {
 		close(rpc.writes)
 		timer := time.AfterFunc(2*time.Second, kill)
 		defer timer.Stop()
-		_ = cmd.Wait()
+		if waitErr := cmd.Wait(); waitErr != nil && err == nil && (t.Engine == "opencode" || t.Engine == "pi") {
+			err = fmt.Errorf("%s 客户端未正常退出，已停止接力。%w", t.Engine, waitErr)
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
 	}()
-	if rpc.dsh {
+	switch t.Engine {
+	case "opencode":
+		err = rpc.openCode(t)
+	case "pi":
+		err = rpc.piTurn(t)
+	case "dsh":
 		err = rpc.deepseek(t)
-	} else {
+	default:
 		err = rpc.codex(t)
 	}
 	return rpc.finish(err)
@@ -107,7 +139,7 @@ func subprocessTurn(ctx context.Context, t Turn, h Hooks, args []string) error {
 
 func newTurnRPC(ctx context.Context, t Turn, h Hooks) *turnRPC {
 	return &turnRPC{
-		ctx: ctx, dsh: t.Engine == "dsh", ui: h,
+		ctx: ctx, engine: t.Engine, dsh: t.Engine == "dsh", ui: h,
 		frames: make(chan packet, 2), writes: make(chan []byte, 16),
 		text: capture{limit: 256 << 10, notify: h.Output},
 	}
@@ -129,18 +161,13 @@ func interactiveEnv(cmd *exec.Cmd, exe string) []string {
 	for _, entry := range cmd.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(key) {
-		case "PATH", "DSH_SESSION_ID", "CODEX_THREAD_ID", "SPECRUNE_CONTEXT_ID":
+		case "PATH", "DSH_SESSION_ID", "CODEX_THREAD_ID", "SPECRUNE_CONTEXT_ID",
+			"PI_SESSION_ID", "PI_SESSION_FILE", "OPENCODE_SESSION_ID":
 			continue
 		}
 		env = append(env, entry)
 	}
-	search := append([]string{filepath.Dir(exe)}, filepath.SplitList(os.Getenv("PATH"))...)
-	for _, dir := range clientDirs() {
-		if filepath.IsAbs(dir) {
-			search = append(search, dir)
-		}
-	}
-	return append(env, "PATH="+strings.Join(search, string(os.PathListSeparator)))
+	return append(env, "PATH="+ClientSearchPath(exe, cmd.Dir))
 }
 
 var clientSessionID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$")
@@ -158,6 +185,7 @@ func (o object) str(key string) string {
 }
 
 type frame struct {
+	JSONRPC               string
 	Method                string
 	ID                    any
 	Params, Result, Error object
@@ -169,15 +197,17 @@ type packet struct {
 }
 
 type turnRPC struct {
-	ctx     context.Context
-	dsh     bool
-	shared  bool
-	ui      Hooks
-	nextID  int
-	frames  chan packet
-	writes  chan []byte
-	backlog []frame
-	text    capture
+	ctx          context.Context
+	engine       string
+	dsh          bool
+	shared       bool
+	ui           Hooks
+	nextID       int
+	frames       chan packet
+	writes       chan []byte
+	backlog      []frame
+	backlogBytes int
+	text         capture
 }
 
 func (r *turnRPC) activity(s string) {
@@ -258,7 +288,7 @@ func (r *turnRPC) write(lifetime context.Context, dst io.WriteCloser) {
 }
 
 func (r *turnRPC) send(body object) error {
-	if r.dsh {
+	if r.dsh || r.engine == "opencode" {
 		body["jsonrpc"] = "2.0"
 	}
 	data, err := json.Marshal(body)
@@ -312,14 +342,30 @@ func (r *turnRPC) next(ctx context.Context) (frame, error) {
 		f := r.backlog[0]
 		r.backlog[0] = frame{}
 		r.backlog = r.backlog[1:]
+		if len(r.backlog) == 0 {
+			r.backlogBytes = 0
+		}
 		return f, nil
 	}
 	select {
 	case <-ctx.Done():
 		return frame{}, ctx.Err()
 	case p := <-r.frames:
-		return p.decode()
+		return r.decodeFrame(p)
 	}
+}
+
+func (r *turnRPC) decodeFrame(p packet) (frame, error) {
+	if r.engine == "pi" {
+		return p.piFrame()
+	}
+	f, err := p.decode()
+	// OpenCode can send provider diagnostics in any RPC error, including
+	// while a permission request is pending. Keep the payload out of history.
+	if r.engine == "opencode" && (err != nil || f.JSONRPC != "2.0") {
+		return frame{}, errors.New("OpenCode 连接中断或返回了无效的 ACP 响应。")
+	}
+	return f, err
 }
 
 func (r *turnRPC) handshake(method string, params object) (object, error) {
@@ -339,6 +385,9 @@ func (r *turnRPC) handshake(method string, params object) (object, error) {
 			return nil, errors.New("客户端启动超时。")
 		}
 		if err != nil {
+			if r.dsh && f.Error != nil {
+				return nil, dshHandshakeError(method)
+			}
 			if !r.dsh && !r.shared && method == "thread/resume" && f.ID == id &&
 				f.Error.str("message") == "thread "+params.str("threadId")+" already has an active writer" {
 				return nil, &codexWriterBusy{err}

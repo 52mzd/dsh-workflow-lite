@@ -11,10 +11,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 )
 
@@ -132,9 +134,10 @@ func (i *index) read(root *os.Root, name string, limit int64, prefix bool) ([]by
 	if !info.Mode().IsRegular() || (!prefix && info.Size() > limit) {
 		return nil, 0, errors.New("文件过大或不是普通文件")
 	}
-	i.seen[name] = true
+	key := filepath.Join(root.Name(), name)
+	i.seen[key] = true
 	stamp := info.ModTime().UnixMilli()
-	if old, ok := i.files[name]; ok && os.SameFile(old.info, info) && info.ModTime() == old.info.ModTime() && info.Size() == old.info.Size() {
+	if old, ok := i.files[key]; ok && os.SameFile(old.info, info) && info.ModTime() == old.info.ModTime() && info.Size() == old.info.Size() {
 		return old.data, stamp, nil
 	}
 	f, err := root.Open(name)
@@ -151,11 +154,65 @@ func (i *index) read(root *os.Root, name string, limit int64, prefix bool) ([]by
 	if err != nil || int64(len(b)) != length {
 		return nil, 0, errors.New("读取时文件已变化")
 	}
-	i.files[name] = cachedFile{info, b}
+	i.files[key] = cachedFile{info, b}
 	return b, stamp, nil
 }
 
+// Reuse each parent handle for this scan only. Resolving every child from
+// the project root repeatedly opens the same archive path on every poll.
+func walkTasks(root *os.Root, visit func(parent *os.Root, name, id string, archived bool)) {
+	if !plain(root, "tasks") {
+		return
+	}
+	tasks, err := root.OpenRoot("tasks")
+	if err != nil {
+		return
+	}
+	defer tasks.Close()
+	entries, _ := fs.ReadDir(tasks.FS(), ".")
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if e.Name() != "archive" {
+			visit(tasks, e.Name(), e.Name(), false)
+			continue
+		}
+		months, _ := fs.ReadDir(tasks.FS(), "archive")
+		for _, m := range months {
+			if !m.IsDir() {
+				continue
+			}
+			if _, err := time.Parse("2006-01", m.Name()); err != nil {
+				continue
+			}
+			prefix := "archive/" + m.Name()
+			month, err := tasks.OpenRoot(filepath.FromSlash(prefix))
+			if err != nil {
+				continue
+			}
+			dirs, _ := fs.ReadDir(month.FS(), ".")
+			for _, d := range dirs {
+				if d.IsDir() {
+					visit(month, d.Name(), prefix+"/"+d.Name(), true)
+				}
+			}
+			month.Close()
+		}
+	}
+}
+
+var keySuffix = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?$`)
+
+// An ordinary pointer can select a workflow only for clients whose history
+// we can verify. Other relay clients need an independent live receipt.
+func workflowPointer(host string) bool { return client.Lookup(host).Workflow }
+
 func (i *index) scan(root *os.Root, workspace string) Catalog {
+	return i.scanWith(root, workspace, workflowPointer)
+}
+
+func (i *index) scanWith(root *os.Root, workspace string, accept func(string) bool) Catalog {
 	i.seen = map[string]bool{}
 	if i.files == nil {
 		i.files = map[string]cachedFile{}
@@ -163,15 +220,14 @@ func (i *index) scan(root *os.Root, workspace string) Catalog {
 	}
 	c := Catalog{Root: workspace}
 	next := map[string]identity{}
-	accept := func(id string, archived bool) {
-		name := filepath.Join("tasks", id)
-		info, err := root.Lstat(name)
+	walkTasks(root, func(parent *os.Root, name, id string, archived bool) {
+		info, err := parent.Lstat(name)
 		if err != nil || !info.IsDir() {
 			return
 		}
 		// Use the same directory generation as the DSH projection cache.
 		// Updating task.json must not break a lock. Reusing an old path must.
-		dir, err := root.Open(name)
+		dir, err := parent.Open(name)
 		if err != nil {
 			return
 		}
@@ -195,7 +251,7 @@ func (i *index) scan(root *os.Root, workspace string) Catalog {
 		} else {
 			i.seenPaths[id] = task.Key
 		}
-		b, stamp, _ := i.file(root, filepath.Join(name, "task.json"), 1<<20)
+		b, stamp, _ := i.file(parent, filepath.Join(name, "task.json"), 1<<20)
 		var meta struct{ Title, Status, CreatedAt string }
 		if json.Unmarshal(b, &meta) != nil {
 			meta.Title, meta.Status, meta.CreatedAt = "", "", ""
@@ -206,34 +262,7 @@ func (i *index) scan(root *os.Root, workspace string) Catalog {
 		task.Created, task.Updated = millis(meta.CreatedAt), stamp
 		next[id] = identity{info, task}
 		c.Tasks = append(c.Tasks, task)
-	}
-	if plain(root, "tasks") {
-		entries, _ := fs.ReadDir(root.FS(), "tasks")
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			if e.Name() != "archive" {
-				accept(e.Name(), false)
-				continue
-			}
-			months, _ := fs.ReadDir(root.FS(), "tasks/archive")
-			for _, m := range months {
-				if !m.IsDir() {
-					continue
-				}
-				if _, err := time.Parse("2006-01", m.Name()); err != nil {
-					continue
-				}
-				dirs, _ := fs.ReadDir(root.FS(), "tasks/archive/"+m.Name())
-				for _, d := range dirs {
-					if d.IsDir() {
-						accept("archive/"+m.Name()+"/"+d.Name(), true)
-					}
-				}
-			}
-		}
-	}
+	})
 	slices.SortFunc(c.Tasks, func(a, b Task) int {
 		rank := func(t Task) int {
 			switch {
@@ -251,7 +280,7 @@ func (i *index) scan(root *os.Root, workspace string) Catalog {
 	})
 	i.previous = next
 	if plain(root, ".runtime") && plain(root, filepath.Join(".runtime", "sessions")) {
-		i.pointers(root, &c)
+		i.pointers(root, &c, accept)
 	}
 	return c
 }
@@ -266,7 +295,7 @@ func (i *index) prune() {
 	}
 }
 
-func (i *index) pointers(root *os.Root, c *Catalog) {
+func (i *index) pointers(root *os.Root, c *Catalog, accept func(string) bool) {
 	const folder = ".runtime/sessions"
 	files, _ := fs.ReadDir(root.FS(), folder)
 	names := map[string]bool{}
@@ -276,7 +305,7 @@ func (i *index) pointers(root *os.Root, c *Catalog) {
 	for _, e := range files {
 		key, jsonFile := strings.CutSuffix(e.Name(), ".json")
 		host, suffix, _ := strings.Cut(key, "_")
-		if !jsonFile || suffix == "" || (host != "codex" && host != "dsh") {
+		if !jsonFile || suffix == "" || !accept(host) || !keySuffix.MatchString(suffix) || len(key) > 160 {
 			continue
 		}
 		b := Binding{Key: key, Host: host, Session: suffix}
@@ -290,14 +319,11 @@ func (i *index) pointers(root *os.Root, c *Catalog) {
 			b.Key = "dsh_" + id
 		}
 		data, mtime, err := i.file(root, filepath.Join(folder, e.Name()), 64<<10)
-		var fields struct {
-			Current string `json:"current_task"`
-			Seen    string `json:"last_seen_at"`
-		}
-		if err != nil || json.Unmarshal(data, &fields) != nil {
+		fields := readPointer(data, host)
+		if err != nil || fields == nil {
 			continue
 		}
-		b.Ref = fields.Current
+		b.Ref = fields.Task
 		b.Bound = millis(fields.Seen)
 		b.Seen = cmp.Or(b.Bound, mtime)
 		b.Task = i.taskFor(c.Root, b.Ref)

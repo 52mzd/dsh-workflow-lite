@@ -1,0 +1,3 @@
+interface:
+  display_name: "SpecRune Goal"
+  short_description: "Run an authorized SpecRune task to verified completion in Codex"

@@ -1,0 +1,4 @@
+{"file":".specrune/spec/frontend/index.md","reason":"监控透明与输入"}
+{"file":".specrune/spec/backend/desktop-sessions.md","reason":"会话权限边界"}
+{"file":".specrune/tasks/12-22-transparent-orbit/research/web-surface.md","reason":"确认 WKWebView 子窗口接入和鼠标穿透"}
+{"file":".specrune/tasks/12-22-transparent-orbit/research/orbit-entry.md","reason":"核对 WebGL 透明与投影命中"}

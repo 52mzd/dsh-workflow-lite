@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
@@ -22,14 +23,63 @@ func (w *Window) launcherAction(command, target string) {
 	}
 	state := l.state.GetUntracked()
 	switch command {
+	case "peek", "directory":
+		if state.Skin == launcher.SkinDesktop && state.CanDesktop {
+			l.setPage(command)
+		}
 	case "compact", "list", "graph", "settings":
 		l.setPage(command)
+	case "pin-preview":
+		if state.Skin != launcher.SkinDesktop || !state.CanDesktop || state.Page != "peek" {
+			return
+		}
+		state.PreviewPinned = !state.PreviewPinned
+		l.prefs.PreviewPinned = state.PreviewPinned
+		l.state.Set(state)
+		l.save(w.cx)
+	case "live-preview":
+		if state.Skin != launcher.SkinDesktop || !state.CanDesktop {
+			return
+		}
+		state.LivePreview = !state.LivePreview
+		l.prefs.LivePreview = state.LivePreview
+		l.state.Set(state)
+		l.save(w.cx)
+	case "orbit", "hover":
+		if !state.FloatingRing() {
+			return
+		}
+		if command == "orbit" {
+			l.setPage("orbit")
+			return
+		}
+		state.ManualExpand = !state.ManualExpand
+		l.prefs.ManualExpand = state.ManualExpand
+		l.state.Set(state)
+		l.save(w.cx)
+	case "step", "visit", "round", "back":
+		if !state.Skin.Stellar() {
+			return
+		}
+		switch command {
+		case "back":
+			if state.Page == "dialogue" {
+				l.setPage(l.stepOrigin)
+			} else {
+				l.setPage("list")
+			}
+		case "step", "visit", "round":
+			w.inspectStep(state, command, target)
+		}
 	case "skin":
 		skin := launcher.Skin(target)
 		if !skin.Valid() || skin == launcher.SkinDesktop && !state.CanDesktop {
 			return
 		}
-		state.Skin, state.Page = skin, "list"
+		state.Skin, state.Page, state.Dialogue = skin, "list", launcher.Dialogue{}
+		if skin == launcher.SkinDesktop {
+			state.Page = state.RestingPage()
+		}
 		l.prefs.Skin = skin
 		l.state.Set(state)
 		l.save(w.cx)
@@ -68,7 +118,7 @@ func (w *Window) launcherAction(command, target string) {
 		if err := w.controlManagement(p.Root, p.JobID, command); err != nil {
 			l.notice(err.Error())
 		}
-	case "select", "remove", "open", "manage":
+	case "select", "remove", "open", "manage", "sessions":
 		root := target
 		i := slices.Index(l.prefs.Roots, root)
 		if root == "" {
@@ -101,12 +151,13 @@ func (w *Window) launcherAction(command, target string) {
 			} else {
 				l.notice("已取消添加，对话期间仍临时显示。")
 			}
-		case "open", "manage":
+		case "open", "manage", "sessions":
 			p := state.Current()
 			if root != p.Root || p.Temporary || p.Status == "offline" || p.Status == "loading" {
 				return
 			}
-			if command == "manage" && (w.job != nil || p.Status != "active" || p.Ref == "" || p.Generation == "") {
+			if command != "open" && (p.Status != "active" || p.Ref == "" || p.Generation == "" ||
+				(command == "sessions") != p.SessionShortcut() || command == "manage" && w.job != nil) {
 				return
 			}
 			l.main.Focus()
@@ -133,6 +184,9 @@ func (w *Window) launcherAction(command, target string) {
 		}
 		l.setPage("compact")
 	case "hide":
+		if state.Skin.Stellar() {
+			l.setPage("compact")
+		}
 		if !l.main.Visible() {
 			l.main.Focus()
 		}
@@ -142,6 +196,55 @@ func (w *Window) launcherAction(command, target string) {
 	case "quit":
 		desktop.RequestQuit(w.cx)
 	}
+}
+
+// Prefer the observed time to a round number. Only an older bundled host
+// without timestamps needs to count repeated visits from the tail.
+func (w *Window) inspectStep(s launcher.State, command, target string) {
+	p := s.Current()
+	if p.Ref == "" || p.Generation == "" || p.Status == "offline" {
+		return
+	}
+	step, round := target, 0
+	var at int64
+	switch command {
+	case "visit":
+		n, err := strconv.Atoi(target)
+		if err != nil || n < 0 || n >= len(p.Recent) {
+			return
+		}
+		step = p.Recent[n].ID
+		if len(p.RecentAt) == len(p.Recent) {
+			at = p.RecentAt[n]
+			break
+		}
+		for _, later := range p.Recent[n+1:] {
+			if later.ID == step {
+				round--
+			}
+		}
+	case "round":
+		n, err := strconv.Atoi(target)
+		if s.Page != "dialogue" || err != nil || n <= 0 || n > s.Dialogue.Total {
+			return
+		}
+		step, round = s.Dialogue.StepID, n
+	}
+	if step == "" || !slices.ContainsFunc(p.Steps, func(x launcher.Step) bool { return x.ID == step }) {
+		return
+	}
+	if s.Page != "dialogue" {
+		w.monitor.stepOrigin = s.Page
+	}
+	s.Page = "dialogue"
+	next := launcher.Dialogue{StepID: step, Round: round, At: at, Loading: true}
+	if command == "round" && s.Skin == launcher.SkinDesktop {
+		// Keep the confirmed choices in place while the new visit loads.
+		// Its client, time and messages may all differ from the previous one.
+		next.Total = s.Dialogue.Total
+	}
+	s.Dialogue = next
+	w.openLauncherDialogue(s)
 }
 
 // Accept local folders only. Dropped paths have the same canonicalization as

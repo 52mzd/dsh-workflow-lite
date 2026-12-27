@@ -4,6 +4,8 @@ import { build } from 'vite'
 import { cpSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { installHosts, localTarget } from './go-hosts.mjs'
+import { copyCodex } from './specrune-codex.mjs'
 import './build-host.mjs'
 import './workflow-tokens.mjs'
 
@@ -53,6 +55,38 @@ console.log(
     ' 个上游模块',
 )
 renameSync(join(ui, 'go.html'), join(ui, 'index.html'))
+// The monitor has its own scheme root. It can load its renderer but
+// can never navigate to the studio, panel or workflow service.
+const monitor = join(stage, 'monitor')
+await build({
+  root,
+  configFile: join(root, 'vite.config.ts'),
+  build: {
+    outDir: monitor,
+    emptyOutDir: true,
+    rollupOptions: { input: join(root, 'monitor.html') },
+  },
+})
+renameSync(join(monitor, 'monitor.html'), join(monitor, 'index.html'))
+
+// The native player covers both layouts. Keep its media outside the two
+// WebView roots so neither the editor nor the monitor can serve it.
+const holidays = join(stage, 'holidays')
+const pending = join(stage, '.holidays-tmp')
+rmSync(pending, { force: true, recursive: true })
+try {
+  // Both launch periods use the same film. Keep the retired cut out of the app.
+  const greeting = join(pending, 'new-year')
+  mkdirSync(greeting, { recursive: true })
+  for (const name of ['film.mp4', 'poster.jpg'])
+    cpSync(join(root, '../native/media/holidays/new-year', name), join(greeting, name))
+  rmSync(join(stage, 'spring'), { force: true, recursive: true })
+  rmSync(holidays, { force: true, recursive: true })
+  renameSync(pending, holidays)
+} finally {
+  rmSync(pending, { force: true, recursive: true })
+}
+
 const runtime = join(stage, 'runtime')
 rmSync(runtime, { force: true, recursive: true })
 for (const name of ['workflow.mjs', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'skills'])
@@ -65,15 +99,19 @@ rmSync(panel, { force: true, recursive: true })
 for (const name of [
   'host.mjs',
   'installer.mjs',
+  'host-ownership.mjs',
   'codex-host.mjs',
   'codex-plugin.mjs',
   'subprocess.mjs',
   'vendor/LICENSE',
+  'vendor/codex/GO_LICENSE',
   'vendor/package.json',
   'vendor/state-dir.mjs',
   'vendor/panel/lib/index.js',
 ])
   cpSync(join(root, 'panel', name), join(panel, name), { recursive: true })
+copyCodex(join(panel, 'vendor/codex'))
+await installHosts(localTarget, panel)
 
 // The ring's renderer has separate noncommercial terms. Include them with
 // the desktop files as well as in the locally readable About sheet.

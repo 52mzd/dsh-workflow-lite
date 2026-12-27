@@ -4,9 +4,14 @@ package evidence
 
 import (
 	"os"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
+
+func fileChangeTime(_ *os.File, st os.FileInfo) int64 {
+	return st.Sys().(*syscall.Stat_t).Ctim.Nano()
+}
 
 func directoryStats(f *os.File) (dev, inode uint64, birthNS int64) {
 	var s unix.Stat_t

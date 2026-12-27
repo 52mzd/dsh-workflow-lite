@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 )
@@ -81,9 +82,9 @@ func TestLauncherWatchHeadlessCodexAndDSH(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		watchActiveLauncher(ctx, p, host, registry, func(rows []launcher.Project) {
+		watchActiveLauncher(ctx, p, host, registry, evidence.NewActivityReader(), func(s launcherSnapshot) {
 			select {
-			case results <- rows:
+			case results <- s.rows:
 			case <-ctx.Done():
 			}
 		})
@@ -134,6 +135,17 @@ func TestLauncherWatchHeadlessCodexAndDSH(t *testing.T) {
 	appendLog(codexFile, codexStep(codex, "2.2", 2)+codexStep(codex, "2.3", 3)+codexStep(codex, "2.2", 4))
 	appendLog(dshFile, dshStep("2.3"))
 	updated := workflow("2.2", "2.3")
+	for _, p := range updated {
+		if p.Diagram == nil || len(p.Diagram.Boxes) != len(p.Steps) || len(p.Diagram.Wires) != len(p.Edges) {
+			t.Fatalf("%s lost its Workflow Lite diagram", p.Host)
+		}
+		for i, e := range p.Edges {
+			wire := p.Diagram.Wires[i]
+			if wire.From != e.From || wire.To != e.To || wire.Path == "" || e.Taken && !wire.OrderOnly && len(wire.Samples) < 2 {
+				t.Fatalf("%s missing geometry for %s -> %s", p.Host, e.From, e.To)
+			}
+		}
+	}
 	var recent []string
 	for _, step := range updated[0].Recent {
 		recent = append(recent, step.ID)
@@ -178,6 +190,14 @@ func TestLauncherWatchHeadlessCodexAndDSH(t *testing.T) {
 		return true
 	}
 	expect("DSH chat without a task", unbound)
+	appendLog(chat, dshStep("2.1"))
+	expect("DSH operation before binding", func(rows []launcher.Project) bool {
+		return unbound(rows) && rows[0].SpecRune == "读取上下文"
+	})
+	appendLog(chat, launcherDSHTurn("turn/end", 1)+launcherDSHTurn("turn/start", 2))
+	expect("ordinary next turn clears operation", func(rows []launcher.Project) bool {
+		return unbound(rows) && rows[0].SpecRune == ""
+	})
 	appendLog(dshFile, launcherDSHTurn("turn/start", 2))
 	expect("resumed DSH in Beta, plain chat in Alpha", func(rows []launcher.Project) bool {
 		return unbound(rows) && len(rows) == 2 && rows[1].Root == dsh && rows[1].Current == "2.3"

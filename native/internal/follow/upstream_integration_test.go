@@ -12,10 +12,15 @@ import (
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 )
 
-// Requires desktop/npm run build:host. Pass the actual Feed through the JSONL
-// bridge and poll the same run ID as the WebView during a live step change.
-func TestFeedUpdatesUpstreamRun(t *testing.T) {
-	root, step := feedProject(t)
+// Exercise the same native Feed and JSONL workflow service as the WebView.
+// Requires npm run build:host in desktop/.
+func feedRPC(t *testing.T, root string) func(string, map[string]string, any) {
+	t.Helper()
+	return feedRPCWith(t, root, NewFeed())
+}
+
+func feedRPCWith(t *testing.T, root string, feed *Feed) func(string, map[string]string, any) {
+	t.Helper()
 	home, data := t.TempDir(), t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
 		t.Setenv(key, home)
@@ -30,11 +35,14 @@ func TestFeedUpdatesUpstreamRun(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		if err := host.Close(); err != nil {
-			t.Error(err)
+			t.Fatal(err)
+		}
+		files, err := os.ReadDir(filepath.Join(data, "projections"))
+		if len(files) != 0 || (err != nil && !os.IsNotExist(err)) {
+			t.Fatal("external sessions cannot persist projection history", files, err)
 		}
 	})
-	feed := NewFeed()
-	rpc := func(target string, args map[string]string, out any) {
+	return func(target string, args map[string]string, out any) {
 		t.Helper()
 		_, sessions, err := feed.Read(root)
 		if err != nil {
@@ -62,6 +70,11 @@ func TestFeedUpdatesUpstreamRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestFeedUpdatesUpstreamRun(t *testing.T) {
+	root, step := feedProject(t)
+	rpc := feedRPC(t, root)
 	var graphs struct {
 		Workflows []struct{ Workspace, SourceRef, SourceKey string }
 	}
@@ -108,12 +121,5 @@ func TestFeedUpdatesUpstreamRun(t *testing.T) {
 	}
 	if b := load(beta); len(b) != 2 || b["1.1"].Status != "pending" || b["2.3"].Status != "running" {
 		t.Fatal(b)
-	}
-	if err := host.Close(); err != nil {
-		t.Fatal(err)
-	}
-	files, err := os.ReadDir(filepath.Join(data, "projections"))
-	if len(files) != 0 || (err != nil && !os.IsNotExist(err)) {
-		t.Fatal("external sessions cannot persist projection history", files, err)
 	}
 }

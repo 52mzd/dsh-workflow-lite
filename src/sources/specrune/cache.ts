@@ -47,8 +47,9 @@ export const PROJECTION_VERSION = 6
  * - 3 起：受管会话只给能确认归属的那一代任务提供证据。
  * - 4 起：受管任务的步骤记录只含执行证据，文档补出的展示卡不算执行。
  * - 5 起：Codex 桌面端按子代理派发回执核验步骤，失败的派发不计入执行记录。
+ * - 6 起：按项目工作流的评审标题关联 review.md，TDD 任务不再误推为实现步骤。
  */
-export const SIGNALS_REV = 5
+export const SIGNALS_REV = 6
 
 /** 本地宿主额外核对的目录身份，不改变上游 TaskFact 契约。 */
 export interface TaskIdentity {

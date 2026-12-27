@@ -1,5 +1,17 @@
+import { relayHosts } from '../../../clientHosts'
 import { currentStep } from '../selection'
+import {
+  activateRow,
+  chatRow,
+  client,
+  createHistoryActivity,
+  hostCount,
+  hostsOf,
+  liveDirectory,
+  readVisitChat,
+} from './live'
 import { createOrbit } from './orbit'
+import { watchPage } from './orbitLifecycle'
 import { createSurface } from './chart'
 import { createTaskReader } from './reader'
 export function mount(host, SR, api, navigate) {
@@ -27,8 +39,6 @@ export function mount(host, SR, api, navigate) {
     const n = $(selector)
     if (n && n.textContent !== String(text)) n.textContent = text
   }
-  const client = (h) => (h === 'dsh' ? 'DSH' : h === 'codex' ? 'Codex' : 'SpecRune')
-  const hostsOf = (t) => t?.hosts?.map(client).join(' + ') || 'SpecRune'
   const timeOf = (n) => (n ? hms(new Date(n)) : '—')
   const dateOf = (n) => {
     const d = new Date(n)
@@ -39,8 +49,8 @@ export function mount(host, SR, api, navigate) {
       .slice(0, n)
       .join('')
   const nameOf = (s) => s?.title?.replace(/^\d+\.\d+\s*/, '') || ''
-  const statusOf = (t) =>
-    t.live
+  const statusOf = (t, live = t.live) =>
+    live
       ? '跟随中'
       : t.archived
         ? '已归档'
@@ -104,7 +114,6 @@ export function mount(host, SR, api, navigate) {
   )
   const {
     AG,
-    BAD,
     CJK,
     MODES,
     MONO,
@@ -119,12 +128,10 @@ export function mount(host, SR, api, navigate) {
     drawTape,
     feedEl,
     fmt,
-    glOK,
     heatX,
     hms,
     pad,
     rows,
-    sendSignal,
     slotVals,
     syncButtons,
     tape,
@@ -153,7 +160,7 @@ export function mount(host, SR, api, navigate) {
     },
   })
 
-  let active = [],
+  let active = liveDirectory(),
     archives = [],
     roots = [],
     mode = 'live',
@@ -181,9 +188,11 @@ export function mount(host, SR, api, navigate) {
     records = [],
     latest = '',
     noticeTimer = 0
-  const summaries = new Map(),
+  const historyActivity = createHistoryActivity(),
+    summaries = new Map(),
     size = 12
   function hint(msg) {
+    if (signal.aborted) return
     const n = $('#notice')
     n.textContent = msg
     n.hidden = !msg
@@ -227,7 +236,9 @@ export function mount(host, SR, api, navigate) {
       const top = $('.m-top').getBoundingClientRect(),
         bottom = $('.mini > div:last-child').getBoundingClientRect()
       host.style.setProperty('--mini-head', top.bottom + 6 + 'px')
-      host.style.setProperty('--mini-foot', orbit.H - bottom.top + 6 + 'px')
+      // Short graph views hide the summary row. Its zero rect would
+      // otherwise reserve the entire viewport below the graph.
+      host.style.setProperty('--mini-foot', (bottom.height ? orbit.H - bottom.top + 6 : 0) + 'px')
       host.style.setProperty('--bottom', '96px')
       return
     }
@@ -242,16 +253,20 @@ export function mount(host, SR, api, navigate) {
     }
     for (const [key, value] of Object.entries(offsets))
       host.style.setProperty('--' + key, value + 'px')
+    return orbit.W - 2 * Math.max(offsets.left, offsets.right)
   }
   function setFlow(on) {
     graphMode = !!task && on
+    paintStats()
     if (!graphMode) host.classList.remove('wide-canvas')
     host.classList.toggle('flat', graphMode)
+    if (orbit.narrow) resizeUI()
     chart.setFlowVisible(graphMode)
     $('#lens').dataset.act = graphMode ? 'orbit' : 'graph'
     set('#lens b', graphMode ? '返回星环' : '流程图')
     if (graphMode) {
       clearHint()
+      orbit.needsT = 0
       chart.update(task, activeStep)
     } else {
       chart.hide()
@@ -358,8 +373,10 @@ export function mount(host, SR, api, navigate) {
       display()
     }
     try {
+      const applyList = historyActivity.begin()
       const data = await api('list', { root: id })
       if (seq !== archiveSeq) return
+      applyList()
       archives = data
       if (!task && mode === 'history') display()
     } catch {
@@ -394,6 +411,7 @@ export function mount(host, SR, api, navigate) {
     }
   }
   function goHome(which, automatic = false) {
+    host.removeAttribute('data-checking')
     if (!automatic) manualHome = true
     switchSeq++
     archiveSeq++
@@ -434,8 +452,15 @@ export function mount(host, SR, api, navigate) {
     }
   }
   function pickRow(i) {
+    if (!enabled || host.hasAttribute('data-checking')) return
     const row = items[i]
     if (!row) return
+    if (row.chat) {
+      switchSeq++
+      aim = ''
+      hint('绑定 SpecRune 任务后，星环会自动跟随已确认的步骤。')
+      return
+    }
     if (task) inspect(row.obj.id)
     else enter(row.obj.id)
   }
@@ -490,61 +515,77 @@ export function mount(host, SR, api, navigate) {
   // Returning from project management must re-authorize even an archived
   // selection before restoring its cached documents or canvas.
   let generation = 0
-  function discardSelection() {
+  function discardSelection(directory = liveDirectory()) {
     chart.suspend()
     archives = []
     roots = []
-    active = []
+    active = directory
     summaries.clear()
     $('#roots').replaceChildren()
     goHome(mode, true)
-    hint('任务已移除或会话已结束。')
+    hint('任务已移除、解绑或会话已结束。')
   }
-  async function tick(revalidate = false) {
+  function disconnected(message) {
+    if (task) suspendSelection('连接中断，重连后重新核实对话。')
+    set('#connection', '连接中断 · 尝试重连')
+    host.classList.add('offline')
+    if (!ready) hint(message)
+  }
+  async function tick() {
     if (pollBusy || !enabled || document.hidden) return
     const ticket = generation
+    const revalidate = host.hasAttribute('data-checking')
     pollBusy = true
     try {
+      const applyLive = historyActivity.begin()
       const data = await api('live'),
         prior = JSON.stringify(active)
       if (generation !== ticket) return
       ready = data.ready
-      active = data.items || []
-      const live = new Set(active.map((item) => item.id))
+      active = liveDirectory(data)
+      const live = new Set(active.tasks.map((item) => item.id))
+      if (ready && applyLive(live) && mode === 'history' && !task) refreshHistoryRows()
       for (const id of summaries.keys()) if (!live.has(id)) summaries.delete(id)
       checked = data.checked
+      if (!orbit.glOK || graphMode || orbit.paused) paintStats()
       const changed = JSON.stringify(active) !== prior
       if (firstLoad && ready) {
         firstLoad = false
-        if (!active.length && !manualHome && !task && !aim) goHome('history', true)
+        if (!active.total && !manualHome && !task && !aim) goHome('history', true)
         else if (!task) display()
       }
       if (!task && mode === 'live' && changed) display()
-      if (!manualHome && !task && !aim && mode === 'history' && active.length) goHome('live', true)
+      if (!manualHome && !task && !aim && mode === 'history' && active.total) goHome('live', true)
       set('#connection', ready ? '本机只读 · 已连接' : '正在发现会话')
       host.classList.remove('offline')
-      set('#liveTab', '活跃 ' + active.length)
+      set('#liveTab', '活跃 ' + active.total)
 
       const id = task?.id
       if (
         id &&
         id === aim &&
-        (revalidate || task.live || active.some((s) => s.id === id) || !task.archived)
+        (revalidate || task.live || live.has(id) || !task.archived || (chosen && !oldChat))
       ) {
-        let fresh
+        const selection = switchSeq
+        let reply
         try {
-          fresh = await api('task', { id })
+          reply = await api('task-refresh', { id })
         } catch (error) {
-          if (ticket !== generation) return
-          if (aim === id && task?.id === id && (revalidate || !live.has(id))) {
-            discardSelection()
-            return
-          }
+          if (selection !== switchSeq) return
           throw error
         }
-        if (ticket !== generation) return
+        if (ticket !== generation || selection !== switchSeq) return
         if (aim === id && task?.id === id) {
-          if (fresh.revision !== lastRevision) {
+          // Absence from the live list says nothing about history access.
+          // Only the native recheck can retire a previously issued ID.
+          if (reply?.state !== 'ready' && reply?.state !== 'missing')
+            return disconnected('工作流暂时无法读取。')
+          const fresh = reply.task
+          if (reply.state === 'missing' || fresh?.id !== id || fresh.root !== task.root) {
+            discardSelection(active)
+            return
+          }
+          if (revalidate || fresh.revision !== lastRevision) {
             const prev = latest
             task = fresh
             lastRevision = fresh.revision
@@ -552,21 +593,22 @@ export function mount(host, SR, api, navigate) {
             display()
             if (latest && prev !== latest) animateVisit(task.visits.length - 1)
             if (activeStep) {
-              const idx = task.visits.findIndex((v) => v.token === chosen)
+              const idx = task.visits.findIndex((v) => v.id === activeStep && v.token === chosen)
               if (!taskReader.resolveStep(activeStep) || (chosen && idx < 0)) {
                 closeChat()
                 hint('执行记录已更新，请重新选择要查看的步骤。')
               } else inspect(activeStep, idx, true)
             }
-          } else if (activeStep && chosen && task.live) fetchChat(task, chosen, true)
+          } else if (activeStep && chosen && (task.live || !oldChat)) fetchChat(task, chosen, true)
           if (revalidate && graphMode) {
             chart.setFlowVisible(true)
             chart.update(task)
           }
+          if (revalidate) host.removeAttribute('data-checking')
         }
       } else if (!task && mode === 'live') {
         let renew = false
-        for (const p of active.slice(page * size, page * size + size)) {
+        for (const p of active.tasks.slice(page * size, page * size + size)) {
           if (generation !== ticket || !enabled || task || mode !== 'live') break
           const before = summaries.get(p.id)
           if (before && before.updated === p.updated && Date.now() - before.sampled < 5000) continue
@@ -581,12 +623,51 @@ export function mount(host, SR, api, navigate) {
       }
     } catch (e) {
       if (ticket !== generation) return
-      if (revalidate && task) discardSelection()
-      set('#connection', '连接中断 · 尝试重连')
-      host.classList.add('offline')
-      if (!ready) hint(e.message)
+      disconnected(e?.message || '暂时无法连接。')
     } finally {
       if (ticket === generation) pollBusy = false
+    }
+  }
+  function projectStatus(t, step) {
+    const hosts = hostsOf(t)
+    const history = mode === 'history'
+    const status = step || statusOf(t, history ? historyActivity.isLive(t) : t.live)
+    return {
+      detail: history
+        ? [dateOf(t.updated), hosts, status].join(' · ')
+        : [hosts, step, t.title].filter(Boolean).join(' · '),
+      label: [hosts, status].join(' · '),
+      status,
+    }
+  }
+  function paintStatus(j, row) {
+    const a = AG[j],
+      r = rows[j]
+    a.label = cut(row.label, 20)
+    r.el.title = row.main + ' · ' + row.detail
+    r.pc.textContent = row.status
+    r.st.textContent = row.detail
+    return `${a.k} ${a.role} · ${a.label}`
+  }
+  // Leave the search field, pagination, drawer and focused controls mounted.
+  function refreshHistoryRows() {
+    let changed = false
+    const buttons = listOpen ? drawer.querySelectorAll('.item') : null
+    items.forEach((row, i) => {
+      const next = projectStatus(row.obj)
+      if (next.status === row.status) return
+      Object.assign(row, next)
+      tape[i] = paintStatus(i + 1, row)
+      const button = buttons?.[i]
+      if (button) {
+        button.querySelector('em').textContent = row.status
+        button.querySelector('span').textContent = row.detail
+      }
+      changed = true
+    })
+    if (changed) {
+      drawRing()
+      drawTape()
     }
   }
   function makeRows() {
@@ -619,11 +700,11 @@ export function mount(host, SR, api, navigate) {
     const q = $('#find').value.trim().toLowerCase()
     const list =
       mode === 'live'
-        ? active
+        ? active.tasks
         : archives.filter(
             (t) => !q || (t.title + ' ' + t.name + ' ' + hostsOf(t)).toLowerCase().includes(q),
           )
-    return list.map((t, i) => {
+    const rows = list.map((t, i) => {
       const g = mode === 'live' ? summaries.get(t.id) : null,
         last = g?.visits.at(-1)
       const s = g?.steps.find((s) => s.id === currentStep(g))
@@ -633,18 +714,17 @@ export function mount(host, SR, api, navigate) {
         code: mode === 'live' ? cut(t.name.toUpperCase(), 7) : pad(i + 1),
         zh: cut(t.title, 8),
         main: mode === 'live' ? t.name : t.title,
-        detail:
-          mode === 'live'
-            ? [hostsOf(t), step, t.title].filter(Boolean).join(' · ')
-            : [dateOf(t.updated), hostsOf(t), statusOf(t)].join(' · '),
-        label: [hostsOf(t), step || statusOf(t)].join(' · '),
-        status: step || statusOf(t),
+        ...projectStatus(t, step),
         lit: true,
         progress: g?.steps.length
           ? g.steps.filter((s) => s.status === 'done').length / g.steps.length
           : 0,
       }
     })
+    if (mode === 'live')
+      for (const chat of active.chats)
+        rows.push(chatRow(chat, hostsOf(chat), cut(chat.name.toUpperCase(), 7)))
+    return rows
   }
   function display() {
     records = makeRows()
@@ -658,7 +738,7 @@ export function mount(host, SR, api, navigate) {
     taskReader.layout()
     $('#liveTab').setAttribute('aria-pressed', String(!hist))
     $('#oldTab').setAttribute('aria-pressed', String(hist))
-    set('#liveTab', '活跃 ' + active.length)
+    set('#liveTab', '活跃 ' + active.total)
     const projectButton = $('.m-btns [data-act="list"],.m-btns [data-act="return-list"]')
     projectButton.dataset.act = task ? 'return-list' : 'list'
     projectButton.textContent = hist ? '历史' : '项目'
@@ -672,7 +752,9 @@ export function mount(host, SR, api, navigate) {
         ? hostsOf(task) + ' · ' + task.name
         : pick
           ? '本机历史任务 · 选择项目回看'
-          : '点击项目或外圈扇区查看工作流',
+          : active.chats.length
+            ? '对话绑定任务后自动显示工作流'
+            : '点击项目或外圈扇区查看工作流',
     )
     $('.sub').title = $('.sub').textContent
     set('.lt h2', task ? 'STEPS / 步骤' : pick ? 'HISTORY / 历史任务' : 'PROJECTS / 活跃项目')
@@ -708,9 +790,7 @@ export function mount(host, SR, api, navigate) {
             : statusOf(task)
         : pick
           ? records.length + ' 项任务'
-          : active.length
-            ? active.length + ' 个任务正在执行'
-            : '当前没有活跃任务',
+          : active.caption,
     )
     set('#mCap', $('#capT').textContent)
     const hub = AG[0]
@@ -740,7 +820,7 @@ export function mount(host, SR, api, navigate) {
       a.item = row
       a.k = row?.code || ''
       a.zh = row?.zh || ''
-      a.label = cut(row?.label || '', 20)
+      a.label = ''
       a.role = row?.main || ''
       a.cur = row?.lit ? { id: a.k, name: a.zh } : null
       a.prog = row?.progress || 0
@@ -751,13 +831,10 @@ export function mount(host, SR, api, navigate) {
       delete b.dataset.step
       if (!row) continue
       b.dataset[task ? 'step' : 'project'] = task ? row.obj.id : page * 12 + j - 1
-      b.title = row.main + ' · ' + row.detail
       b.querySelector('.k').textContent = a.k
       b.querySelector('.z').textContent = a.role
-      r.pc.textContent = row.status
-      r.st.textContent = row.detail
       r.bar.style.width = 100 * a.prog + '%'
-      notes.push(`${a.k} ${a.role} · ${a.label}`)
+      notes.push(paintStatus(j, row))
     }
     if (task && vs.length) {
       notes.splice(
@@ -791,7 +868,7 @@ export function mount(host, SR, api, navigate) {
         ? task.visits.length + ' 次执行记录'
         : pick
           ? '已结束会话不计入活跃'
-          : '自动发现 Codex 与 DSH'
+          : '自动发现本机活跃会话'
     const blank = $('#blank')
     blank.hidden = !!records.length
     blank.textContent = task
@@ -800,11 +877,16 @@ export function mount(host, SR, api, navigate) {
         ? '正在查找本机会话…'
         : pick
           ? '未找到匹配的任务'
-          : '没有正在执行的任务，可切换到历史查看。'
+          : '暂无活跃项目，可切换到历史查看。'
     syncButtons()
     paintRows()
     paintHistory()
     paintHeat()
+    // Recount when the directory or task changes, not on each animation tick.
+    for (const name of relayHosts) {
+      set('#count-' + name, hostCount(name, records, task?.visits))
+      set('#count-' + name + '-scope', task ? '执行次数' : pick ? '关联任务' : '活跃任务与对话')
+    }
     paintStats()
     drawRing()
     drawTape()
@@ -816,15 +898,16 @@ export function mount(host, SR, api, navigate) {
     for (let i = 1; i <= 12; i++) {
       const a = AG[i]
       if (!a.item) continue
-      rows[i].el.className =
+      const name =
         'cl ' +
         (a.cur ? 'work' : 'idle') +
         (orbit.focus === i ? ' foc' : '') +
         (a.hitT > 0 ? ' hit' : '')
+      if (rows[i].el.className !== name) rows[i].el.className = name
     }
   }
   function animateVisit(i) {
-    if (!glOK || orbit.paused || !task || graphMode) return
+    if (!task) return
     const v = task.visits[i],
       before = task.visits[i - 1]
     if (!v || v.tied) return
@@ -832,14 +915,7 @@ export function mount(host, SR, api, navigate) {
     const dest = node(v.id),
       origin = before && !before.tied ? node(before.id) : 0
     if (!dest || dest === origin) return
-    AG[dest].hitT = 1
-    sendSignal(
-      origin,
-      dest,
-      v.id === '2.3' ? BAD : AG[dest].col,
-      () => {},
-      v.id === '2.3' ? 'bad' : 'pulse',
-    )
+    orbit.pulseVisit(origin, dest, v.id === '2.3')
   }
   function clockTick() {
     set('#clock', hms(new Date()))
@@ -857,7 +933,8 @@ export function mount(host, SR, api, navigate) {
         slot: items.findIndex((r) => r.obj.id === v.id),
       }))
     const list = []
-    items.forEach(({ obj }, j) => {
+    items.forEach(({ obj, chat }, j) => {
+      if (chat) return
       const g = mode === 'live' && summaries.get(obj.id)
       if (!g || !g.visits.length)
         list.push({
@@ -886,14 +963,15 @@ export function mount(host, SR, api, navigate) {
       [w, h] = orbit.heatWH
     if (w < 4 || h < 4) return
     const list = timeline().slice(-12)
-    const left = 76,
+    const left = task ? 38 : Math.min(76, Math.round(w * 0.38)),
       dx = (w - left) / 12,
       n = Math.max(4, items.length),
-      dy = (h - 24) / n
+      legend = h >= 13 * n + 24,
+      dy = (h - (legend ? 24 : 0)) / n
     ctx.clearRect(0, 0, w, h)
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'left'
-    ctx.font = '600 12px ' + MONO
+    ctx.font = '600 ' + Math.min(12, Math.floor(dy)) + 'px ' + MONO
     for (let i = 0; i < n; i++) {
       const a = AG[i + 1]
       ctx.fillStyle = a.item ? a.col : '#384457'
@@ -904,6 +982,7 @@ export function mount(host, SR, api, navigate) {
         ctx.fillRect(left + j * dx + 1, i * dy + 1, dx - 2, dy - 2)
       }
     }
+    if (!legend) return
     ctx.fillStyle = '#90a2b7'
     ctx.font = '11px ' + CJK
     ctx.fillText(mode === 'history' && !task ? '任务更新时间' : '执行次序', 0, h - 9)
@@ -915,36 +994,26 @@ export function mount(host, SR, api, navigate) {
     const list = task?.visits || [],
       n = task ? task.steps.length : records.length
     set('#bTopo', fmt(NEU))
-    set('#bTopoS', fmt(SYN) + ' 条突触 · 三维场景')
-    set('#bRate', list.length || (!task ? active.length : 0))
-    set('#bRateS', task ? '有时间记录的执行次数' : '正在执行的任务')
-    set('#bOut', n)
+    set('#bTopoS', fmt(SYN) + ' 条突触 · ' + (orbit.software ? '轻量绘制' : '三维场景'))
+    const live = !task && mode === 'live'
+    const scopeCount = live ? active.tasks.length : n
+    const recorded = task ? task.steps.filter((s) => s.recorded).length : scopeCount
+    set('#bRate', task ? list.length : active.total)
+    set('#bRateS', task ? '有时间记录的执行次数' : '活跃任务与对话中项目')
+    set('#bOut', scopeCount)
     set(
       '#bOutS',
       task
-        ? task.steps.filter((s) => s.recorded).length + ' 步有执行证据'
+        ? recorded + ' 步有执行证据'
         : mode === 'history'
           ? '本机任务 · 含归档'
-          : '已绑定 SpecRune',
+          : '已绑定 SpecRune 任务',
     )
-    $('#bOutBar').style.width = task
-      ? (100 * task.steps.filter((s) => s.recorded).length) / Math.max(1, n) + '%'
-      : n
-        ? '100%'
-        : '0%'
-    for (const [hostName, id] of [
-      ['codex', 'bPass'],
-      ['dsh', 'bTok'],
-    ]) {
-      set(
-        '#' + id,
-        task
-          ? list.filter((v) => v.host === hostName).length
-          : records.filter((r) => r.obj.hosts?.includes(hostName)).length,
-      )
-      set('#' + id + 'S', task ? '执行次数' : '关联任务')
-    }
-    set('#bFps', !glOK ? '—' : graphMode ? 'FLOW' : orbit.paused ? '暂停' : orbit.fps + ' fps')
+    $('#bOutBar').style.width = (100 * recorded) / Math.max(1, n) + '%'
+    set(
+      '#bFps',
+      !orbit.glOK ? '—' : graphMode ? 'FLOW' : orbit.paused ? '暂停' : orbit.fps + ' fps',
+    )
     set(
       '#bFpsS',
       graphMode
@@ -954,22 +1023,30 @@ export function mount(host, SR, api, navigate) {
             (orbit.pr || 1).toFixed(2) +
             '×',
     )
-    set('#cwP', active.length)
-    set('#cwR', task ? list.length : records.length)
+    set('#cwP', active.total)
     set('#cwB', task ? list.filter((s) => s.id === '2.2').length : '—')
     set('#cwF', task ? list.filter((s) => s.id === '2.3').length : '—')
     set('#cwNow', ready ? '最近检查 · ' + timeOf(checked) + ' · 本机只读' : '正在识别活跃会话…')
-    set('#mOut', active.length)
+    set('#mOut', active.total)
     set('#mLive', n)
-    set('#mTok', task ? list.length : '—')
   }
   function paintHistory() {
     const position = feedEl.scrollTop
     const list = timeline()
     set('#feedMeta', list.length + ' 条记录')
+    set('#cwR', list.length)
+    set('#mTok', task || mode === 'live' ? list.length : '—')
     feedEl.replaceChildren()
-    if (!list.length)
-      feedEl.append(el('li', task ? '未找到带时间的执行记录' : '等待会话开始', 'emptylist'))
+    if (!list.length) {
+      const empty = task
+        ? '未找到带时间的执行记录'
+        : mode === 'history'
+          ? '暂无匹配的任务'
+          : active.chats.length
+            ? '对话绑定任务后自动显示执行记录'
+            : '等待会话开始'
+      feedEl.append(el('li', empty, 'emptylist'))
+    }
     for (const v of list.reverse()) {
       const li = el('li'),
         b = button(
@@ -1087,10 +1164,17 @@ export function mount(host, SR, api, navigate) {
     if (!restore && v) animateVisit(i)
     if (graphMode) chart.update(task, id)
   }
+  function forgetChat(message) {
+    chatSeq++
+    if (!chosen) return
+    taskReader.remember()
+    oldChat = ''
+    set('#conversation .messages', message)
+  }
   async function fetchChat(t, token, keep) {
     const seq = ++chatSeq
     try {
-      const { messages, note } = await api('chat', { id: t.id, visit: token })
+      const { messages, note } = await readVisitChat(api, t, token)
       if (seq !== chatSeq || chosen !== token || task?.id !== t.id) return
       const sig = JSON.stringify([messages, note])
       if (sig === oldChat) return
@@ -1115,8 +1199,7 @@ export function mount(host, SR, api, navigate) {
       if (pinned) area.scrollTop = area.scrollHeight
       else taskReader.restoreChat()
     } catch {
-      if (seq === chatSeq && !oldChat)
-        modal.querySelector('.messages').textContent = '本机日志暂不可读。'
+      if (seq === chatSeq) forgetChat('本机日志暂不可读。')
     }
   }
   function boot() {
@@ -1140,9 +1223,7 @@ export function mount(host, SR, api, navigate) {
       b.setAttribute('role', 'button')
       b.tabIndex = 0
       b.addEventListener('click', () => pickRow(i - 1))
-      b.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') pickRow(i - 1)
-      })
+      b.addEventListener('keydown', (e) => activateRow(e, () => pickRow(i - 1)))
       b.addEventListener('pointerenter', () => {
         if (!activeStep) {
           orbit.focus = i
@@ -1156,17 +1237,16 @@ export function mount(host, SR, api, navigate) {
         }
       })
     }
-    $$('.bc .l').forEach(
-      (n, i) =>
-        (n.textContent = [
-          'NEURONS / 神经元',
-          'LIVE / 活动',
-          'SCOPE / 项目或步骤',
-          'CODEX',
-          'DSH',
-          'VIEW / 视图',
-        ][i]),
-    )
+    const viewStat = $('#bFps').parentElement
+    for (const name of relayHosts) {
+      const stat = el('div', null, 'bc')
+      const count = el('span', '0', 'v')
+      const scope = el('span', '', 's')
+      count.id = 'count-' + name
+      scope.id = count.id + '-scope'
+      stat.append(el('span', client(name).toUpperCase(), 'l'), count, scope)
+      viewStat.before(stat)
+    }
     $$('.cw span').forEach((n, i) => (n.textContent = ['活跃', '记录', '审查', '回修'][i]))
     $$('.m-stats span').forEach((n, i) => (n.textContent = ['活跃', '项目 / 步骤', '执行记录'][i]))
     set('.p-crawl h2', 'FOLLOW / 会话跟随')
@@ -1177,6 +1257,7 @@ export function mount(host, SR, api, navigate) {
   function acceptsSceneKey(e) {
     if (!enabled || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]'))
       return false
+    if (host.hasAttribute('data-checking')) return e.key === 'Escape'
     const path = e.composedPath(),
       target = path[0]
     if (e.key === ' ' && target?.closest?.('button')) return false
@@ -1194,6 +1275,7 @@ export function mount(host, SR, api, navigate) {
     e.preventDefault()
     e.stopImmediatePropagation()
     if (e.repeat) return
+    if (host.hasAttribute('data-checking')) return goHome(mode)
     if (listOpen) return toggleList()
     if (graphMode && !e.composedPath().includes(modal)) {
       if (taskReader.minimize()) return
@@ -1258,47 +1340,50 @@ export function mount(host, SR, api, navigate) {
     { signal },
   )
   let visible = false
-  function resume() {
-    const next = visible && !document.hidden && !signal.aborted
+  const resume = watchPage(signal, refresh, dispose)
+  function suspendSelection(message) {
+    switchSeq++
+    archiveSeq++
+    forgetChat(message)
+    aim = stateKey(task)
+    chart.suspend()
+    if (task) host.setAttribute('data-checking', '')
+  }
+  function refresh(pageVisible) {
+    const next = visible && pageVisible
     if (enabled === next) return
-    const ticket = ++generation
+    generation++
     pollBusy = false
     enabled = next
     orbit.play(enabled)
     clearInterval(timer)
     clearInterval(clock)
     if (!enabled) {
-      switchSeq++
-      archiveSeq++
-      chatSeq++
-      aim = stateKey(task)
-      chart.suspend()
-      if (task) host.setAttribute('data-checking', '')
+      suspendSelection('正在重新核实这次执行…')
       return
     }
     clockTick()
     if (!firstLoad && !task && mode === 'history') historyList({ root: selectedRoot })
-    tick(!!task).finally(() => {
-      if (generation === ticket) host.removeAttribute('data-checking')
-    })
+    tick()
     timer = setInterval(tick, 1500)
     clock = setInterval(clockTick, 1000)
   }
-  document.addEventListener('visibilitychange', resume, { signal })
+  function dispose() {
+    if (signal.aborted) return
+    visible = false
+    resume()
+    lifetime.abort()
+    switchSeq++
+    archiveSeq++
+    chatSeq++
+    clearTimeout(noticeTimer)
+    chart.dispose()
+  }
   return {
     show(value) {
       visible = value
       resume()
     },
-    dispose() {
-      visible = false
-      resume()
-      lifetime.abort()
-      switchSeq++
-      archiveSeq++
-      chatSeq++
-      clearTimeout(noticeTimer)
-      chart.dispose()
-    },
+    dispose,
   }
 }

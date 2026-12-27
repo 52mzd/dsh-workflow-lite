@@ -16,6 +16,7 @@ import { delimiter, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
+import { hostDiagnostic, hostGoalStatus } from './subprocess.mjs'
 
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 const entry = fileURLToPath(new URL('./host.mjs', import.meta.url))
@@ -41,7 +42,7 @@ const setup = async (run, { real = false } = {}) => {
     writeFileSync(script, '#!/usr/bin/env node\n' + js, { mode: 0o755 })
     if (process.platform !== 'win32') return script
     const cmd = join(bin, name + '.cmd')
-    writeFileSync(cmd, '@exit /b 1')
+    writeFileSync(cmd, '@node "%~dp0node_modules\\' + name + '\\bin\\' + name + '.js" %*')
     if (name === 'npx') writeFileSync(join(dir('bin/node_modules/npm/bin'), 'npx-cli.js'), js)
     return cmd
   }
@@ -86,8 +87,12 @@ const setup = async (run, { real = false } = {}) => {
       process.exitCode=1
       return
     }
+    if (!plan && fs.existsSync(process.env.HOME+'/no-global')) {
+      console.log(JSON.stringify({scope:'global',installed:false,files:[]}))
+      return
+    }
     const projectCheck=plan?.args[0]==='status' && plan.args.includes('project')
-    console.log(JSON.stringify({scope:projectCheck?'project':'global',installed:!(projectCheck && plan.pkg.startsWith('specrune-claude@')),files:[]}))
+    console.log(JSON.stringify({scope:projectCheck?'project':'global',installed:!(projectCheck && plan.pkg.startsWith('specrune-opencode@')),files:[]}))
   `,
   )
   writeFileSync(
@@ -104,6 +109,9 @@ const setup = async (run, { real = false } = {}) => {
     HOME: home,
     USERPROFILE: home,
     DSH_HOME: cwd,
+    TMPDIR: tmp,
+    TMP: tmp,
+    TEMP: tmp,
     SPECRUNE_BIN_APP: executable,
     GIT_CONFIG_NOSYSTEM: '1',
     LANG: 'en_US.UTF-8',
@@ -281,6 +289,119 @@ test('rejects traversal, unsafe options and non-folder opens before dispatch', (
       assert.ok((await send(key, query)).result.error, key)
   }))
 
+test('installer diagnostics are bounded and do not reveal registry credentials or local paths', () => {
+  const message = hostDiagnostic(
+    [
+      '\x1b[31mEACCES\x1b[0m /Users/Private Name/.npmrc',
+      'C:\\Users\\Private Name\\.codex\\config.toml',
+      'https://name:secret@example.invalid?key=secret',
+      "https://user:private,other!$&'()*+;=more@example.invalid/auth EIO",
+      'ssh://user:private,part@host.invalid',
+      '--password "private,quoted value"',
+      '--password "first\\\"private,quoted value" EPIPE',
+      'Authorization: Bearer secret',
+      'api_key = secret',
+      '--token secret',
+      '--credential "my secret value"',
+      '请在 /hooks 中查看',
+      '/hooks/private/secret',
+      'npm_0123456789abcdef',
+      'x'.repeat(4000),
+    ].join('\n'),
+  )
+  assert.match(message, /EACCES/)
+  assert.match(message, /EIO/)
+  assert.match(message, /EPIPE/)
+  assert.match(message, /\/hooks 中查看/)
+  assert.doesNotMatch(message, /private|secret|other|more|part|\.invalid|0123456789abcdef|\x1b/i)
+  assert.ok(message.length <= 1600)
+})
+
+test(
+  'one local adapter can time out and retry without delaying another host',
+  { timeout: 15000 },
+  () =>
+    setup(async ({ repo, dir, home, send, unsafe }) => {
+      dir('repo/.specrune')
+      const kit = { source: 'local', cli: process.execPath, version: '0.18.0', packages: {} }
+      for (const name of ['pi', 'opencode']) {
+        const root = dir(name)
+        kit.packages[name] = root
+        const meta = { name: 'specrune-' + name, version: kit.version }
+        writeFileSync(join(root, 'package.json'), JSON.stringify(meta))
+        writeFileSync(
+          join(dir(name + '/src'), 'install.mjs'),
+          'export const adapter=' +
+            JSON.stringify({ name, packageName: meta.name, version: meta.version }),
+        )
+        writeFileSync(
+          join(dir(name + '/lib'), 'installer-core.mjs'),
+          [
+            "import {existsSync} from 'node:fs'",
+            'export const INSTALLER_CORE_VERSION=1',
+            'export const createInstaller=adapter=>({main: async args=>{',
+            " if (args[0]==='status') console.error('ordinary adapter warning')",
+            " if (adapter.name==='pi' && !existsSync(process.env.HOME+'/retry')) await new Promise(r=>setTimeout(r,30000))",
+            " console.log(JSON.stringify({installed:true,scope:args[2],version:'0.17.2'}))",
+            ' return 0 }})',
+          ].join('\n'),
+        )
+      }
+      for (const fields of [
+        { host: 'other' },
+        { host: 'pi', codex: 1 },
+        { host: 'opencode', dir: repo },
+        { host: 'pi', extra: '1' },
+      ])
+        assert.ok((await send('GET hosts', fields, { kit })).result.error)
+      assert.ok((await send('GET hosts', { host: 'pi' })).result.error)
+      assert.ok(
+        (await send('GET hosts', { host: 'pi' }, { kit: { ...kit, source: 'online' } })).result
+          .error,
+      )
+      const link = process.platform === 'win32' ? 'junction' : 'dir'
+      symlinkSync(unsafe, join(repo, '.pi'), link)
+      let finished = false
+      const slow = send('GET hosts', { host: 'pi' }, { kit }).then((reply) => {
+        finished = true
+        return reply
+      })
+      const fast = await send('GET hosts', { host: 'opencode', dir: repo, pscope: 1 }, { kit })
+      assert.equal(finished, false)
+      assert.deepEqual(
+        fast.result.hosts.map((h) => [h.host, h.scope, h.localVersion, h.installedVersion]),
+        [
+          ['opencode', 'project', '0.18.0', '0.17.2'],
+          ['opencode', 'global', '0.18.0', '0.17.2'],
+        ],
+      )
+      const selected = { host: 'opencode', dir: repo, pscope: 1 }
+      const install = { ...selected, verb: 'install', skills: 'global' }
+      const preview = await send('POST host', { ...install, dry: 1 }, { kit })
+      assert.equal(preview.result.ok, true, preview.result.error)
+      const apply = await send('POST host', install, { kit })
+      assert.equal(apply.result.ok, true, apply.result.error)
+      assert.equal(apply.result.status.installed, true)
+      for (const host of ['pi', 'opencode']) {
+        if (host === 'opencode') symlinkSync(unsafe, join(repo, '.agents'), link)
+        const read = await send('GET hosts', { ...selected, host }, { kit })
+        assert.match(read.result.error, /目录未授权/)
+        for (const options of [{ dry: 1 }, {}]) {
+          const blocked = await send('POST host', { ...install, host, ...options }, { kit })
+          assert.match(blocked.result.error, /目录未授权/)
+        }
+      }
+      const row = (await slow).result.hosts[0]
+      assert.match(row.error, /超时/)
+      assert.equal(row.localVersion, '0.18.0')
+      assert.equal(row.installedVersion, undefined)
+      writeFileSync(join(home, 'retry'), '')
+      const retried = await send('GET hosts', { host: 'pi' }, { kit })
+      assert.equal(retried.result.hosts.length, 1)
+      assert.equal(retried.result.hosts[0].installedVersion, '0.17.2')
+    }),
+)
+
 test('host management only runs on request, exact version and dry-run in an isolated directory', () =>
   setup(async ({ repo, dir, send, home }) => {
     const log = join(home, 'installer')
@@ -289,90 +410,317 @@ test('host management only runs on request, exact version and dry-run in an isol
     await send('GET version')
     assert.equal(existsSync(log), false)
     writeFileSync(join(repo, '.npmrc'), 'ignore-scripts=false\n')
-    const dry = await send('POST host', { dir: repo, host: 'codex', verb: 'install', dry: 1 })
+    const dry = await send('POST host', { host: 'pi', verb: 'install', dry: 1 })
     assert.equal(dry.result.ok, true, JSON.stringify(dry.result))
     const record = JSON.parse(readFileSync(log, 'utf8'))
     assert.equal(record.scripts, 'true')
     assert.notEqual(record.cwd, repo)
     assert.deepEqual(record.argv, [
       '--yes',
-      '--package=specrune-codex@0.18.0',
+      '--package=specrune-pi@0.18.0',
       '--',
       'node',
       'installer.mjs',
     ])
-    assert.deepEqual(record.plan.args, [
-      'install',
-      '--scope',
-      'project',
-      '--dir',
-      repo,
-      '--dry-run',
-    ])
+    assert.deepEqual(record.plan.args, ['install', '--scope', 'global', '--dry-run'])
     assert.equal(record.plan.skills, 'global')
     const status = await send('GET hosts', { dir: repo })
-    assert.equal(status.result.hosts.filter((h) => h.installed).length, 4)
+    assert.equal(status.result.hosts.filter((h) => h.installed).length, 2)
   }))
 
-test('project status uses the pinned installer even if local Claude skills remain', () =>
+test('retired host is absent in legacy lists and rejected before touching existing files', () =>
+  setup(async ({ home, repo, dir, send }) => {
+    dir('repo/.specrune')
+    const paths = ['home', 'repo'].map((name) => join(dir(name + '/.claude'), 'settings.json'))
+    for (const file of paths) writeFileSync(file, 'keep')
+    const host = 'claude'
+    for (const [route, query] of [
+      ['GET hosts', { host }],
+      ['POST project/init', { dir: repo, developer: 'tester', platforms: 'pi,claude' }],
+      ['POST skills', { host, verb: 'install', scope: 'global' }],
+      ['POST host', { host, verb: 'install' }],
+      ['POST host', { host, verb: 'uninstall', dir: repo, pscope: 1 }],
+    ])
+      assert.ok((await send(route, query)).result.error, route)
+    for (const log of ['installer', 'skills']) assert.equal(existsSync(join(home, log)), false)
+    const inspected = await send('GET project/inspect', { dir: repo })
+    assert.equal(Object.hasOwn(inspected.result.platforms, host), false)
+    const list = await send('GET projects')
+    const project = list.result.projects.find((item) => item.dir === repo)
+    assert.equal(Object.hasOwn(project.platforms, host), false)
+    const { result } = await send('GET hosts', { dir: repo, pscope: 1, codex: 1 })
+    assert.deepEqual(
+      new Set(result.hosts.map((row) => row.host)),
+      new Set(['pi', 'opencode', 'codex']),
+    )
+    assert.doesNotMatch(readFileSync(join(home, 'installer'), 'utf8'), /specrune-claude/)
+    for (const file of paths) assert.equal(readFileSync(file, 'utf8'), 'keep')
+  }))
+
+test('project status uses the pinned installer even if a local OpenCode directory remains', () =>
   setup(async ({ repo, dir, send, home }) => {
     dir('repo/.specrune')
-    dir('repo/.claude/skills/keep')
+    dir('repo/.opencode/skills/keep')
     const { result } = await send('GET hosts', { dir: repo, pscope: 1 })
     const project = result.hosts.filter((row) => row.dir === repo)
-    assert.equal(project.length, 4)
-    assert.equal(project.find((row) => row.host === 'claude').installed, false)
+    assert.equal(project.length, 3)
+    assert.equal(project.find((row) => row.host === 'opencode').installed, false)
     assert.ok(project.every((row) => row.scope === 'project' && row.manageable && !row.error))
-    assert.equal(result.hosts.filter((row) => !row.dir && row.installed).length, 3)
+    assert.equal(result.hosts.filter((row) => !row.dir && row.installed).length, 2)
     const runs = readFileSync(join(home, 'installer'), 'utf8').trim().split('\n').map(JSON.parse)
-    const check = runs.find((run) => run.plan?.pkg === 'specrune-claude@0.18.0')
+    const check = runs.find((run) => run.plan?.pkg === 'specrune-opencode@0.18.0')
     assert.deepEqual(check.plan.args, ['status', '--scope', 'project', '--dir', repo, '--json'])
     assert.equal(check.argv.includes(repo), false)
     assert.equal(existsSync(check.cwd), false)
     assert.ok((await send('GET hosts', { pscope: 1 })).result.error)
   }))
 
-test('global Codex uses a pinned adapter without a project and does not change legacy lists', () =>
+test('Codex uses the bundled adapter in both scopes and keeps legacy lists project-only', () =>
   setup(async ({ repo, dir, send, home }) => {
     dir('repo/.specrune')
     const noProject = { roots: [], active: '' }
-    const global = { host: 'codex', dir: '', scope: 'global', manageable: true, installed: true }
+    const global = {
+      host: 'codex',
+      dir: '',
+      scope: 'global',
+      manageable: true,
+      installed: false,
+      localVersion: '0.14.0-goal.1',
+      hookPlugin: 'missing',
+      goal: {
+        supported:
+          ['darwin', 'linux'].includes(process.platform) && ['arm64', 'x64'].includes(process.arch),
+        installed: false,
+        hook: false,
+      },
+    }
     const status = await send('GET hosts', { codex: 1 }, noProject)
     assert.deepEqual(
       status.result.hosts.filter((h) => h.host === 'codex'),
       [global],
     )
     const combined = await send('GET hosts', { dir: repo, pscope: 1, codex: 1 })
-    assert.equal(combined.result.hosts.length, 8)
+    assert.equal(combined.result.hosts.length, 6)
     assert.deepEqual(
       combined.result.hosts.filter((h) => h.host === 'codex' && !h.dir),
       [global],
     )
-    const request = { host: 'codex', verb: 'uninstall', skills: 'none', force: 1 }
-    for (const dry of [true, false]) {
-      const { result } = await send('POST host', { ...request, ...(dry && { dry: 1 }) }, noProject)
-      assert.equal(result.ok, true, result.error)
-      assert.deepEqual(result.status, dry ? undefined : global)
-      const runs = readFileSync(join(home, 'installer'), 'utf8').trim().split('\n').map(JSON.parse)
-      const { argv, plan, cwd } = runs.findLast((r) => r.plan?.args[0] === 'uninstall')
-      assert.deepEqual(argv, [
-        '--yes',
-        '--package=specrune-codex@0.18.0',
-        '--',
-        'node',
-        'installer.mjs',
-      ])
-      assert.deepEqual(plan.args, [
-        'uninstall',
-        '--scope',
-        'global',
-        '--force',
-        ...(dry ? ['--dry-run'] : []),
-      ])
-      assert.equal(plan.skills, 'none')
-      assert.equal(existsSync(cwd), false)
+    const project = combined.result.hosts.find((h) => h.host === 'codex' && h.dir)
+    assert.equal(project.localVersion, global.localVersion)
+    assert.equal(project.goal.supported, global.goal.supported)
+    const legacy = await send('GET hosts', { dir: repo })
+    assert.deepEqual(
+      legacy.result.hosts.filter((h) => h.host === 'codex'),
+      [project],
+    )
+    assert.doesNotMatch(readFileSync(join(home, 'installer'), 'utf8'), /specrune-codex/)
+    assert.equal(existsSync(join(home, '.codex')), false)
+    assert.equal(existsSync(join(repo, '.codex')), false)
+  }))
+
+test(
+  'Codex previews and installs a project from the app with no npm calls',
+  { timeout: 15000 },
+  () =>
+    setup(async ({ repo, dir, send, home }) => {
+      writeFileSync(join(dir('repo/.specrune'), 'workflow.md'), '流程')
+      const local = await send('GET hosts', { dir: repo, pscope: 1, codex: 'local' })
+      assert.deepEqual(
+        local.result.hosts.map(({ host, scope }) => [host, scope]),
+        [
+          ['codex', 'project'],
+          ['codex', 'global'],
+        ],
+      )
+      writeFileSync(join(repo, '.npmrc'), 'ignore-scripts=false\n')
+      const request = { host: 'codex', dir: repo, verb: 'install' }
+      const preview = (await send('POST host', { ...request, dry: 1 })).result
+      assert.equal(preview.ok, true, JSON.stringify(preview))
+      assert.match(preview.steps[0].step, /^specrune-codex@0.14.0-goal.1 install --scope project /)
+      assert.equal(existsSync(join(repo, '.codex')), false)
+      const installed = (await send('POST host', { ...request, pscope: 1, skills: 'global' }))
+        .result
+      assert.equal(installed.ok, true, JSON.stringify(installed))
+      assert.equal(installed.status.installed, true)
+      const goal = installed.status.goal
+      assert.equal(goal.installed, goal.supported)
+      assert.equal(goal.hook, goal.supported)
+      const hooks = JSON.parse(readFileSync(join(repo, '.codex/hooks.json'))).hooks
+      assert.equal(Object.keys(hooks).length, goal.supported ? 4 : 3)
+      for (const dry of [true, false]) {
+        const result = (
+          await send('POST host', {
+            ...request,
+            verb: 'uninstall',
+            force: 1,
+            ...(dry && { dry: 1 }),
+          })
+        ).result
+        assert.equal(result.ok, true, JSON.stringify(result))
+        assert.ok(
+          result.steps[0].step.endsWith(
+            dry ? '--force --dry-run Skills=none' : '--force Skills=none',
+          ),
+        )
+        assert.equal(existsSync(join(repo, '.codex/hooks.json')), dry)
+      }
+      assert.equal(existsSync(join(home, 'installer')), false)
+    }),
+)
+
+test('a long project preview keeps the beginning and end of its file plan', () =>
+  setup(async ({ dir, send }) => {
+    const repo = dir('repo/' + ('private-' + 'a'.repeat(150) + '/').repeat(4))
+    mkdirSync(join(repo, '.specrune'))
+    writeFileSync(join(repo, '.specrune/workflow.md'), '流程')
+    const request = { host: 'codex', dir: repo, verb: 'install', dry: 1 }
+    const { result } = await send('POST host', request)
+    assert.equal(result.ok, true, result.err)
+    assert.match(result.out, /^\[dry-run\] specrune CLI:/)
+    assert.ok(result.out.includes(join(repo, '.specrune/.state/plugins/codex.json')))
+    assert.ok(result.out.length > 4000)
+  }))
+
+test('a corrupt installed manifest is a retryable error without leaking its contents', () =>
+  setup(async ({ dir, repo, send }) => {
+    writeFileSync(join(dir('repo/.specrune'), 'workflow.md'), '流程')
+    const status = async () => {
+      const { result } = await send('GET hosts', { dir: repo, pscope: 1, codex: 'local' })
+      const [project, global] = result.hosts
+      assert.equal(global.error, undefined)
+      return project
+    }
+    const empty = await status()
+    assert.equal(empty.installed, false)
+    assert.equal(empty.error, undefined)
+    const { result } = await send('POST host', { host: 'codex', dir: repo, verb: 'install' })
+    assert.equal(result.ok, true, result.err)
+    const manifest = join(repo, '.specrune/.state/plugins/codex.json')
+    const original = readFileSync(manifest, 'utf8')
+    for (const broken of ['{"files":null}', 'PRIVATE_CONFIG is not JSON']) {
+      writeFileSync(manifest, broken)
+      const project = await status()
+      assert.match(project.error, /安装清单/)
+      assert.doesNotMatch(JSON.stringify(project), /PRIVATE/)
+      assert.equal(project.installedVersion, undefined)
+      assert.equal(readFileSync(manifest, 'utf8'), broken)
+    }
+    writeFileSync(manifest, original)
+    const restored = await status()
+    assert.equal(restored.installed, true)
+    assert.equal(restored.installedVersion, JSON.parse(original).version)
+    assert.equal(restored.error, undefined)
+  }))
+
+test('unverifiable versions on an installed project are omitted', () =>
+  setup(async ({ dir, repo, send }) => {
+    writeFileSync(join(dir('repo/.specrune'), 'workflow.md'), '流程')
+    const { result } = await send('POST host', { host: 'codex', dir: repo, verb: 'install' })
+    assert.equal(result.ok, true, result.err)
+    const manifest = join(repo, '.specrune/.state/plugins/codex.json')
+    const state = JSON.parse(readFileSync(manifest, 'utf8'))
+    for (const version of ['1.2.3-..', '1.2.3-01', '01.2.3', '1.2.3+build..1', undefined]) {
+      writeFileSync(manifest, JSON.stringify({ ...state, version }))
+      const reply = await send('GET hosts', { dir: repo, pscope: 1, codex: 'local' })
+      const [project] = reply.result.hosts
+      assert.equal(project.error, undefined)
+      assert.equal(project.installed, true)
+      assert.equal(project.installedVersion, undefined)
     }
   }))
+
+const brokenJSON =
+  '{"hooks":{"PreToolUse":[{"hooks":[{"env":{"OPENAI_API_KEY":  PRIVATE_CREDENTIAL_123}}]}]}}'
+
+for (const source of ['hooks.json', 'skills/specrune-goal/.install.json']) {
+  test('project Codex checks and changes keep malformed ' + source + ' out of replies', () =>
+    setup(async ({ dir, repo, send }) => {
+      writeFileSync(join(dir('repo/.specrune'), 'workflow.md'), '流程')
+      const skill = dir('repo/.codex/skills/specrune-goal')
+      writeFileSync(join(skill, '.install.json'), '{"version":2,"files":{},"original":{}}')
+      const file = join(repo, '.codex', source)
+      writeFileSync(file, brokenJSON)
+      const request = { host: 'codex', dir: repo, pscope: 1 }
+      const reply = await send('GET hosts', { dir: repo, pscope: 1, codex: 'local' })
+      assert.doesNotMatch(JSON.stringify(reply), /PRIVATE|API_KEY/)
+      const [project, global] = reply.result.hosts
+      assert.match(project.error || project.goal?.error, /hooks\.json|\.install\.json/)
+      assert.equal(global.error, undefined)
+      for (const verb of ['install', 'uninstall']) {
+        for (const opts of [{ dry: 1 }, {}]) {
+          const { result } = await send('POST host', { ...request, verb, ...opts })
+          assert.doesNotMatch(JSON.stringify(result), /PRIVATE|API_KEY/)
+          assert.equal(result.ok, false)
+          assert.match(result.err, /hooks\.json|\.install\.json/)
+          assert.equal(readFileSync(file, 'utf8'), brokenJSON)
+        }
+      }
+      assert.equal(existsSync(join(repo, '.codex/agents')), false)
+    }),
+  )
+}
+
+test('a Codex preview cannot expose an invalid hooks file even without a Goal manifest', () =>
+  setup(async ({ dir, repo, send }) => {
+    writeFileSync(join(dir('repo/.specrune'), 'workflow.md'), '流程')
+    writeFileSync(join(dir('repo/.codex'), 'hooks.json'), brokenJSON)
+    const { result } = await send('POST host', {
+      host: 'codex',
+      dir: repo,
+      verb: 'install',
+      dry: 1,
+    })
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE|API_KEY/)
+    assert.match(result.err, /hooks\.json/)
+    assert.equal(result.ok, false)
+  }))
+
+test('a parser failure in a Goal runtime record is distinct from an active Goal', () =>
+  setup(async ({ dir, repo, send }) => {
+    writeFileSync(join(dir('repo/.specrune'), 'workflow.md'), '流程')
+    const record = join(dir('repo/.specrune/.runtime/codex-goal'), 'session.json')
+    const preview = async () =>
+      (await send('POST host', { host: 'codex', dir: repo, verb: 'install', dry: 1 })).result
+    writeFileSync(record, brokenJSON)
+    const rejected = await preview()
+    assert.doesNotMatch(JSON.stringify(rejected), /PRIVATE|API_KEY/)
+    assert.match(rejected.err, /Goal.*运行记录/)
+    writeFileSync(record, '{"phase":"running"}')
+    assert.match((await preview()).err, /活动.*Goal/)
+  }))
+
+test('installer parser diagnostics never quote private JSON fragments', () => {
+  for (const message of [
+    '保存 settings.json 失败：Unexpected token \'P\', ...":  PRIVATE_CR"... is not valid JSON',
+    'hooks.json: 不是合法 JSON: Unexpected token P in JSON at position 17',
+    '技能安装返回的 JSON 解析失败（Unexpected token \'P\', ..."x":\n PRIVATE_CR..."）',
+    'SyntaxError: JSON.parse: unexpected character PRIVATE_CR at line 1 column 4',
+  ]) {
+    const reason = hostDiagnostic(message)
+    assert.doesNotMatch(reason, /PRIVATE|Unexpected token/)
+    assert.match(reason, /JSON/)
+  }
+  assert.match(hostDiagnostic('EACCES settings.json 无法读取'), /EACCES/)
+})
+
+test('Goal status only exposes known fields and still diagnoses non-JSON failures', () => {
+  const goal = { supported: true, installed: false, hook: true }
+  const secret = 'PRIVATE_CONFIG'
+  assert.deepEqual(
+    hostGoalStatus({ ...goal, extra: secret, runtime: secret, error: 'EACCES /home/' + secret }),
+    {
+      ...goal,
+      error: 'EACCES [本地路径]',
+    },
+  )
+  const invalid = hostGoalStatus({
+    ...goal,
+    error: 'Unexpected token P, "PRIVATE_CONFIG" is not valid JSON',
+  })
+  assert.doesNotMatch(invalid.error, /PRIVATE/)
+  assert.match(invalid.error, /JSON/)
+  assert.equal(hostGoalStatus({ ...goal, runtime: 'python' }).runtime, 'python')
+})
 
 test('a dotfiles project cannot remove the global Codex host as a project copy', () =>
   setup(async ({ home, dir, send }) => {
@@ -392,10 +740,15 @@ test('uninstall preview and confirmation use identical force and scope options',
   setup(async ({ repo, dir, send, home }) => {
     dir('repo/.specrune')
     const log = join(home, 'installer')
-    for (const host of ['codex', 'claude']) {
+    for (const host of ['pi', 'opencode']) {
       for (const force of [0, 1]) {
         writeFileSync(log, '')
-        const input = { host, verb: 'uninstall', force, ...(host === 'codex' ? { dir: repo } : {}) }
+        const input = {
+          host,
+          verb: 'uninstall',
+          force,
+          ...(host === 'pi' ? { dir: repo, pscope: 1 } : {}),
+        }
         const preview = await send('POST host', { ...input, dry: 1 })
         assert.equal(preview.result.ok, true, JSON.stringify(preview.result))
         const execute = await send('POST host', input)
@@ -474,12 +827,12 @@ test('global skills use only the selected CLI, including without a project', () 
     assert.equal(existsSync(join(home, 'installer')), false)
   }))
 
-test('global Claude skills show extra roots during preview and install, rejecting malformed roots', () =>
+test('global skills show extra roots during preview and install, rejecting malformed roots', () =>
   setup(async ({ send, home }) => {
-    const query = { host: 'claude', scope: 'global', verb: 'install' }
+    const query = { host: 'pi', scope: 'global', verb: 'install' }
     const extras = join(home, 'extra-roots.json')
-    const root = home + '/.claude/skills'
-    writeFileSync(extras, JSON.stringify([{ adapter: 'claude', root, mode: 'symlink' }]))
+    const root = home + '/.pi/agent/skills'
+    writeFileSync(extras, JSON.stringify([{ adapter: 'pi', root, mode: 'symlink' }]))
     for (const args of [{ ...query, dry: 1 }, query]) {
       const { result } = await send('POST skills', args)
       assert.equal(result.ok, true, result.error)
@@ -495,10 +848,11 @@ test('global Claude skills show extra roots during preview and install, rejectin
 test('a failed global skills step preserves the host result and only suggests global recovery', () =>
   setup(async ({ dir, repo, send, home }) => {
     dir('repo/.specrune')
-    const query = { host: 'codex', verb: 'install', dir: repo, pscope: 1 }
+    writeFileSync(join(home, 'no-global'), '')
+    const query = { host: 'pi', verb: 'install', dir: repo, pscope: 1 }
     const cause = '技能安装失败（退出码 1：无法创建目录）'
-    const retry = 'specrune skills install --adapter codex --scope global --json'
-    const legacy = '重跑：npx specrune-codex@0.18.0 install --scope project --dir ' + repo
+    const retry = 'specrune skills install --adapter pi --scope global --json'
+    const legacy = '重跑：npx specrune-pi@0.18.0 install --scope project --dir ' + repo
     writeFileSync(
       join(home, 'install-failure'),
       cause + '；重跑: ' + retry + '\n安装未完成：技能未安装。' + legacy,
@@ -512,11 +866,11 @@ test('a failed global skills step preserves the host result and only suggests gl
       assert.match(out, /宿主配置已写入/)
       assert.ok(err.includes(cause))
       assert.ok(err.includes(retry))
-      assert.doesNotMatch(err, /npx specrune-codex/)
+      assert.doesNotMatch(err, /npx specrune-pi/)
       assert.match(err, /宿主已安装.*「全局」.*「更新 Skills」/)
     }
     const original = await send('POST host', query)
-    assert.doesNotMatch(original.result.err, /npx specrune-codex/)
+    assert.doesNotMatch(original.result.err, /npx specrune-pi/)
     assert.ok(original.result.err.includes(retry))
   }))
 
@@ -525,11 +879,12 @@ test(
   { timeout: 20000 },
   () =>
     setup(async ({ dir, send, home }) => {
+      writeFileSync(join(home, 'no-global'), '')
       const target = dir('repo/A & B')
       dir('repo/A & B/.specrune')
       const log = join(home, 'installer')
       for (const options of [{ skills: 'global' }, {}]) {
-        const request = { host: 'codex', verb: 'install', dir: target, pscope: 1, ...options }
+        const request = { host: 'pi', verb: 'install', dir: target, pscope: 1, ...options }
         for (const dry of [true, false]) {
           const { result } = await send('POST host', { ...request, ...(dry && { dry: 1 }) })
           assert.equal(result.ok, true, result.error)
@@ -537,7 +892,7 @@ test(
           const { argv, plan, cwd } = runs.findLast((r) => r.plan?.args[0] === 'install')
           assert.deepEqual(argv, [
             '--yes',
-            '--package=specrune-codex@0.18.0',
+            '--package=specrune-pi@0.18.0',
             '--',
             'node',
             'installer.mjs',

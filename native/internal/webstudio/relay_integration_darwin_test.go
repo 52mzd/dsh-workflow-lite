@@ -23,7 +23,7 @@ func TestWKWebViewRelay(t *testing.T) {
 }
 
 // Exercise the distributed editor up to the last reversible preview. The
-// isolated CLI tests handle actual approval, binding and both client protocols.
+// isolated CLI tests handle actual approval, binding and client protocols.
 const exerciseRelay = `
 	await wait(()=>document.querySelector('[data-testid=wl-welcome-new],.react-flow'))
 	nsgo.postMessage('wk-test:tasks')
@@ -45,15 +45,28 @@ const exerciseRelay = `
 	goal.dispatchEvent(new Event("input",{bubbles:true}))
 	const relay=byName("多端接力","section")
 	if(!relay.innerText.includes("SpecRune 2.1") || byName("关联任务","select").value!=="alpha" || relay.querySelector("input[type=checkbox]").checked)throw Error("incorrect default handoff")
+	const stages=Array.from(byName("接力步骤","section").querySelectorAll('li > button[aria-pressed]'))
+	const hosts=["Codex","OpenCode","DSH","Pi"]
+	if(stages.length!==hosts.length)throw Error("expected four stages")
+	for(const [i,name] of hosts.entries()){
+		stages[i].click()
+		await wait(()=>stages[i].getAttribute("aria-pressed")==="true")
+		const choices=document.querySelector('[role=group][aria-label="执行客户端"]')
+		if(choices.querySelectorAll("button").length!==hosts.length)throw Error("wrong client count")
+		buttons(name,choices)[0].click()
+		await wait(()=>stages[i].innerText.includes(name))
+	}
 	buttons("预览计划",relay)[0].click()
 	const preview=await wait(()=>byName("执行计划","dialog"))
 	const prompts=Array.from(preview.querySelectorAll("article pre"),p=>p.innerText)
 	const ids=prompts.map(text=>text.match(/^specrune context --mode phase --step (.*)$/m)?.[1])
 	if(ids.join()!=="2.1,2.2,2.3,2.2" || !prompts.every(p=>p.includes("test goal")))throw Error(JSON.stringify(prompts))
-	if(!["Codex","DSH","Alpha","交接前逐步确认"].every(t=>preview.innerText.includes(t)))throw Error(preview.innerText)
+	if(![...hosts,"Alpha","交接前逐步确认"].every(t=>preview.innerText.includes(t)))throw Error(preview.innerText)
 	buttons("完成",preview)[0].click()
 	await wait(()=>!document.querySelector("dialog[open]"))
 	const library=JSON.parse(localStorage.getItem("workflow-lite.relay.v1"))
+	const active=library.flows.find(f=>f.id===library.current)
+	if(active.nodes.map(n=>n.host).join()!==hosts.join().toLowerCase())throw Error("client order not retained")
 	if(JSON.stringify(library).includes("test goal") || JSON.stringify(library).includes("alpha"))throw Error("stored transient data")
 	nsgo.postMessage("wk-test:change-guide")
 	buttons("运行",relay)[0].click()

@@ -99,6 +99,67 @@ func TestInteractiveRelayWithdrawOrStop(t *testing.T) {
 	}
 }
 
+func TestDSHHandshakePreservesCancellationAndTimeout(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	r := newTurnRPC(canceled, Turn{Engine: "dsh"}, Hooks{})
+	if _, err := r.handshake("initialize", object{}); !errors.Is(err, context.Canceled) {
+		t.Fatal("lost handshake cancellation", err)
+	}
+	expired, stop := context.WithTimeout(t.Context(), 0)
+	defer stop()
+	r = newTurnRPC(expired, Turn{Engine: "dsh"}, Hooks{})
+	if _, err := r.handshake("session/resume", object{}); err == nil || !strings.Contains(err.Error(), "超时") {
+		t.Fatal("lost handshake timeout", err)
+	}
+}
+
+func TestDSHHandshakeErrorsStayOutOfHistory(t *testing.T) {
+	for _, tc := range []struct{ method, stage, advice string }{
+		{"initialize", "初始化", "模型"},
+		{"session/resume", "恢复会话", "原会话"},
+		{"session/working-directory/get", "工作目录", "工作区"},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			turn := interactiveFixture(t, "dsh", "private task")
+			turn.Executable = sdkTestClient(t, t.TempDir(), `
+  if (method === 'initialize' || params.sessionId) {
+    fs.appendFileSync('wire', method + '\n')
+    if (method === '`+tc.method+`') return send({id,error:{code:-32603,message:'PRIVATE-CONTENT'}})
+  }`)
+			events := make(chan Run, 8)
+			history := t.TempDir()
+			job, err := StartRelay(Relay{
+				Workspace: turn.Workspace, WorkspaceID: "isolated", HistoryDir: history,
+				Stages: []Stage{{Turn: turn}},
+				Bind: func(context.Context, int, string) error {
+					t.Error("bound before completing the handshake")
+					return errors.New("unexpected binding")
+				},
+			}, func(r Run) { events <- r })
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(job.Cancel)
+			run := final(t, job, events)
+			wire, err := os.ReadFile(filepath.Join(turn.Workspace, "wire"))
+			if err != nil || !strings.HasSuffix(string(wire), tc.method+"\n") || strings.Contains(string(wire), "session/prompt") {
+				t.Fatal("unexpected handshake or dispatch", string(wire), err)
+			}
+			data, err := os.ReadFile(filepath.Join(history, run.ID+".json"))
+			if err != nil || run.Status != "failed" || run.Steps[0].Session != "" {
+				t.Fatal(run, err)
+			}
+			if strings.Contains(run.Error, "PRIVATE-CONTENT") || strings.Contains(string(data), "PRIVATE-CONTENT") {
+				t.Fatal("SDK error leaked into the run or history", run.Error)
+			}
+			if !strings.Contains(run.Error, tc.stage) || !strings.Contains(run.Error, tc.advice) || !strings.Contains(run.Error, "未发送") {
+				t.Fatal("missing handshake diagnostic", run.Error)
+			}
+		})
+	}
+}
+
 func TestInteractiveManagedPhaseCheckpoints(t *testing.T) {
 	workspace, dir := t.TempDir(), t.TempDir()
 	events := make(chan Run, 32)

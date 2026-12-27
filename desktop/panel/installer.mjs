@@ -1,12 +1,11 @@
-// Runs inside the panel's disposable npx directory. Load both the adapter
-// and installer core from the *same* exact package selected by the panel.
+// Runs inside a disposable directory. Adapter and core must come from the
+// same package, pinned by the desktop host or the legacy panel.
 import { readFileSync } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { codexAdapter, codexChange, inspectCodexHome } from './codex-host.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-async function loadInstaller(pkg) {
-  const [name, version] = pkg.split('@')
+function packageRoot(name) {
+  if (name === 'specrune-codex') return fileURLToPath(new URL('./vendor/codex/', import.meta.url))
   const cache = process.env.npm_config_cache
   const bin = process.env.PATH.split(delimiter).find((dir) => {
     const modules = dirname(dir)
@@ -20,7 +19,14 @@ async function loadInstaller(pkg) {
     )
   })
   if (!bin) throw Error('未找到 npx 本次获取的安装器目录')
-  const root = join(dirname(bin), name)
+  return join(dirname(bin), name)
+}
+
+async function loadInstaller(pkg, verifiedRoot) {
+  const [name, version] = pkg.split('@')
+  if (!['specrune-codex', 'specrune-opencode', 'specrune-pi'].includes(name))
+    throw Error('不支持此宿主')
+  const root = verifiedRoot ?? packageRoot(name)
   const meta = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   if (meta.name !== name || meta.version !== version) throw Error('安装器版本与预览请求不匹配')
   const plugin = await import(pathToFileURL(join(root, 'src', 'install.mjs')).href)
@@ -30,7 +36,7 @@ async function loadInstaller(pkg) {
     core.INSTALLER_CORE_VERSION !== 1 ||
     !adapter ||
     adapter.packageName !== name ||
-    (name === 'specrune-codex' && adapter.name !== 'codex') ||
+    adapter.name !== name.slice('specrune-'.length) ||
     adapter.version !== version ||
     typeof core.createInstaller !== 'function'
   )
@@ -41,16 +47,32 @@ async function loadInstaller(pkg) {
 // Keep the upstream installer's path validation, template merges, manifests
 // and removal rules. The only Skills write is a global install. Removing
 // one host must never remove skills used by other hosts or projects.
-function withGlobalSkills(adapter, core, verb) {
+function withGlobalSkills(adapter, core, verb, published) {
   let usedPolicy = false
   const retained = { scope: '保留原有 Skills', sharedRoot: '' }
   return {
     ...adapter,
+    // The Codex adapter otherwise recursively deletes <host>/specrune/.
+    // Let the core remove only files it can verify against the manifest.
+    ...(adapter.name === 'codex' && { uninstallExtra: undefined }),
     loadState(path) {
       const loaded = (adapter.loadState ?? core.loadState)(path)
-      // Old Claude installers listed skills as host files. Their stale-file
+      // The core treats broken manifests as warnings and may include raw
+      // JSON in them. Never report that as an empty, writable installation.
+      if (loaded.error)
+        throw Error('宿主安装清单格式无效，请核对 ' + basename(path) + ' 后重新检测。')
+      if (verb === 'status') return loaded
+      // Old installers could list skills as host files. Their stale-file
       // cleanup would otherwise remove those even with a read-only skills step.
-      if (loaded.state?.files.some((f) => /^skills[/\\]/.test(f.path)))
+      // The receipt adapters also ship one private, hash-checked Goal
+      // template. It is not part of the shared Skills installation.
+      if (
+        loaded.state?.files.some(
+          (f) =>
+            /^skills[/\\]/.test(f?.path) &&
+            !(published && f.path === 'skills/specrune-goal/SKILL.md'),
+        )
+      )
         throw Error('旧版宿主清单仍管理技能文件，请先核对旧版 Skills 后重试')
       return loaded
     },
@@ -69,6 +91,15 @@ function withGlobalSkills(adapter, core, verb) {
       return [...args, '--json']
     },
     installPlanLines(result, ctx) {
+      const skipped = result.stats.skipped
+      if (skipped.length) {
+        const files = skipped.slice(0, 3).join('、')
+        throw Error(
+          `有 ${skipped.length} 个同名文件被修改或未登记（${files}）。请先备份并移开冲突文件，再重新预览。`,
+        )
+      }
+      if (result.merge?.action === 'skipped')
+        throw Error('宿主配置暂时无法合并，已保留原文件。请核对配置格式后重新预览。')
       // The upstream CLI only fails on skills errors during a real install.
       // A desktop preview must fail too, so it cannot arm a partial operation.
       if (!result.skill.ok) throw Error(result.skill.warnings.join('\n') || '无法预览 Skills')
@@ -90,19 +121,39 @@ async function run() {
   const [verb, , scope] = args
   if (verb !== 'status' && skills !== (verb === 'install' ? 'global' : 'none'))
     throw Error('安装计划与全局 Skills 策略不一致')
-  const loaded = await loadInstaller(pkg)
+  const loaded = await loadInstaller(pkg, request.root)
   const { core } = loaded
-  const isCodex = loaded.adapter.name === 'codex'
+  const codex = loaded.adapter.name === 'codex' ? await import('./codex-host.mjs') : null
   const home =
-    isCodex && (scope === 'global' || verb === 'install')
-      ? inspectCodexHome(loaded, request, verb)
+    codex && (scope === 'global' || verb === 'install')
+      ? codex.inspectCodexHome(loaded, request, verb)
       : null
-  const adapter = isCodex ? codexAdapter(loaded, request, home) : loaded.adapter
-  const scoped = verb === 'status' ? adapter : withGlobalSkills(adapter, core, verb)
-  const installer = core.createInstaller(scoped, { locateBinary: () => cli })
+  const adapter = codex ? codex.codexAdapter(loaded, request, home) : loaded.adapter
+  let scoped = withGlobalSkills(adapter, core, verb, request.published)
+  // Global Codex uses its own plugin and manifest checks in inspectCodexHome.
+  if (request.root && !(codex && scope === 'global')) {
+    const { guardHostOwnership } = await import('./host-ownership.mjs')
+    scoped = guardHostOwnership(scoped, loaded, verb, request)
+  }
+  // Previews and applications use separate processes. Check again before
+  // any write, even if a file changed while the confirmation was open.
+  if (verb === 'install' && !args.includes('--dry-run')) {
+    const preview = core.createInstaller(scoped, {
+      locateBinary: () => cli,
+      stdout: { write() {} },
+    })
+    const code = await preview.main([...args, '--dry-run'])
+    if (code) return code
+  }
+  // This request only displays the host manifest. The adapter's normal
+  // fallback uses the recorded skill state without launching another CLI.
+  const installer = core.createInstaller(scoped, {
+    locateBinary: () => cli,
+    ...(verb === 'status' && { spawnSkills: () => ({ status: 1 }) }),
+  })
   const execute = () => installer.main(args)
   if (home && scope === 'global' && verb !== 'status')
-    return codexChange(loaded, home, request, execute)
+    return codex.codexChange(loaded, home, request, execute)
   return execute()
 }
 

@@ -8,3 +8,5 @@ releases/
 
 /runtime/
 /src-tauri/binaries/
+
+/panel/vendor/codex/native/

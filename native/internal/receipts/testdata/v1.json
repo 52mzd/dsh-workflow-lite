@@ -1,0 +1,56 @@
+{
+  "snapshot": {
+    "schema": 1,
+    "epoch": "F7IHL6B2NDRJHUFLG2U3GR3MJM",
+    "repo": "071ca2227754705837aa3ef9",
+    "worktree": "dc9c5edb8b2d479e697b4b0b",
+    "first": 1,
+    "reset": true,
+    "seq": 5,
+    "events": [
+      {"seq":1,"at":"2026-01-02T09:30:00Z","source":"cli","kind":"bind","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00"},
+      {"seq":2,"at":"2026-01-02T09:30:01Z","source":"host","kind":"active","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00","expiresAt":"2026-01-02T09:31:31Z"},
+      {"seq":3,"at":"2026-01-02T09:30:01Z","source":"cli","kind":"bind","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939"},
+      {"seq":4,"at":"2026-01-02T09:30:02Z","source":"host","kind":"active","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","expiresAt":"2026-01-02T09:31:32Z"},
+      {"seq":5,"at":"2026-01-02T09:30:02Z","source":"cli","kind":"guide","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00","step":"2.2"}
+    ]
+  },
+  "delta": {
+    "schema": 1,
+    "epoch": "F7IHL6B2NDRJHUFLG2U3GR3MJM",
+    "repo": "071ca2227754705837aa3ef9",
+    "worktree": "dc9c5edb8b2d479e697b4b0b",
+    "first": 1,
+    "reset": false,
+    "seq": 22,
+    "events": [
+      {"seq":6,"at":"2026-01-02T09:30:03Z","source":"host","kind":"begin","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","expiresAt":"2026-01-02T10:00:03Z","operation":"00000000000000000000000000000001","attempt":1,"action":"tool"},
+      {"seq":7,"at":"2026-01-02T09:30:03Z","source":"host","kind":"end","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","operation":"00000000000000000000000000000001","attempt":1,"action":"tool","outcome":"failed","beginSeq":6},
+      {"seq":8,"at":"2026-01-02T09:30:04Z","source":"host","kind":"begin","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","expiresAt":"2026-01-02T10:00:04Z","operation":"00000000000000000000000000000002","attempt":2,"action":"tool"},
+      {"seq":9,"at":"2026-01-02T09:30:04Z","source":"host","kind":"end","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","operation":"00000000000000000000000000000002","attempt":2,"action":"tool","outcome":"canceled","beginSeq":8},
+      {"seq":10,"at":"2026-01-02T09:30:05Z","source":"host","kind":"begin","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","expiresAt":"2026-01-02T10:00:05Z","operation":"00000000000000000000000000000003","attempt":3,"action":"tool"},
+      {"seq":11,"at":"2026-01-02T09:30:05Z","source":"host","kind":"end","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","operation":"00000000000000000000000000000003","attempt":3,"action":"tool","outcome":"unknown","beginSeq":10},
+      {"seq":12,"at":"2026-01-02T09:30:06Z","source":"host","kind":"begin","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","expiresAt":"2026-01-02T10:00:06Z","operation":"00000000000000000000000000000004","attempt":4,"action":"tool"},
+      {"seq":13,"at":"2026-01-02T09:30:06Z","source":"host","kind":"end","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"942c179a038f2ba1f0fdcb4c","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939","operation":"00000000000000000000000000000004","attempt":4,"action":"tool","outcome":"revoked","beginSeq":12},
+      {"seq":14,"at":"2026-01-02T09:30:07Z","source":"host","kind":"begin","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00","expiresAt":"2026-01-02T10:00:07Z","operation":"00000000000000000000000000000015","attempt":1,"action":"review","step":"2.2"},
+      {"seq":15,"at":"2026-01-02T09:30:07Z","source":"host","kind":"end","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00","operation":"00000000000000000000000000000015","attempt":1,"action":"review","step":"2.2","outcome":"succeeded","beginSeq":14},
+      {"seq":16,"at":"2026-01-02T09:30:07Z","source":"ledger","kind":"review","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00","operation":"00000000000000000000000000000015","attempt":1,"action":"review","step":"2.2","outcome":"succeeded","round":1,"verdict":"red","beginSeq":14},
+      {"seq":17,"at":"2026-01-02T09:30:08Z","source":"host","kind":"begin","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00","expiresAt":"2026-01-02T10:00:08Z","operation":"00000000000000000000000000000016","attempt":2,"action":"review","step":"2.2"},
+      {"seq":18,"at":"2026-01-02T09:30:09Z","source":"host","kind":"end","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00","operation":"00000000000000000000000000000016","attempt":2,"action":"review","step":"2.2","outcome":"succeeded","beginSeq":17},
+      {"seq":19,"at":"2026-01-02T09:30:09Z","source":"ledger","kind":"review","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00","operation":"00000000000000000000000000000016","attempt":2,"action":"review","step":"2.2","outcome":"succeeded","round":2,"verdict":"green","beginSeq":17},
+      {"seq":20,"at":"2026-01-02T09:30:10Z","source":"host","kind":"stop","host":"opencode","session":"61c4905f294a797b0e2aa471","run":"89218cf81a12af4a036a6b40","taskRef":".specrune/tasks/01-02-service","generation":"f5d372a6c3330261e3c5e939"},
+      {"seq":21,"at":"2026-01-02T09:30:10Z","source":"cli","kind":"finish","host":"pi","session":"9e9acd386e6bb8c01fcd4b30","run":"ed75f1700b3c2d4ff1f13719","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00"},
+      {"seq":22,"at":"2026-01-02T09:30:11Z","source":"cli","kind":"archive","taskRef":".specrune/tasks/01-02-app","generation":"59b32f4d3502c8cde3636e00"}
+    ]
+  },
+  "rejected": [
+    {"kind": "active", "contextKey": ""},
+    {"kind": "active", "contextKey": "pi_process_123"},
+    {"kind": "active", "contextKey": "../outside"},
+    {"kind": "begin", "contextKey": "pi_fixture01", "operation": "00000000000000000000000000000059", "action": "review", "step": "9.9"},
+    {"kind": "end", "contextKey": "pi_fixture01", "operation": "0000000000000000000000000000005a", "outcome": "succeeded"},
+    {"kind": "review", "contextKey": "pi_fixture01", "verdict": "green"},
+    {"kind": "active", "contextKey": "opencode_fixture02", "taskRef": ".specrune/tasks/01-02-other"},
+    {"kind": "begin", "contextKey": "opencode_fixture02", "operation": "raw text"}
+  ]
+}

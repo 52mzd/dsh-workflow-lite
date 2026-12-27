@@ -91,7 +91,7 @@ func TestVisibleDSH(t *testing.T) {
 	root, home := t.TempDir(), t.TempDir()
 	t.Setenv("DSH_HOME", home)
 	root, _ = filepath.EvalSymlinks(root)
-	file := filepath.Join(home, "sessions", projectKey(root), "session-q", "session.v4.jsonl.zstd")
+	file := filepath.Join(home, "sessions", DSHProjectKey(root), "session-q", "session.v4.jsonl.zstd")
 	enc, err := zstd.NewWriter(nil)
 	if err != nil {
 		t.Fatal(err)

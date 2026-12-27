@@ -19,8 +19,8 @@ func (h hud) skinPicker() core.Node {
 		id, title string
 	}{
 		{SkinOriginal, "original", "原版"},
-		{SkinArc, "arc", "弧光 · 浮窗"},
-		{SkinDesktop, "arc-desktop", "弧光 · 全桌面"},
+		{SkinRing, "arc-ring", "弧光 · 星环"},
+		{SkinDesktop, "arc-desktop", "符文星环 · 全桌面"},
 	} {
 		selected := choice.skin == h.skin
 		ink := h.muted
@@ -28,6 +28,7 @@ func (h hud) skinPicker() core.Node {
 			ink = h.tint
 		}
 		label := hudLabel(choice.title, 12, ui.Semibold, ink)
+		label.AdjustsFontSizeToFit, label.MinimumFontScale = true, .85
 		b := h.button("skin-"+choice.id, choice.title, func() { h.Act("skin", string(choice.skin)) })
 		b.Class = "flex-1 min-w-0 h-full"
 		b.Style.Gap, b.Style.CornerRadius = 4, 14
@@ -35,7 +36,9 @@ func (h hud) skinPicker() core.Node {
 		if selected {
 			b.Style.Background = h.selection
 			b.Style.BorderWidth, b.Style.BorderColor = 1, h.tint.Faded(.42)
-			b.Children = append(b.Children, glyph(lucide.Check, 13, ink))
+			if choice.skin == SkinOriginal {
+				b.Children = append(b.Children, glyph(lucide.Check, 13, ink))
+			}
 		}
 		if choice.skin == SkinDesktop {
 			b.Disabled = func() bool { return !h.State().CanDesktop }

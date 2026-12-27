@@ -1,7 +1,7 @@
 // Private, read-only desktop request. Never replace the workbench registry or
 // populate the instance index that owns controls, triggers and editor state.
 import { join } from 'node:path'
-import { takenEdges } from '../../src/shared/runState.ts'
+import { isStep } from '../../src/shared/model.ts'
 import { readProjection } from '../../src/sources/specrune/cache.ts'
 import { artifactEvidence } from '../../src/sources/specrune/graph.ts'
 import { currentDirectory, refreshScanCache } from '../../src/sources/specrune/tasks.ts'
@@ -9,14 +9,15 @@ import { displayStepTitle } from '../shared/specRuneSteps.ts'
 import {
   applyObservedProgress,
   desktopTaskScanner,
+  observedEdges,
   observedProgress,
   taskHistory,
 } from './follow.ts'
+import { launcherDiagram } from './launcherDiagram.ts'
 import { recentEvents } from './launcherVisits.ts'
-import { reviewEdges } from './reviewLoop.ts'
 import { previewProgress, ringCanvas } from './ring/canvas.ts'
 import { ringTask } from './ring/task.ts'
-import { confirmedObservation, filterTiedEdges, ringVisits } from './ring/visits.ts'
+import { confirmedObservation, ringVisits, tiedLatest } from './ring/visits.ts'
 import { inside, Workspaces, type Context } from './workspaces.ts'
 
 async function monitorTask(observer: Workspaces, root: string, ref: string, generation: string) {
@@ -32,8 +33,9 @@ export async function launcherGraph(
   dataDir: string,
   ref: string,
   generation: string,
-  ring?: { live: boolean },
+  options: { ring?: { live: boolean }; diagram?: boolean },
 ) {
+  const { ring } = options
   const observer = new Workspaces()
   observer.update({
     roots: input.root && input.roots?.includes(input.root) ? [input.root] : [],
@@ -74,18 +76,17 @@ export async function launcherGraph(
   // The instance, its control state and raw history are private to this request.
   const run = applyObservedProgress(task, progress)
   const { state, document } = run
-  const taken = takenEdges(document, state)
-  for (const edge of reviewEdges(document, progress.loop)) taken.add(edge)
   const evidence = ring && {
     recorded: new Set(progress.records.map((step) => step.id)),
-    inferred: new Set(artifactEvidence(fact, task.files).map((step) => step.id)),
+    inferred: new Set(artifactEvidence(fact, task.files, progress.roles).map((step) => step.id)),
   }
   const timeline =
-    evidence && (await ringVisits(task, progress.recent, history.observations, evidence.recorded))
-  if (timeline) filterTiedEdges(document.edges, taken, timeline.visits)
+    progress.receiptTimeline ??
+    (evidence && (await ringVisits(task, progress.recent, history.observations, evidence.recorded)))
+  const taken = observedEdges(document, state, progress.loop, timeline?.conflicts)
   const steps = progress.steps.map((step) => ({
     id: step.id,
-    title: displayStepTitle(step),
+    title: displayStepTitle(step, progress.roles),
     status: state.nodes[step.id]?.status ?? 'pending',
     ...(evidence && {
       recorded: evidence.recorded.has(step.id),
@@ -95,23 +96,58 @@ export async function launcherGraph(
     }),
   }))
   const byId = new Map(steps.map((step) => [step.id, step]))
-  const edges = document.edges.flatMap(({ id, source, target, data }) =>
-    byId.has(source) && byId.has(target)
-      ? [{ from: source, to: target, taken: taken.has(id), ...(ring && { when: data?.when }) }]
-      : [],
+  const links = document.edges.filter(({ source, target }) => byId.has(source) && byId.has(target))
+  const edges = links.map(({ id, source, target, data }) => ({
+    from: source,
+    to: target,
+    taken: taken.has(id),
+    ...(ring && { when: data?.when }),
+  }))
+  const diagram =
+    !ring &&
+    options.diagram &&
+    launcherDiagram(
+      {
+        nodes: document.nodes.filter((node) => isStep(node) && byId.has(node.id)),
+        edges: links,
+        viewport: document.viewport,
+      },
+      taken,
+    )
+  // Preserve the original occurrence time through filtering and the bounded
+  // trail. A review may appear several times with the same step ID.
+  // The receipt reader may replace the incoming data with a filtered,
+  // time-ordered copy. Use the identity retained by the timeline.
+  const aggregate = history.observations.find(
+    (row) => row.key === row.host + '_managed:' + generation,
+  )?.data
+  // The full timeline also includes signals hidden from the short trail
+  // (e.g. a skill call). A simultaneous signal can still break the trail.
+  const conflictAt = progress.receiptTimeline?.conflicts?.latest
+  const recent = recentEvents(progress.recent, progress.roles.review, state.log, aggregate).flatMap(
+    ({ id, at, host, managed, review }) => {
+      if (conflictAt !== undefined && at <= conflictAt) return []
+      const step = byId.get(id)
+      return step ? [{ step: { ...step, host, managed, review }, at }] : []
+    },
   )
-  const recent = recentEvents(progress.recent).flatMap((id) => byId.get(id) ?? [])
   // A timestamp shared by independent calls cannot identify the live card.
-  const last = timeline?.visits.at(-1)
-  const ambiguous = last?.tied && last.at === progress.latest?.at
+  const ambiguous = timeline && tiedLatest(timeline.visits, progress.latest?.at)
   const canvas = ring && ringCanvas(task, run, taken, !observed, ring.live && !ambiguous)
   if (!(await currentDirectory(task))) throw new Error('任务来源已失效')
   return {
     steps,
     edges,
-    recent,
-    ...timeline,
+    recent: recent.map(({ step }) => step),
+    recentAt: recent.map(({ at }) => at),
+    ...(ring && timeline && { visits: timeline.visits, owners: timeline.owners }),
     ...(canvas && { canvas }),
+    ...(diagram && {
+      diagram: {
+        ...diagram,
+        rounds: Object.fromEntries(steps.map(({ id }) => [id, state.nodes[id]?.round ?? 0])),
+      },
+    }),
     current: ambiguous ? undefined : steps.find((step) => step.status === 'running')?.id,
     host: progress.host,
     updated: progress.latest?.at,

@@ -6,12 +6,45 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/52mzd/dsh-workflow-lite/native/internal/hostkit"
 )
+
+func TestReceiptInstallVersion(t *testing.T) {
+	local, online := hostkit.ReceiptVersion(), hostkit.Version()
+	const install = "/specrune/host?host=pi&verb=install&skills=global"
+	for path, version := range map[string]string{
+		install + "&source=local":         local,
+		install + "&dir=project&pscope=1": local,
+		install + "&source=online":        online,
+	} {
+		u, err := Parse("POST", path+"&version="+version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, text := Confirmation(u); !strings.Contains(text, version) {
+			t.Fatalf("unversioned confirmation %s", text)
+		}
+	}
+	for _, path := range []string{
+		install + "&version=",
+		install + "&version=wrong",
+		install + "&source=online&version=" + local,
+		install + "&version=" + local + "&version=" + online,
+		"/specrune/host?host=codex&verb=install&skills=global&version=" + local,
+		"/specrune/host?host=opencode&verb=uninstall&skills=none&version=" + local,
+	} {
+		if _, err := Parse("POST", path); err == nil {
+			t.Errorf("invalid version accepted %s", path)
+		}
+	}
+}
 
 func TestParse(t *testing.T) {
 	for _, path := range []string{
 		"/specrune/tasks?repo=demo", "/specrune/projects",
 		"/specrune/hosts?codex=1", "/specrune/hosts?dir=demo&pscope=1&codex=1",
+		"/specrune/hosts?host=codex", "/specrune/hosts?host=pi&dir=demo&pscope=1",
 		"/specrune/project/register?dir=C%3A%5Cmy%20project",
 		"/specrune/spec?repo=%2Fwork&path=.specrune%2Fspec%2Findex.md",
 	} {
@@ -21,6 +54,9 @@ func TestParse(t *testing.T) {
 	}
 	for _, path := range []string{
 		"//other", "http://localhost/specrune/projects", "https://invalid", "/specrune/../private",
+		"/specrune/host?host=claude&verb=install&skills=global&source=online",
+		"/specrune/host?host=claude&verb=uninstall&dir=folder&pscope=1",
+		"/specrune/skills?host=claude&verb=install&scope=global",
 		"/specrune/%2e%2e/other", "/specrune/tasks%2Fextra", "/specrune/tasks\n",
 		"/specrune/worktrees\\delete", "/specrune/ui-state#ignored",
 		"/specrune/project/inspect?dir=a&%64ir=b", "/specrune/host?dry=1&dry=0",
@@ -34,22 +70,31 @@ func TestParse(t *testing.T) {
 	if _, err := Parse("DELETE", "/specrune/projects"); err == nil {
 		t.Error("accepted DELETE")
 	}
+	for _, query := range []string{
+		"host=", "host=dsh", "host=claude", "host=codex&codex=local", "host=pi&host=opencode",
+		"host=pi&source=online", "host=opencode&dir=demo", "host=opencode&pscope=1",
+		"host=opencode&dir=&pscope=1", "host=codex&dir=&pscope=0", "host=pi&extra=1",
+	} {
+		if _, err := Parse("GET", "/specrune/hosts?"+query); err == nil {
+			t.Errorf("accepted ambiguous host query %q", query)
+		}
+	}
 }
 
 func TestConfirmation(t *testing.T) {
 	for path, want := range map[string]string{
-		"ui-state":                                          "",
-		"host?host=pi&verb=install&dry=1":                   "",
-		"host?host=pi&verb=install":                         "安装全局",
-		"host?host=codex&verb=uninstall&dir=here":           "卸载项目",
-		"host?host=pi&verb=uninstall&force=1":               "强制删除",
-		"host?host=claude&verb=install&pscope=1&dir=folder": "folder",
-		"worktrees/delete?path=tree%201":                    "tree 1",
-		"worktrees/merge?repo=here&path=there":              "there",
-		"worktrees/checkout?repo=here&branch=bugfix":        "bugfix",
-		"project/import?dir=folder&step=preview":            "",
-		"project/import?dir=folder&step=commit":             "folder",
-		"project/update?repo=folder":                        "folder",
+		"ui-state":                                            "",
+		"host?host=pi&verb=install&dry=1":                     "",
+		"host?host=pi&verb=install":                           "安装全局",
+		"host?host=codex&verb=uninstall&dir=here":             "卸载项目",
+		"host?host=pi&verb=uninstall&force=1":                 "强制删除",
+		"host?host=opencode&verb=install&pscope=1&dir=folder": "folder",
+		"worktrees/delete?path=tree%201":                      "tree 1",
+		"worktrees/merge?repo=here&path=there":                "there",
+		"worktrees/checkout?repo=here&branch=bugfix":          "bugfix",
+		"project/import?dir=folder&step=preview":              "",
+		"project/import?dir=folder&step=commit":               "folder",
+		"project/update?repo=folder":                          "folder",
 	} {
 		u, err := Parse("POST", "/specrune/"+path)
 		if err != nil {
@@ -73,11 +118,13 @@ func TestInstallRoutes(t *testing.T) {
 		want   []string
 	}{
 		{skills, true, []string{"安装全局共享技能", "codex", "当前用户", "不改动宿主配置"}},
-		{project + "&skills=global", true, []string{"安装项目", "Other", "全局共享技能", "~/.agents/skills"}},
+		{project + "&skills=global", true, []string{"安装项目", "Other", "全局共享技能", "~/.agents/skills", "应用内置"}},
 		{global + "&skills=global", true, []string{"安装全局", filepath.Join("~", ".codex", "hooks.json"), filepath.Join("~", ".codex", "agents"), "全局共享技能", "旧版插件市场", "Codex /hooks", "信任状态", "重复执行"}},
-		{"host?host=codex&verb=uninstall&skills=none&force=1", true, []string{"卸载全局", "hooks.json", "强制删除", "保留项目和全局技能"}},
-		{"host?host=claude&verb=install&skills=global", true, []string{"安装全局", "~/.claude/skills"}},
-		{"host?host=claude&verb=install&dir=Other&pscope=1", true, []string{"安装项目", "Other", "~/.agents/skills", "~/.claude/skills"}},
+		{"host?host=codex&verb=uninstall&skills=none&force=1", true, []string{"卸载全局", "hooks.json", "强制删除", "保留项目和全局技能", "specrune-goal", "specrune-desktop-marketplace"}},
+		{"host?host=opencode&verb=install&skills=global", true, []string{"安装全局", "~/.agents/skills"}},
+		{global + "&skills=global&source=online", true, []string{"安装全局", "npm 官方源", "校验 codex"}},
+		{global + "&skills=global&source=local", true, []string{"安装全局", "应用内置的 codex"}},
+		{"host?host=opencode&verb=install&dir=Other&pscope=1", true, []string{"安装项目", "Other", "~/.agents/skills"}},
 		{"host?host=opencode&verb=install&force=0", true, []string{"安装全局", "全局共享技能"}},
 		{"host?host=pi&verb=uninstall&skills=none&pscope=1&dir=Other&force=1", false, []string{"卸载项目", "强制删除", "保留项目和全局技能"}},
 		{"host?host=pi&verb=uninstall", true, []string{"卸载全局", "保留项目和全局技能"}},
@@ -132,6 +179,10 @@ func TestRejectInvalidInstallRoutes(t *testing.T) {
 	const skills = "skills?host=codex&scope=global&verb=install"
 	const host = "host?host=pi&verb=install"
 	for _, path := range []string{
+		skills + "&source=online", "hosts?source=online", "task?source=online",
+		host + "&source=online", host + "&skills=global&source=", host + "&skills=global&source=https://example.test",
+		host + "&skills=global&source=online&source=local", host + "&skills=global&dir=Other&pscope=1&source=local",
+		"host?host=codex&verb=uninstall&skills=none&source=online",
 		skills + "&dir=Other", skills + "&force=1", skills + "&dry=1&%64ry=0", skills + "&dry=0",
 		skills + "&scope=project", skills + "&skills=project", skills + "&host=pi",
 		"skills?host=dsh&scope=global&verb=install", "skills?host=pi&scope=project&verb=install",

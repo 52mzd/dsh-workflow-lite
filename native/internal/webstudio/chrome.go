@@ -38,7 +38,7 @@ func (w *Window) send(action, value string) {
 }
 
 func (w *Window) action(name string) func() {
-	return func() { w.send(name, "") }
+	return w.workspaceAction(func() { w.send(name, "") })
 }
 
 // Keep the platform WebView mounted across page, sidebar and toolbar changes.
@@ -59,8 +59,9 @@ func (w *Window) shell(cx *core.Scope, view core.WebView) core.Node {
 	width := core.NewSignal(cx, core.Points(222))
 	sidebarWidth := func() core.Points { return min(width.Get(), max(198, cx.Env().Window().Width-680)) }
 	dialog, showSearch := w.searchDialog(cx)
+	showSearch = w.workspaceAction(showSearch)
 	w.showSearch = showSearch
-	w.menus(cx, showSearch, func() { setOpen(!open.Get()) })
+	w.menus(cx, showSearch, w.workspaceAction(func() { setOpen(!open.Get()) }))
 	colors := ui.ColorsOf(cx)
 	title := ui.Textf(func() string { return w.chrome.Get().Title }, 15, ui.Semibold, colors.Text)
 	title.MaxLines = 1
@@ -89,7 +90,12 @@ func (w *Window) shell(cx *core.Scope, view core.WebView) core.Node {
 		)},
 		Header: []core.Node{heading}, Actions: []core.Node{titleBarDrag(cx), core.Dynamic(w.toolbar)},
 	}
-	return core.Box("w-full h-full", studioShell(cx, shell, view, ring.Get), dialog)
+	root := core.Box("w-full h-full", studioShell(cx, shell, view, ring.Get), dialog)
+	// A native modal blocks clicks, but screen readers can still traverse
+	// its siblings unless we hide them from the accessibility tree.
+	w.splashOpen = core.NewSignal(cx, false)
+	root.AccessibilityElementsHidden = w.splashOpen.Get
+	return root
 }
 
 func supportsSidebarGlass(cx *core.Scope) bool {
@@ -173,7 +179,7 @@ func (w *Window) projectButton(cx *core.Scope) core.Node {
 	}, 12, ui.Regular, palette.Muted)
 	name.MaxLines = 1
 	body := core.Box("flex-row items-center gap-2 min-w-0 flex-1", mark,
-		core.Box("flex-1 min-w-0 gap-[2px]", ui.Text("Workflow Lite", 14, ui.Semibold, palette.Text), name),
+		core.Box("flex-1 min-w-0 gap-[2px]", ui.Text(appName, 14, ui.Semibold, palette.Text), name),
 		ui.Icon(lucide.ChevronsUpDown, 14, palette.Muted))
 	return core.Box("px-[10px] pb-[10px]", base.Button{
 		Label: "切换项目", TestID: "project-switcher", Children: []core.Node{body},
@@ -292,7 +298,7 @@ func (w *Window) clientPicker(cx *core.Scope, s chromeState) core.Node {
 func (w *Window) menus(cx *core.Scope, search, toggle func()) {
 	type item = desktop.MenuItem
 	desktop.SetApplicationMenu(cx, []item{
-		{Label: "Workflow Lite Go", Items: []item{{Role: desktop.MenuAbout}, {Label: "设置…", Shortcut: "mod+,", OnSelect: w.action("settings")}, {Separator: true}, {Role: desktop.MenuHide}, {Role: desktop.MenuHideOthers}, {Role: desktop.MenuShowAll}, {Separator: true}, {Role: desktop.MenuQuit}}},
+		{Label: appName, Items: []item{{Role: desktop.MenuAbout}, {Label: "设置…", Shortcut: "mod+,", OnSelect: w.action("settings")}, {Separator: true}, {Role: desktop.MenuHide}, {Role: desktop.MenuHideOthers}, {Role: desktop.MenuShowAll}, {Separator: true}, {Role: desktop.MenuQuit}}},
 		{Label: "文件", Items: []item{{Label: "新建工作流…", Shortcut: "mod+n", OnSelect: w.action("new")}, {Label: "打开工作区…", Shortcut: "mod+o", OnSelect: w.action("choose")}, {Label: "宿主安装…", OnSelect: w.action("hosting")}, {Label: "工作流指南", OnSelect: w.action("guide")}, {Label: "项目列表", Shortcut: "mod+shift+o", OnSelect: w.action("projects")}, {Label: "添加项目…", Shortcut: "mod+shift+n", OnSelect: w.action("add-project")}, {Separator: true}, {Role: desktop.MenuClose}}},
 		{Label: "编辑", Items: []item{{Role: desktop.MenuUndo}, {Role: desktop.MenuRedo}, {Separator: true}, {Role: desktop.MenuCut}, {Role: desktop.MenuCopy}, {Role: desktop.MenuPaste}, {Role: desktop.MenuSelectAll}}},
 		{Label: "显示", Items: []item{{Label: "快速打开…", Shortcut: "mod+k", OnSelect: search}, {Separator: true}, {Label: "工作台", Shortcut: "mod+0", OnSelect: w.action("home")}, {Label: "工作流", Shortcut: "mod+1", OnSelect: w.action("studio")}, {Label: "SpecRune 任务", Shortcut: "mod+2", OnSelect: w.action("tasks")}, {Label: "运行记录", Shortcut: "mod+3", OnSelect: w.action("runs")}, {Label: "多端接力", Shortcut: "mod+4", OnSelect: w.action("relay")}, {Label: "客户端会话", Shortcut: "mod+5", OnSelect: w.action("sessions")}, {Label: "项目管理", Shortcut: "mod+6", OnSelect: w.action("projects")}, {Separator: true}, {Label: "显示或隐藏侧栏", Shortcut: "mod+alt+s", OnSelect: toggle}}},

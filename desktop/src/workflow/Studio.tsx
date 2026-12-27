@@ -57,6 +57,7 @@ export default function Studio(props: Props) {
       actions,
       onLocation,
       onUserNavigation,
+      followSource: props.followSource,
       startDrag: drag.startDrag,
       displayScope: props.linkedTask ?? '',
       templateFile(node, item, outputRoot) {
@@ -81,7 +82,16 @@ export default function Studio(props: Props) {
         },
       },
     }),
-    [root, recent, drag, actions, onLocation, onUserNavigation, props.linkedTask],
+    [
+      root,
+      recent,
+      drag,
+      actions,
+      onLocation,
+      onUserNavigation,
+      props.linkedTask,
+      props.followSource,
+    ],
   )
   return (
     <div

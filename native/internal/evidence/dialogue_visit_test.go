@@ -16,7 +16,7 @@ func TestReadVisitDSHTaskSwitch(t *testing.T) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	home := t.TempDir()
 	t.Setenv("DSH_HOME", home)
-	file := filepath.Join(home, "sessions", projectKey(root), "session-q", "session.v4.jsonl.zstd")
+	file := filepath.Join(home, "sessions", DSHProjectKey(root), "session-q", "session.v4.jsonl.zstd")
 	enc, err := zstd.NewWriter(nil)
 	if err != nil {
 		t.Fatal(err)

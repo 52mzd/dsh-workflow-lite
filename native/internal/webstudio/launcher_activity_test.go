@@ -73,6 +73,33 @@ func TestActiveTargetsResolveSpecRuneFromSubdirectories(t *testing.T) {
 	}
 }
 
+func TestActiveTargetsFollowMostRecentSpecRuneCall(t *testing.T) {
+	root := t.TempDir()
+	chats := []evidence.Activity{
+		{Host: "codex", Cwd: root, Session: "older", SpecRune: "查询任务", SpecRuneAt: 10, Updated: 50},
+		{Host: "dsh", Cwd: root, Session: "session-live", SpecRune: "读取上下文", SpecRuneAt: 20, Updated: 30},
+		{Host: "codex", Cwd: root, Session: "plain", Updated: 60},
+	}
+	collect := func() launcherTarget {
+		t.Helper()
+		rows := activeTargets(launcherRegistry{}, chats)
+		if len(rows) != 1 || rows[0].host != "both" {
+			t.Fatal(rows)
+		}
+		return rows[0]
+	}
+	before := collect()
+	slices.Reverse(chats)
+	if before.activity != "读取上下文" || !before.same(collect()) {
+		t.Fatal("display changed with unrelated events or scan order")
+	}
+	chats[0].SpecRune, chats[0].SpecRuneAt = "创建任务", 55
+	after := collect()
+	if before.same(after) || !before.sameSource(after) || after.activity != "创建任务" {
+		t.Fatal("operation should update the row without restarting its reader")
+	}
+}
+
 func TestMonitorAutomaticDiscoveryDoesNotGrantAccess(t *testing.T) {
 	screen := clientHarness(t)
 	w := screen.window

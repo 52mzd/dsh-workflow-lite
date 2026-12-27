@@ -3,155 +3,346 @@
 package launcher
 
 import (
+	"time"
+
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
-	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// The instrument and its two satellites have independent glass surfaces.
-// Nothing paints the window root: empty space belongs to the desktop.
-type desktopLayout struct {
-	x, y, diameter, wing, offset, available core.Points
-}
+const (
+	moonFrame core.Points = 64
+	replay                = "replay"
+	preview               = "peek"
+)
 
-func arrangeDesktop(size core.Size) desktopLayout {
-	w, h := size.Width, size.Height
-	wing := min(426, max(346, w*.256))
-	d := min(740, h-224, h*.68, w-2*wing-96)
-	offset := min((w-wing)/2-22, d*.75+wing*.68)
-	return desktopLayout{x: w / 2, y: h / 2, diameter: d, wing: wing, offset: offset, available: h - 84}
-}
-
-func (h hud) fullDesktop(size core.Size) core.Node {
-	l := arrangeDesktop(size)
-	stage := func(id string, child core.Node, x, y, width, height, dx, dy core.Points) core.Node {
-		v := h.menu.stage(id, child, .06, float64(dx), float64(dy), .963)
-		v.Style = core.Style{Position: core.Absolute, Left: core.Pt(x - width/2), Top: core.Pt(y - height/2), Width: core.Pt(width), Height: core.Pt(height)}
-		return v
+// MonitorSize keeps the native hit window tight around the folded dial.
+func MonitorSize(page string, skin Skin) (core.Points, core.Points) {
+	if page == "compact" && skin == SkinDesktop {
+		return moonFrame, moonFrame
 	}
-	headerW := min(484, l.diameter+18)
-	spacing := (l.diameter / 2) + min(84, (size.Height-l.diameter)/4)
-	return core.View{TestID: "launcher-desktop", Class: "w-full h-full", Children: []core.Node{
-		h.bridges(l),
-		stage("dial", h.instrument(l.diameter), l.x, l.y, l.diameter, l.diameter, 0, 0),
-		stage("identity", h.desktopHeader(), l.x, l.y-spacing, headerW, 64, 0, 14),
-		stage("controls", h.desktopControls(), l.x, l.y+spacing, 354, 56, 0, -14),
-		stage("projects", h.projectStation(l), l.x-l.offset, l.y, l.wing, l.available, 18, 0),
-		stage("workflow", h.workflowStation(l), l.x+l.offset, l.y, l.wing, l.available, -18, 0),
-	}}
+	return Size(page)
 }
 
-func (h hud) bridges(l desktopLayout) core.Node {
-	gap := l.offset - (l.diameter+l.wing)/2
-	return core.Canvas{Class: "absolute left-0 right-0", Style: core.Style{PointerEvents: core.PointerEventsNone, Top: core.Pt(l.y - 32), Height: core.Pt(64)}, Draw: func(d *core.Drawing, _ core.Size) {
-		for _, sign := range []float32{-1, 1} {
-			x0 := float32(l.x) + sign*float32(l.diameter*.495)
-			x1 := x0 + sign*float32(gap)
-			delta := min(21, float32(gap)*.28)
-			d.SetStrokeColor(h.tint.Faded(.68)).SetLineWidth(1).BeginPath().MoveTo(x0, 32).LineTo(x1-sign*delta*2, 32).LineTo(x1-sign*delta, 32-sign*delta).LineTo(x1, 32-sign*delta).Stroke()
-			d.SetFillColor(h.tint).BeginPath().Ellipse(x0, 32, 2.5, 2.5).Fill()
-			d.SetFillColor(h.tint).BeginPath().Ellipse(x1, 32-sign*delta, 2.5, 2.5).Fill()
-		}
-	}}
+type observatory struct {
+	projection *core.Signal[*orbitProjection]
+	hud
+	orbitFocus
+	motion      *orbitMotion
+	livePreview *core.Memo[bool]
+	onPanel     bool
+	nativeBlur  bool
 }
 
-func (h hud) desktopHeader() core.Node {
-	name := hudLabel("", 17, ui.Semibold, h.ink)
-	name.TestID = "launcher-name"
-	name.ContentFunc = func() string {
-		s := h.State()
-		if s.Notice != "" {
-			return s.Notice
-		}
-		if p := s.Current(); p.Root != "" {
-			return h.names.Get()[p.Root]
-		}
-		return "工作流监控"
-	}
-	bar := core.Box("flex-1 flex-row items-center pl-[9px] pr-[14px] gap-[12px]", h.legibility(32, .46, .58), h.arcMark(48),
-		core.Box("flex-1 min-w-0 gap-[3px]", hudLabel("弧光   /   WORKFLOW  LITE", 10, ui.Semibold, h.tint), name))
-	bar.Style = h.surface(32)
-	bar.OnFileDrop = h.Drop
-	bar.Children = append(bar.Children, core.Show{When: func() bool { return h.State().Waiting != "" }, Then: func(*core.Scope) core.Node {
-		label := hudLabel("", 12, ui.Semibold, h.tint)
-		label.ContentFunc = func() string { return h.State().Waiting }
-		b := h.button("waiting", "查看待处理请求", h.command("waiting"), glyph(lucide.Bell, 15, h.tint), label)
-		b.Class = "h-[44px] px-[8px] rounded-full"
-		return b
-	}})
-	close := h.button("compact", "收起桌面监控", h.command("compact"), glyph(lucide.ChevronsUp, 16, h.ink), hudLabel("收起", 12, ui.Semibold, h.ink))
-	close.Class = "h-[44px] px-[10px] rounded-full"
-	close.Style.Background = h.wash
-	bar.Children = append(bar.Children, close)
-	return bar
+func (o observatory) canPreviewVisit() bool {
+	return o.PreviewVisit != nil && o.livePreview.Get()
 }
 
-func (h hud) desktopControls() core.Node {
-	return core.Box("flex-1 flex-row items-center justify-center gap-[10px]",
-		h.orb("home", "打开工作台", lucide.Monitor, 48, false),
-		h.orb("list", "监控项目", lucide.Layers, 48, h.page == "list"),
-		h.orb("add", "添加项目", lucide.Plus, 56, false),
-		h.orb("graph", "展开工作流", lucide.Workflow, 48, h.page == "graph"),
-		h.orb("settings", "启动器设置", lucide.Settings2, 48, h.page == "settings"),
-		h.orb("hide", "隐藏桌面监控", lucide.EyeOff, 48, false))
-}
-
-func (h hud) projectStation(l desktopLayout) core.Node {
-	slot := core.Box("w-full", h.panel())
-	slot.StyleFunc = func() core.Style {
-		s := h.State()
-		height := core.Points(220)
-		if n := len(s.Projects); n > 0 {
-			height += core.Points(min(6, n-1)) * 68
-			if canPreview(s.Current()) {
-				height += 82
-			}
+func (h hud) observatory(cx *core.Scope) core.Node {
+	o := observatory{hud: h}
+	expanded := core.NewMemo(cx, func() bool { return h.menu.shown.Get() != "compact" })
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		if size := cx.Env().Window(); expanded.Get() && fitsDesktop(size) {
+			return o.stage(cx, size)
 		}
-		if h.page == "settings" {
-			height = 424
-		}
-		return core.Style{Height: core.Pt(min(l.available, height))}
-	}
-	return core.Box("flex-1 justify-center", slot)
-}
-
-func (h hud) workflowStation(l desktopLayout) core.Node {
-	closeUp := h.page == "graph"
-	// Fit a whole number of cards, including the current step. Preserve the
-	// same scrollable graph when the user asks for a taller preview.
-	maxRows := min(previewLimit, int((l.available-112)/core.Points(stepPitch)))
-	rows := min(maxRows-1, max(3, int((l.diameter-66)/core.Points(stepPitch))))
-	body := workflowView(func() Project { return h.State().Current() }, func(p Project) core.Node {
-		header := core.Box("h-[54px] flex-row items-center pl-[20px] pr-[8px] gap-[10px]",
-			glyph(lucide.Workflow, 18, h.tint), hudLabel("实时工作流", 16, ui.Semibold, h.ink), core.Box("flex-1"))
-		frame := core.View{Class: "w-full overflow-hidden", Style: h.surface(26), OnFileDrop: h.Drop, Children: []core.Node{h.legibility(26, .37, .48)}}
-		if !canPreview(p) {
-			frame.Style.Height = core.Pt(192)
-			content := h.empty(p)
-			if p.Root == "" {
-				content = core.Box("flex-1 items-center justify-center gap-[8px] pb-[20px]", glyph(lucide.Workflow, 30, h.tint),
-					hudLabel("等待工作流", 14, ui.Semibold, h.ink), hudLabel("会话进入 SpecRune 任务后自动绘制步骤", 12, ui.Medium, h.muted))
-			}
-			frame.Children = append(frame.Children, header, content)
-			return frame
-		}
-		visible := min(rows, len(p.Steps))
-		if closeUp {
-			visible = min(maxRows, len(p.Steps))
-		}
-		if len(p.Steps) > rows || closeUp {
-			command, title, icon := "graph", "展开工作流", lucide.Maximize2
-			if closeUp {
-				command, title, icon = "list", "恢复工作流大小", lucide.Minimize2
-			}
-			toggle := h.button("zoom", title, h.command(command), glyph(icon, 16, h.tint))
-			toggle.Class = "w-[44px] h-[44px] rounded-full"
-			header.Children = append(header.Children, toggle)
-		}
-		height := core.Points(visible)*core.Points(stepPitch) + 8
-		frame.Style.Height = core.Pt(height + 104)
-		frame.Children = append(frame.Children, header, core.Box("flex-1 items-center gap-[10px]", core.Box("h-[22px] w-full justify-center items-center px-[20px]", hudLabel(previewCaption(p), 13, ui.Medium, h.muted)), h.graph(p, l.wing-28, height)))
-		return frame
+		return o.moon(cx)
 	})
-	return core.Box("flex-1 justify-center", body)
+}
+
+func (o observatory) moon(cx *core.Scope) core.Node {
+	b := o.button("toggle", "", o.command(preview), core.Box("w-[60px] h-[60px]", lunarDial(cx)))
+	b.Class = "w-[64px] h-[64px] rounded-full"
+	b.Style.Hover = nil
+	b.OnFileDrop = o.Drop
+	b.LabelFunc = func() string {
+		name, detail := o.summary(o.State())
+		return name + "，" + detail + "，移入预览或按住拖动"
+	}
+	o.hover.bindMoon(&b)
+	if o.placement.canDrag() {
+		o.placement.bindDrag(&b)
+		start := b.OnPressDown
+		b.OnPressDown = func(e core.PressEvent) { o.hover.cancel(); start(e) }
+	}
+	b.Children = append(b.Children, core.Show{When: func() bool {
+		s := o.State()
+		if s.Waiting != "" {
+			return true
+		}
+		for _, p := range s.Projects {
+			if p.Status == "waiting" {
+				return true
+			}
+		}
+		return false
+	}, Then: func(*core.Scope) core.Node {
+		return core.View{Class: "absolute top-[2px] right-[2px] w-[13px] h-[13px] rounded-full", Style: core.Style{Background: o.danger, BorderWidth: 1, BorderColor: o.ink, PointerEvents: core.PointerEventsNone}}
+	}})
+	v := core.Box("w-full h-full items-center justify-center", b)
+	v.TestID = "launcher"
+	return v
+}
+
+type orbitFrame struct{ x, y, d core.Points }
+
+func (f orbitFrame) between(to orbitFrame, t float64) orbitFrame {
+	a := core.Points(t)
+	return orbitFrame{f.x + (to.x-f.x)*a, f.y + (to.y-f.y)*a, f.d + (to.d-f.d)*a}
+}
+
+func (o observatory) origin(size core.Size) orbitFrame {
+	a := initialAnchor()
+	if o.placement != nil {
+		a = o.placement.anchor
+	}
+	return a.moonOrigin(size)
+}
+
+func (a anchor) moonOrigin(size core.Size) orbitFrame {
+	f := a.frameIn(core.Bounds{Size: size}, core.Size{Width: moonFrame, Height: moonFrame})
+	return orbitFrame{f.X + moonFrame/2, f.Y + moonFrame/2, 60}
+}
+
+// Reserve room for camera controls when the moon is docked at the top.
+const orbitToolInset core.Points = 60
+
+func previewFrame(size core.Size, origin orbitFrame) orbitFrame {
+	d := min(328, size.Height*.6, size.Width*.37)
+	dx, dy := d/2+2, d/2+orbitToolInset
+	return orbitFrame{min(size.Width-dx, max(dx, origin.x)), min(size.Height-dy, max(dy, origin.y)), d}
+}
+
+func orbitAt(mode string, size core.Size, origin orbitFrame) orbitFrame {
+	if mode == preview {
+		return previewFrame(size, origin)
+	}
+	// Centre both the directory and the task reader on one fixed scene.
+	w, h := size.Width, size.Height
+	side := replayMargin(w) + min(328, max(218, w*.181)) + 44
+	return orbitFrame{w / 2, h / 2, min(w-2*side, h-116, 1210)}
+}
+
+// Overlay stacks only position their contents. The desktop must still
+// deliver hover, drag and clicks to the actual orbit underneath.
+func instrumentLayer(children ...core.Node) core.View {
+	return core.View{Class: "absolute inset-0", PointerEvents: core.PointerEventsBoxNone, Children: children}
+}
+
+func place(child core.Node, x, y, w, h core.Points) core.View {
+	return core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Position: core.Absolute, Left: core.Pt(x), Top: core.Pt(y), Width: core.Pt(w), Height: core.Pt(h)}, Children: []core.Node{child}}
+}
+
+// Keep one timeline for the ring's centre and diameter. Changes to the
+// selected visit, dialogue contents or monitor feed don't reset the camera.
+func (o observatory) stage(cx *core.Scope, size core.Size) core.Node {
+	origin := o.origin(size)
+	// Only the native text panels subscribe. Changing this setting must
+	// leave the mounted renderer, camera and window placement alone.
+	o.livePreview = core.NewMemo(cx, func() bool { return o.State().LivePreviewEnabled() })
+	view := core.NewMemo(cx, func() string {
+		if o.menu.shown.Get() == preview {
+			return preview
+		}
+		return replay
+	})
+	// The directory and an unbound conversation need project labels.
+	// Changing the engraving must not reframe or remount the replay ring.
+	subject := core.NewMemo(cx, func() string {
+		if view.Get() == preview {
+			return preview
+		}
+		s := o.State()
+		if o.menu.shown.Get() == "directory" || len(s.Projects) != 0 && !hasStepSectors(s.Current()) {
+			return projectScene
+		}
+		return replay
+	})
+	o.orbitFocus = newOrbitFocus(cx, o.State)
+	o.motion = &orbitMotion{
+		cx: cx, size: size, mode: view, origin: core.NewSignal(cx, origin),
+		pose:   core.NewSignal(cx, orbitAt(view.GetUntracked(), size, origin)),
+		moving: core.NewSignal(cx, false),
+	}
+	m := o.motion
+	cx.Effect(func() {
+		view.Get()
+		m.zoom = orbitZoom{}
+		o.choosePeek("")
+		o.rimFocus.Set("")
+	})
+	cx.Effect(func() {
+		view.Get()
+		o.menu.shown.Get()
+		m.cancelTap()
+	})
+	cx.Effect(func() {
+		if m.moving.Get() {
+			// Escape during a drag restores the previous position. The
+			// ordinary window-level Escape binding resumes after release.
+			cx.OnKey("escape", func() { m.moving.Set(false) })
+		}
+	})
+	cx.Effect(func() {
+		id := view.Get()
+		if id == preview && m.moving.Get() {
+			return
+		}
+		next := orbitAt(id, size, m.origin.Get())
+		start := m.pose.GetUntracked()
+		if cx.Env().ReduceMotion() || next == start {
+			m.pose.Set(next)
+			return
+		}
+		cx.Animate(390*time.Millisecond, core.EaseInOut, func(t float64) { m.pose.Set(start.between(next, t)) })
+	})
+	o.page = "list"
+	o.projection = core.NewSignal[*orbitProjection](cx, nil)
+	frameNow := o.currentOrbit
+	failed := core.NewSignal(cx, false)
+	var scene core.Node
+	if o.Orbit != nil {
+		scene = o.orbitLayer(cx, subject.Get, frameNow, size, failed)
+	}
+	if scene == nil {
+		o.menu.previewReady.Set(true)
+	}
+	root := core.View{TestID: "launcher-desktop", Class: "w-full h-full", PointerEvents: core.PointerEventsBoxNone}
+	if scene != nil {
+		root.Children = append(root.Children, core.Show{When: func() bool { return !failed.Get() }, Then: func(*core.Scope) core.Node { return scene }})
+	}
+	root.Children = append(root.Children, core.Dynamic(func(cx *core.Scope) core.Node {
+		id := view.Get()
+		frame := orbitAt(id, size, origin)
+		body := instrumentLayer()
+		if scene == nil || failed.Get() {
+			var pointer func(bool)
+			enter := o.enter
+			if id == preview {
+				pointer, enter = o.hover.target(cx), o.choosePeek
+			}
+			sky := o.nativeOrbit(frame.d, id == replay, func() bool { return subject.Get() != replay }, enter, pointer)
+			body.Children = append(body.Children, o.movingOrbit(sky, frame, frameNow))
+		}
+		transition := intro(cx, 270*time.Millisecond)
+		var layer core.Node
+		if id == preview {
+			// Reflow the columns once at release, never while crossing the
+			// midline. The retained dial and its hit regions keep the drag.
+			layer = core.Dynamic(func(cx *core.Scope) core.Node {
+				if m.moving.Get() {
+					return nil
+				}
+				at := m.origin.Get()
+				return o.panelInk(cx).peek(cx, size, previewFrame(size, at))
+			})
+		} else {
+			layer = o.workspace(cx, size, frame)
+		}
+		body.Children = append(body.Children, o.revealControls(layer, transition))
+		return body
+	}))
+	root.Children = append(root.Children, o.lunarHandoff(frameNow))
+	return root
+}
+
+// Opacity alone does not disable NSGo hit testing. Keep tools and project
+// tags out of the tree while the moon is waiting for a usable first frame.
+func (o observatory) revealControls(layer core.Node, intro func() float64) core.Node {
+	const start = .2
+	return core.Show{When: func() bool { return o.menu.progress.Get() > start }, Then: func(*core.Scope) core.Node {
+		controls := instrumentLayer(layer)
+		controls.StyleFunc = func() core.Style {
+			a := core.EaseInOut.At(min(1, max(0, (o.menu.progress.Get()-start)/.63)))
+			if intro != nil {
+				a *= intro()
+			}
+			return core.Style{Opacity: core.Alpha(float32(a)), Transform: core.Transform{TranslateY: core.Points(9 * (1 - a))}}
+		}
+		return controls
+	}}
+}
+
+// Keep the dial in place across the native window resize. It shares the
+// orbit's moving centre and fades through its core in both directions.
+func (o observatory) lunarHandoff(now func() orbitFrame) core.Node {
+	return core.Show{When: func() bool {
+		return o.menu.progress.Get() < .38
+	}, Then: func(cx *core.Scope) core.Node {
+		origin := o.motion.origin.Get()
+		content := lunarDial(cx)
+		lift := func() float64 { return 0 }
+		if core.Untracked(cx, o.State).Page == preview {
+			// A cold WebView can take longer than the entire zoom. Give
+			// immediate feedback and keep the visible moon interactive.
+			if !cx.Env().ReduceMotion() {
+				lift = intro(cx, 260*time.Millisecond)
+			}
+			b := o.button("lunar-hold", "展开预览", o.command(preview), content)
+			b.Class, b.Style.Hover = "flex-1 rounded-full", nil
+			o.hover.bindMoon(&b)
+			content = b
+		}
+		dial := place(content, origin.x-origin.d/2, origin.y-origin.d/2, origin.d, origin.d)
+		dial.StyleFunc = func() core.Style {
+			f := now()
+			opacity := 1 - core.EaseInOut.At(min(1, o.menu.progress.Get()/.38))
+			return core.Style{Opacity: core.Alpha(float32(opacity)), Transform: core.Transform{
+				TranslateX: f.x - origin.x, TranslateY: f.y - origin.y, Scale: float32(float64(f.d/origin.d) + .24*lift()*opacity),
+			}}
+		}
+		return dial
+	}, Else: func(*core.Scope) core.Node {
+		// A removed dial cannot deliver MouseLeave. Start the normal grace
+		// period only after handoff, unless the pointer already found a panel.
+		if o.hover.overMoon {
+			o.hover.leave(core.MouseEvent{})
+		}
+		return nil
+	}}
+}
+
+func (o observatory) movingOrbit(child core.Node, frame orbitFrame, frameNow func() orbitFrame) core.Node {
+	v := place(child, frame.x-frame.d/2, frame.y-frame.d/2, frame.d, frame.d)
+	v.TestID = "launcher-orbit-zoom"
+	v.StyleFunc = func() core.Style {
+		f := frameNow()
+		// A fully hidden WKWebView may suspend its first animation frame.
+		return core.Style{Opacity: core.Alpha(float32(max(.02, min(1, o.menu.progress.Get()*3)))), Transform: core.Transform{
+			TranslateX: f.x - frame.x, TranslateY: f.y - frame.y, Scale: float32(f.d / frame.d),
+		}}
+	}
+	return v
+}
+
+// Scoped to a view transition, never to a live project refresh.
+func intro(cx *core.Scope, duration time.Duration) func() float64 {
+	if cx.Env().ReduceMotion() {
+		return func() float64 { return 1 }
+	}
+	t := core.NewSignal(cx, 0.0)
+	cx.Animate(duration, core.EaseOut, t.Set)
+	return t.Get
+}
+
+func (o observatory) enter(root string) {
+	if root != "" {
+		o.Act("select", root)
+	}
+	o.Act("list", "")
+}
+
+func (o observatory) desktopGlass(radius core.Points, children ...core.Node) core.View {
+	if o.onPanel {
+		return core.View{Class: "flex-1 min-h-0 overflow-hidden", Style: o.materialStyle(radius), OnFileDrop: o.Drop, Children: children}
+	}
+	return core.View{Class: "flex-1 min-h-0 overflow-hidden", Style: o.surface(radius), OnFileDrop: o.Drop,
+		Children: append([]core.Node{o.legibility(radius, .38, .40)}, children...)}
+}
+
+func (o observatory) dock() core.Node {
+	return o.desktopGlass(22, core.Box("flex-1 flex-row items-center",
+		o.desktopIcon("home", "工作台", lucide.Monitor, "home"),
+		o.desktopIcon("add", "添加项目", lucide.Plus, "add"),
+		o.desktopIcon("settings", "监控设置", lucide.Settings2, "settings"),
+		o.desktopIcon("hide", "隐藏", lucide.EyeOff, "hide"),
+		o.desktopIcon("compact", "收起 · Esc", lucide.ChevronsRight, "compact")))
 }

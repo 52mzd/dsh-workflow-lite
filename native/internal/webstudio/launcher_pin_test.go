@@ -1,0 +1,219 @@
+//go:build windows || (darwin && !ios) || (linux && !android)
+
+package webstudio
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/launcher"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func startPreviewMonitor(t *testing.T, os core.OS, raw string) (*nsgotest.App, *Window) {
+	t.Helper()
+	env := desktopMonitorEnvironment()
+	env.OS = os
+	env.CanSetWindowLevel, env.WindowCapabilities.Level = true, true
+	storage := map[string]string{}
+	if raw != "" {
+		storage[launcherKey] = raw
+	}
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("DSH_HOME", t.TempDir())
+	w := &Window{ws: &workspace{}, host: &capture{}, data: t.TempDir()}
+	app := nsgotest.StartApp(t, func(app *core.Scope) {
+		app.SetMainView(func(cx *core.Scope) core.Node {
+			w.prepareLauncher(cx)
+			return core.Func(func(editor *core.Scope) core.Node {
+				w.cx = editor
+				editor.ProvideAccess(web.LocalAccess{})
+				w.startLauncher(paths{data: w.data})
+				return w.shell(editor, core.WebView{TestID: "editor", Ref: &w.view, Style: core.Style{FlexGrow: 1}})
+			})
+		})
+	}, nsgotest.Environment(env), nsgotest.Storage(storage), nsgotest.Size(1100, 780))
+	t.Cleanup(w.monitor.stop)
+	return app, w
+}
+
+func TestDesktopPreviewStartsFolded(t *testing.T) {
+	for _, tc := range []struct{ name, raw string }{
+		{"first use", ""},
+		{"upgrade", `{"skin":"arc-desktop","desktop":true}`},
+		{"invalid", `{"skin":"arc-desktop","desktop":true,"previewPinned":"true"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, w := startPreviewMonitor(t, core.OSMacOS, tc.raw)
+			l, widget := w.monitor, app.Surface("id:launcher")
+			if tc.raw == "" {
+				w.launcherAction("skin", string(launcher.SkinDesktop))
+				app.Settle()
+			}
+			checkMoon := func() {
+				t.Helper()
+				s := l.state.GetUntracked()
+				if !l.window.Visible() || s.Skin != launcher.SkinDesktop || s.Page != "compact" ||
+					s.Desktop != (tc.raw != "") || !widget.Exists("id:launcher-lunar-dial") {
+					t.Fatalf("expected the folded moon on the selected layer: %+v", s)
+				}
+			}
+			checkMoon()
+			widget.Press("id:launcher-toggle")
+			widget.Resize(1440, 900)
+			widget.Hover("id:launcher-pin")
+			if widget.Find("id:launcher-pin").Props.Label != "固定预览" {
+				t.Error("clicking the moon pinned the preview")
+			}
+			widget.HoverOut()
+			app.Advance(time.Second)
+			checkMoon()
+			widget.Close()
+			pressLauncher(app)
+			checkMoon()
+		})
+	}
+}
+
+func TestDesktopPreviewReopenCancelsHover(t *testing.T) {
+	app, w := startPreviewMonitor(t, core.OSWindows, `{"skin":"arc-desktop"}`)
+	widget := app.Surface("id:launcher")
+	widget.Hover("id:launcher-toggle")
+	widget.Close()
+	pressLauncher(app)
+	app.Advance(time.Second)
+	if w.monitor.state.GetUntracked().Page != "compact" {
+		t.Fatal("old hover timer expanded the reopened moon")
+	}
+	widget.HoverOut()
+	widget.Hover("id:launcher-toggle")
+	app.Advance(time.Second)
+	widget.Resize(1440, 900)
+	if !widget.Exists("id:launcher-pin") {
+		t.Fatal("fresh hover did not open preview")
+	}
+	// The moon has unmounted. Move straight to the desktop without crossing a panel.
+	widget.HoverOut()
+	app.Advance(time.Second)
+	if w.monitor.state.GetUntracked().Page != "compact" {
+		t.Fatal("leaving the outgoing moon did not fold the preview")
+	}
+}
+
+func TestDesktopPreviewPinSurvivesFallback(t *testing.T) {
+	app, w := startPreviewMonitor(t, core.OSMacOS, `{"skin":"arc-desktop","previewPinned":true}`)
+	l, widget := w.monitor, app.Surface("id:launcher")
+	check := func(page string, floating bool) {
+		t.Helper()
+		app.Settle()
+		s := l.state.GetUntracked()
+		raw, _ := w.cx.Storage().GetItem(launcherKey)
+		if s.Page != page || s.FloatingRing() != floating || !s.PreviewPinned || !parseLauncherPrefs(raw).PreviewPinned {
+			t.Fatalf("expected %s with pin preserved: %+v, %s", page, s, raw)
+		}
+	}
+	check("peek", false)
+	app.SetWindowEnvironment(widget.Config().Title, func(env *core.Environment) { env.WindowTransparent = false })
+	w.launcherAction("pin-preview", "")
+	check("compact", true)
+	app.SetEnvironment(desktopMonitorEnvironment())
+	check("peek", false)
+	w.launcherAction("skin", string(launcher.SkinRing))
+	check("list", true)
+	w.launcherAction("skin", string(launcher.SkinDesktop))
+	check("peek", false)
+	w.launcherAction("directory", "")
+	w.launcherAction("pin-preview", "")
+	check("directory", false)
+}
+
+func TestDesktopPreviewPinRoundTrip(t *testing.T) {
+	for name, os := range map[string]core.OS{"macOS": core.OSMacOS, "Windows": core.OSWindows} {
+		t.Run(name, func(t *testing.T) {
+			const pin = "id:launcher-pin"
+			const legacy = `{"skin":"arc-desktop","desktop":true,"hidden":true,"manualExpand":true,"livePreview":true,"registeredOnly":true,"selected":"project","roots":["project"]}`
+			app, w := startPreviewMonitor(t, os, legacy)
+			l, widget := w.monitor, app.Surface("id:launcher")
+			check := func(page, label string) {
+				t.Helper()
+				s := l.state.GetUntracked()
+				if !l.window.Visible() || s.Page != page || !s.Desktop || !s.LivePreview || !s.ManualExpand || !s.RegisteredOnly {
+					t.Fatalf("expected %s with saved preferences: %+v", page, s)
+				}
+				if label != "" {
+					// Headless windows report resize requests without applying them.
+					widget.Resize(1440, 900)
+					if got := widget.Find(pin).Props.Label; got != label {
+						t.Fatalf("pin label = %q, want %q", got, label)
+					}
+				} else if !widget.Exists("id:launcher-lunar-dial") {
+					t.Fatal("missing moon")
+				}
+			}
+			saved := func(pinned, hidden bool) string {
+				t.Helper()
+				raw, _ := w.cx.Storage().GetItem(launcherKey)
+				var p struct{ PreviewPinned bool }
+				prefs := parseLauncherPrefs(raw)
+				if json.Unmarshal([]byte(raw), &p) != nil || p.PreviewPinned != pinned || prefs.Hidden != hidden ||
+					prefs.Skin != launcher.SkinDesktop || !prefs.Desktop || !prefs.LivePreview || !prefs.ManualExpand ||
+					!prefs.RegisteredOnly || prefs.Selected != "project" || len(prefs.Roots) != 1 || prefs.Roots[0] != "project" {
+					t.Fatalf("want pin=%v hidden=%v and other preferences intact, got %s", pinned, hidden, raw)
+				}
+				return raw
+			}
+			restart := func(raw string) {
+				t.Helper()
+				l.stop()
+				app, w = startPreviewMonitor(t, os, raw)
+				l, widget = w.monitor, app.Surface("id:launcher")
+			}
+			if l.window.Visible() {
+				t.Fatal("ignored saved hidden state")
+			}
+			pressLauncher(app)
+			check("compact", "")
+			widget.Hover("id:launcher-toggle")
+			app.Advance(time.Second)
+			check("peek", "固定预览")
+			widget.Hover(pin)
+			widget.HoverOut()
+			widget.Press(pin)
+			app.Advance(time.Second)
+			check("peek", "取消固定")
+			saved(true, false)
+			widget.Press("id:launcher-compact")
+			check("compact", "")
+			widget.Close()
+			pressLauncher(app)
+			check("peek", "取消固定")
+			widget.Close()
+			restart(saved(true, true))
+			if l.window.Visible() {
+				t.Fatal("pinned preview overrode saved hidden state")
+			}
+			pressLauncher(app)
+			check("peek", "取消固定")
+			restart(saved(true, false))
+			check("peek", "取消固定")
+			widget.Hover(pin)
+			widget.Press(pin)
+			check("peek", "固定预览")
+			saved(false, false)
+			widget.HoverOut()
+			app.Advance(time.Second)
+			check("compact", "")
+			widget.Close()
+			pressLauncher(app)
+			check("compact", "")
+			widget.Close()
+			pressLauncher(app)
+			check("compact", "")
+			restart(saved(false, false))
+			check("compact", "")
+		})
+	}
+}

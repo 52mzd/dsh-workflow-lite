@@ -17,14 +17,16 @@ import {
   X,
 } from 'lucide-react'
 import { invoke } from '../../shell'
+import { clientName } from '../../model'
 import { LibraryArt } from './StudioArtwork'
 import { TaskDocuments } from './TaskDocuments'
-import { canLink, taskStatus, type TaskRow } from './model'
+import { autoTask, canLink, isAutoTask, receiptText, taskStatus, type TaskRow } from './model'
 import css from './Library.module.css'
 
 interface Props {
   root: string
   tasks: TaskRow[]
+  fresh?: boolean
   initialId?: string
   linked: TaskRow | undefined
   follow: (ref: string, auto: boolean) => void
@@ -38,7 +40,6 @@ interface Props {
 
 const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
 const fullDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-const clientName = (host?: string) => (host === 'codex' ? 'Codex' : host === 'dsh' ? 'DSH' : '')
 const status = (t: TaskRow) => (t.archived ? 'archive' : t.status)
 const taskKey = (t: TaskRow) => t.generation + ':' + t.id
 
@@ -56,6 +57,7 @@ function StatusIcon({ task }: { task: TaskRow }) {
 
 function TaskInspector({
   task,
+  fresh,
   busy,
   linked,
   follow,
@@ -67,10 +69,12 @@ function TaskInspector({
   archiving,
 }: Pick<Props, 'follow' | 'relay' | 'sessions' | 'link' | 'busy' | 'linked'> & {
   task: TaskRow
+  fresh: boolean
   read(): void
   archive(): void
   archiving: boolean
 }) {
+  const receipt = fresh && receiptText(task)
   return (
     <aside className={css.inspector} aria-label="任务详情" data-status={status(task)}>
       <div className={css.art}>
@@ -86,9 +90,15 @@ function TaskInspector({
       <dl className={css.metadata}>
         <dt>客户端</dt>
         <dd>
-          {clientName(task.host) || '未绑定'}
-          {task.active && <span className={css.current}>当前会话</span>}
+          {fresh ? clientName(task.host) || (receipt ? '暂无有效活动' : '未绑定') : '正在重新核实…'}
+          {fresh && isAutoTask(task) && <span className={css.current}>当前会话</span>}
         </dd>
+        {receipt && (
+          <>
+            <dt>工作流回执</dt>
+            <dd role="status">{receipt}</dd>
+          </>
+        )}
         {task.updated > 0 && (
           <>
             <dt>最后更新</dt>
@@ -104,7 +114,7 @@ function TaskInspector({
         <button disabled={busy} className={css.primary} onClick={() => follow(task.ref, false)}>
           查看任务流 <ArrowUpRight size={15} />
         </button>
-        <button onClick={read} disabled={archiving}>
+        <button onClick={read} disabled={archiving || !fresh}>
           <BookOpen className={css.documentIcon} size={15} />
           任务文档
         </button>
@@ -148,16 +158,18 @@ function TaskInspector({
 export function Tasks({
   root,
   tasks,
+  fresh = true,
   initialId,
   linked,
   follow,
   link,
   choose,
-  busy,
+  busy: working,
   relay,
   sessions,
   changed,
 }: Props) {
+  const busy = working || !fresh
   const initial = initialId ? tasks.find((t) => t.id === initialId) : undefined
   const [query, search] = useState('')
   const [chosen, pick] = useState(initial ? (initial.archived ? 'archive' : 'current') : undefined)
@@ -170,15 +182,14 @@ export function Tasks({
   const archives = tasks.filter((t) => t.archived).length
   const onlyArchives = tasks.length > 0 && tasks.length === archives
   const filter = chosen ?? (onlyArchives ? 'archive' : 'current')
-  const active = tasks.find((t) => t.active)
+  const active = fresh && autoTask(tasks)
   const term = query.trim().toLowerCase()
   const rows = tasks.filter(
     (t) =>
       (filter === 'all' || (filter === 'archive' ? t.archived : !t.archived)) &&
       [t.title, t.id, t.host, taskStatus(t)].join(' ').toLowerCase().includes(term),
   )
-  const selected =
-    rows.find((t) => t.generation === selection) ?? rows.find((t) => t.active) ?? rows[0]
+  const selected = rows.find((t) => t.generation === selection) ?? autoTask(rows) ?? rows[0]
   useEffect(() => {
     if (selection && selected?.generation === selection)
       list.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -326,10 +337,10 @@ export function Tasks({
                     <div className={css.copy}>
                       <strong title={task.title}>{task.title}</strong>
                       <small title={task.ref}>
-                        {task.active && <Radio size={13} aria-label="当前会话" />}
+                        {task === active && <Radio size={13} aria-label="当前会话" />}
                         {[
                           taskStatus(task),
-                          clientName(task.host),
+                          fresh && clientName(task.host),
                           task.id.replace(/^archive\//, ''),
                         ]
                           .filter(Boolean)
@@ -359,7 +370,7 @@ export function Tasks({
             </div>
             <TaskInspector
               task={selected}
-              {...{ linked, follow, relay, sessions, link }}
+              {...{ linked, follow, relay, sessions, link, fresh }}
               busy={busy || !!archiving}
               archiving={archiving === selected.generation}
               archive={() => archive(selected)}

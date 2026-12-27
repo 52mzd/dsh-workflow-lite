@@ -8,9 +8,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/projects"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 )
 
@@ -28,14 +30,18 @@ type workspace struct {
 	path     string
 	identity os.FileInfo
 	feed     taskFeed
+	receipts receiptObserver
+	life     context.Context
+	stop     context.CancelFunc
 	managed  managedHistory
 	mu       sync.Mutex
 	scanning *workspaceScan
 }
 
 type taskFeed interface {
-	Entries(string) ([]follow.Entry, error)
-	Read(string) ([]follow.Entry, []upstream.Session, error)
+	EntriesContext(context.Context, string, ...string) ([]follow.Entry, error)
+	ReadContext(context.Context, string) ([]follow.Entry, []upstream.Session, error)
+	ReceiptsCurrentBatch(context.Context, string, []follow.Entry, ...string) bool
 }
 
 type workspaceScan struct {
@@ -53,13 +59,23 @@ func openWorkspace(path string) (*workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() {
+	info, err := projects.DirectoryInfo(path)
+	if err != nil {
 		return nil, errors.New("工作区已不可用，请重新选择。")
 	}
-	return &workspace{path: path, identity: info, feed: follow.NewFeed()}, nil
+	return &workspace{path: path, identity: info, feed: follow.NewObservedFeed(nil)}, nil
 }
+func (ws *workspace) context() context.Context {
+	if ws.life != nil {
+		return ws.life
+	}
+	return context.Background()
+}
+
 func (ws *workspace) check() error {
+	if ws.context().Err() != nil {
+		return errors.New("工作区已切换，请重试。")
+	}
 	if ws.path == "" {
 		return nil
 	}
@@ -77,14 +93,21 @@ func (ws *workspace) entries() ([]follow.Entry, error) {
 	if err := ws.check(); err != nil {
 		return nil, err
 	}
-	rows, err := ws.feed.Entries(ws.path)
+	rows, err := ws.feed.EntriesContext(ws.context(), ws.path)
 	if err != nil {
 		return nil, err
 	}
-	if err := ws.check(); err != nil {
+	if err := ws.validateRead(rows); err != nil {
 		return nil, err
 	}
 	return rows, nil
+}
+
+func (ws *workspace) validateRead(entries []follow.Entry) error {
+	if !ws.feed.ReceiptsCurrentBatch(ws.context(), ws.path, entries) {
+		return errors.New("任务的工作流来源已变化，请刷新。")
+	}
+	return ws.check()
 }
 
 // Concurrent RPCs in the same workspace can share the same immutable scan.
@@ -102,7 +125,7 @@ func (ws *workspace) snapshot() ([]follow.Entry, []upstream.Session, error) {
 		scan = &workspaceScan{done: make(chan struct{})}
 		ws.scanning = scan
 		ws.mu.Unlock()
-		scan.entries, scan.sessions, scan.err = ws.feed.Read(ws.path)
+		scan.entries, scan.sessions, scan.err = ws.feed.ReadContext(ws.context(), ws.path)
 		ws.mu.Lock()
 		ws.scanning = nil
 		close(scan.done)
@@ -133,18 +156,51 @@ type service interface {
 	Close() error
 }
 
+// Match the string and /api forms accepted by workflow-host/runtime.ts.
+// Only reads using a derived graph or instance can become stale here.
+// Never discard a write acknowledgement or replay the original request.
+func readsProjection(req upstream.Request) bool {
+	if req.Method != "rpc" {
+		return false
+	}
+	var target string
+	if json.Unmarshal(req.Target, &target) != nil {
+		var api struct{ Channel, Endpoint string }
+		if json.Unmarshal(req.Target, &api) != nil || api.Channel != "/api" {
+			return false
+		}
+		target = api.Endpoint
+	}
+	switch strings.TrimPrefix(target, "workflow-lite/") {
+	case "graph/list", "graph/load", "plan/build", "run/list", "run/load", "run/latest",
+		"run/file", "run/lines", "run/image", "run/stat", "run/dir", "run/history":
+		return true
+	}
+	return false
+}
+
 func (ws *workspace) request(ctx context.Context, h service, req upstream.Request) (json.RawMessage, error) {
 	req.Root = ws.path
-	if ws.path != "" {
-		req.Roots = []string{ws.path}
-		entries, rows, err := ws.snapshot()
-		if err != nil {
+	if ws.path == "" {
+		return h.Call(ctx, req)
+	}
+	req.Roots = []string{ws.path}
+	entries, rows, err := ws.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	req.Sessions, err = ws.managedSessions(entries, rows)
+	if err != nil {
+		return nil, err
+	}
+	result, err := h.Call(ctx, req)
+	if err == nil && readsProjection(req) {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		req.Sessions, err = ws.managedSessions(entries, rows)
-		if err != nil {
+		if err := ws.validateRead(entries); err != nil {
 			return nil, err
 		}
 	}
-	return h.Call(ctx, req)
+	return result, err
 }

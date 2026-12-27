@@ -27,3 +27,10 @@ it('keeps the home mode independent of the editor and launcher', () => {
   expect(ringPreferred()).toBe(false)
   expect(values.size).toBe(1)
 })
+
+it.each(['pi', 'opencode'])('does not turn settled %s receipts into an active step', (host) => {
+  const visits = [{ id: '2.2', host }]
+  expect(currentStep({ visits })).toBeUndefined()
+  expect(currentStep({ current: '2.3', visits })).toBe('2.3')
+  expect(currentStep({ visits: [...visits, { id: '2.4', host: 'codex' }] })).toBe('2.4')
+})

@@ -26,6 +26,9 @@ type Query struct {
 	Root, Dir, Ref, Host, Session string
 	Created, Bound, Birth         int64 // milliseconds, 0 when unknown
 	Reused                        bool
+	// Readers with a separate history pass can require a matching owner
+	// for session-scoped reads, including when old snapshots omit it.
+	MatchProjectionSession bool
 }
 
 type Event struct {
@@ -49,12 +52,22 @@ type ProjectionHistory struct {
 	SavedAt int64
 }
 
+// LogVersion identifies the complete records used for one event projection.
+// A partial line or compressed frame may leave offset short of stamp.Size().
+type LogVersion struct {
+	stamp  os.FileInfo
+	offset int64
+	tail   [32]byte
+}
+
 type Evidence struct {
+	Version    LogVersion `json:"-"`
 	Projection *ProjectionHistory
 	Events     []Event
 	Steps      []Step
-	Detached   bool // This session switched workspaces. Its prior evidence remains historical.
+	Detached   bool // History from another workspace interval or an unbound projection.
 	Cursor     string
+	Started    int64 // Verified native session creation time in milliseconds, independent of polling.
 	Updated    int64
 	Source     string
 }
