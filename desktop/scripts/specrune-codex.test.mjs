@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -37,7 +38,17 @@ it('stages a pinned Codex snapshot without using checkout binaries or running up
     writeFileSync(join(plugin, 'native/unverified'), 'stale')
     const pkg = JSON.parse(readFileSync(join(plugin, 'package.json')))
     writeFileSync(join(plugin, 'package.json'), JSON.stringify({ ...pkg, version: '0.1.0' }))
-    run('--sync', source)
+    // A Windows short temp path and its long form can name the same entry point.
+    // Exercise an alias on every OS while keeping the package root unchanged.
+    const alias = join(tmp, 'desktop/cli')
+    symlinkSync(join(tmp, 'desktop/scripts'), alias, 'junction')
+    const entry = join(alias, 'specrune-codex.mjs')
+    expect(
+      execFileSync(process.execPath, ['--preserve-symlinks-main', entry, '--sync', source], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      }),
+    ).toContain(pkg.version)
     expect(existsSync(join(copy, 'native'))).toBe(false)
     expect(JSON.parse(readFileSync(join(copy, 'package.json'))).version).toBe(pkg.version)
     expect(run('--check', source)).toContain(pkg.version)

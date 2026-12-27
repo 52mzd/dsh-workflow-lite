@@ -10,7 +10,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -184,11 +183,7 @@ async function main() {
   console.log('specrune-codex ' + version + '，' + files.length + ' 个文件的 SHA-256 校验通过。')
 }
 
-if (
-  process.argv[1] &&
-  existsSync(process.argv[1]) &&
-  realpathSync.native(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (import.meta.main) {
   main().catch((error) => {
     console.error(error.message)
     process.exitCode = 1
