@@ -9,9 +9,9 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { ProjectFiles } from './projectFiles.ts'
 import {
   collectStepSignals,
-  commandSegments,
   commandText,
   effectiveCwd,
   eventTime,
@@ -22,80 +22,29 @@ import {
   toolName,
   writtenPaths,
 } from './signals.ts'
+import {
+  parseWorkflowSteps,
+  type StepVia,
+  stepFromText,
+  type TriggeredStep,
+  type WorkflowStep,
+} from './stepDefinitions.ts'
 
-/** 命令段首判断（测试与外部只认这个入口；实现在 `stepSignals.ts`）。 */
-export { effectiveCwd, runsCommand }
-
-/** 一步：编号（`1.1`）与标题（去掉 `[required · once]` 这类方括号标记）。 */
-export interface WorkflowStep {
-  id: string
-  title: string
-}
-
-/** 一步的触发来源：主会话自己跑的，还是子代理会话（implement / check / research）跑的。 */
-export type StepVia = 'main' | 'subagent'
-
-/** 已触发的一步：编号 + 来源；同一步两处都有时主会话优先。 */
-export interface TriggeredStep {
-  id: string
-  via: StepVia
-  /**
-   * 补充证据（命令 / 派发记录），不是 `--step`。
-   *
-   * 区分它是因为 `shownSteps` 的补全判据是「一步 `--step` 都没有」：`task create` 命令几乎
-   * 每个任务都有，算成显式进度会让图永远只画 1.0、不再按阶段补全。
-   */
-  signal?: true
-  /** 推断出来的（1.5 / 2.4）：图上标「（推断）」/「（可能回滚）」。 */
-  inferred?: true
-  /** 事件时间（epoch 毫秒）：判断「哪条证据更新」（P0-3）。没有时间戳的不参与。 */
-  at?: number
-}
-
-/** `#### 1.1 标题 [required · once]`。 */
-const STEP_HEADING = /^####\s+(\d+\.\d+)\s+(.+?)\s*$/u
-
-/** 步骤标题里的方括号标记（`[required · once]`、`[optional]`）不是标题的一部分。 */
-const STEP_MARKER = /\s*`?\[[^\]]*\]`?\s*$/u
-
-/** 解析 `workflow.md` 里的 `#### N.N 标题`。没有步骤时回空数组。 */
-export function parseWorkflowSteps(markdown: string): WorkflowStep[] {
-  const steps: WorkflowStep[] = []
-  const seen = new Set<string>()
-  for (const line of markdown.split(/\r?\n/u)) {
-    const match = STEP_HEADING.exec(line)
-    if (match === null) continue
-    const id = match[1] as string
-    const title = (match[2] as string).replace(STEP_MARKER, '').trim()
-    if (title === '' || seen.has(id)) continue
-    seen.add(id)
-    steps.push({ id, title })
-  }
-  return steps
-}
+export type { StepVia, TriggeredStep, WorkflowStep }
+/** 保留原有步骤解析入口，供插件的会话查询与测试使用。 */
+export { effectiveCwd, parseWorkflowSteps, runsCommand, stepFromText }
 
 /** 读 `<repoRoot>/.specrune/workflow.md` 的步骤；读不到回空数组。 */
-export async function readWorkflowSteps(repoRoot: string): Promise<WorkflowStep[]> {
+export async function readWorkflowSteps(
+  repoRoot: string,
+  files?: ProjectFiles,
+): Promise<WorkflowStep[]> {
   try {
-    return parseWorkflowSteps(await readFile(join(repoRoot, '.specrune', 'workflow.md'), 'utf8'))
+    const read = files?.readText ?? readFile
+    return parseWorkflowSteps(await read(join(repoRoot, '.specrune', 'workflow.md'), 'utf8'))
   } catch {
     return []
   }
-}
-
-/**
- * `--step` 的匹配：**必须同时有** `specrune context` 与 `--mode phase`，且 `specrune` 在命令段首
- * （见 {@link runsCommand}），否则 `echo "--step 2.1"` 或写文档的 heredoc 会误匹配。
- */
-const STEP_COMMAND = /^specrune\s+context\b[^\n]*--mode\s+phase\b[^\n]*--step\s+(\d+(?:\.\d+)?)/u
-
-/** 从一条命令原文里取 `--step`；不匹配回 `null`。 */
-export function stepFromText(text: string): string | null {
-  for (const segment of commandSegments(text)) {
-    const match = STEP_COMMAND.exec(segment)
-    if (match !== null) return match[1] as string
-  }
-  return null
 }
 
 /**
@@ -467,7 +416,12 @@ function stepsFrom(log: SessionLog, since: number | null, via: StepVia): Trigger
  *
  * 同一步在事件顺序里第一次出现决定来源：主会话自己先跑过就标 `main`，不会被后来的派发改掉。
  */
-function mainStepsFrom(log: SessionLog, since: number | null, taskDir?: string): TriggeredStep[] {
+function mainStepsFrom(
+  log: SessionLog,
+  since: number | null,
+  taskDir?: string,
+  onEvent?: StepEvent,
+): TriggeredStep[] {
   const own = log.boundary < 0 ? null : eventTime(log.events[log.boundary])
   const floor = own === null ? since : since === null ? own : Math.max(own, since)
   const steps: TriggeredStep[] = []
@@ -476,6 +430,7 @@ function mainStepsFrom(log: SessionLog, since: number | null, taskDir?: string):
   /** 会话里能认出本任务：只有认得出才按任务切范围（SR-2）。 */
   const scoped = hasTaskCommand(log, taskDir)
   const add = (id: string, via: StepVia, signal?: true, at?: number): void => {
+    onEvent?.(id, at ?? 0, signal !== true, via)
     const index = steps.findIndex((entry) => entry.id === id)
     if (index >= 0) {
       // 同一步先被命令信号占住、后来真的跑了 `--step`：升级成显式进度，补全判据才准。
@@ -674,6 +629,46 @@ function pushStep(steps: TriggeredStep[], step: TriggeredStep): void {
   }
 }
 
+/** 去重前保留每次派发的来源。派发只证明调用顺序，只有显式阶段能推进游标。 */
+type StepEvent = (id: string, at: number, explicit?: boolean, via?: StepVia) => void
+
+async function readMainSteps(
+  main: SessionLog,
+  since: number | null,
+  taskDir?: string,
+  onEvent?: StepEvent,
+  files?: ProjectFiles,
+): Promise<TriggeredStep[]> {
+  const steps = mainStepsFrom(main, since, taskDir, onEvent)
+  // 文件写入 / 技能 / add-context：agent 做事时必然留下的痕迹（不依赖 --step）。
+  for (const signal of collectStepSignals(main, since, 'main', taskDir, onEvent)) {
+    pushStep(steps, signal)
+  }
+  // 1.5 完成标准：任务已 **task start**（1.4）才推断——planning 期（只有 task create）不报。
+  if (
+    taskDir !== undefined &&
+    steps.some((step) => step.id === '1.4') &&
+    (await inferCompletionCriteria(taskDir, files))
+  ) {
+    pushStep(steps, { id: '1.5', via: 'main', inferred: true })
+  }
+  return steps
+}
+
+/**
+ * 只读主会话快照，不经过会话服务或缓存。只有调用方已经按任务过滤、再精简过命令参数时
+ * 才能传 scoped，否则仍由插件切分任务。已分好的日志再次按最后一条 start 切会丢掉前一轮。
+ */
+export function readObservedSteps(
+  log: { events: readonly unknown[]; cwd: string; scoped?: boolean; files?: ProjectFiles },
+  taskDir: string,
+  onEvent: StepEvent,
+): Promise<TriggeredStep[]> {
+  const boundary = log.scoped === true ? -1 : taskBoundary(log.events, taskDir)
+  const since = boundary < 0 ? null : eventTime(log.events[boundary])
+  return readMainSteps({ ...log, boundary }, since, taskDir, onEvent, log.files)
+}
+
 export async function readTriggeredSteps(
   query: SessionQueryLike | undefined,
   sessionId: string | undefined,
@@ -688,17 +683,7 @@ export async function readTriggeredSteps(
   // 调用方要「只信本任务的记录」时传 `requireScoped`：认不出就返回空。
   if (options.requireScoped === true && !hasTaskCommand(main, taskDir)) return []
   const since = main.boundary < 0 ? null : eventTime(main.events[main.boundary])
-  const steps = mainStepsFrom(main, since, taskDir)
-  // 文件写入 / 技能 / add-context：agent 做事时必然留下的痕迹（不依赖 --step）。
-  for (const signal of collectStepSignals(main, since, 'main', taskDir)) pushStep(steps, signal)
-  // 1.5 完成标准：任务已 **task start**（1.4）才推断——planning 期（只有 task create）不报。
-  if (
-    taskDir !== undefined &&
-    steps.some((step) => step.id === '1.4') &&
-    (await inferCompletionCriteria(taskDir))
-  ) {
-    pushStep(steps, { id: '1.5', via: 'main', inferred: true })
-  }
+  const steps = await readMainSteps(main, since, taskDir)
   // 打开图（graph/load）只要主会话的信号：43 个子代理会话读起来要几秒，会把图卡在「加载中」。
   if (options.skipChildren === true) return steps
   const children = await childSessionIds(query, sessionId)

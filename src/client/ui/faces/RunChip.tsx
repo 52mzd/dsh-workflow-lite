@@ -25,26 +25,30 @@ export function RunChip(props: {
   rounds?: number
   testId: string
   className?: string
-  onOpen(anchor: HTMLElement): void
+  onOpen: ((anchor: HTMLElement) => void) | undefined
 }): React.JSX.Element {
   const dot = props.place === 'dot'
+  const Tag = props.onOpen ? 'button' : 'span'
   const tip = dot
     ? [props.label, props.round].filter((part) => part !== undefined).join(' · ')
     : undefined
   return (
-    <button
-      type="button"
+    <Tag
+      type={props.onOpen ? 'button' : undefined}
       className={cx(css.chip, props.place === 'edge' && css.edge, dot && css.dot, props.className)}
       data-status={props.status}
       data-edited={props.edited === true || undefined}
       data-testid={props.testId}
-      aria-haspopup="menu"
+      aria-haspopup={props.onOpen ? 'menu' : undefined}
       aria-label={tip}
       data-wl-tip={tip}
-      onClick={(event) => {
-        event.stopPropagation()
-        props.onOpen(event.currentTarget)
-      }}
+      onClick={
+        props.onOpen &&
+        ((event) => {
+          event.stopPropagation()
+          props.onOpen?.(event.currentTarget)
+        })
+      }
     >
       <SwapIcon name={RUN_ICON[props.status]} size={11} />
       {dot ? (
@@ -55,6 +59,6 @@ export function RunChip(props: {
           {props.round !== undefined && <span className={css.round}>{props.round}</span>}
         </>
       )}
-    </button>
+    </Tag>
   )
 }

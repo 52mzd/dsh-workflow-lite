@@ -8,11 +8,13 @@
  */
 
 import { presetAppearance } from '../../shared/appearance.ts'
+import { defaultView } from '../../shared/display.ts'
 import type {
   Handoff,
   InputData,
   InputKind,
   NodeData,
+  Point,
   WorkflowNode,
   WorkflowSettings,
 } from '../../shared/types.ts'
@@ -421,22 +423,27 @@ export function starterGraph(t: T): StarterGraph {
   return { settings: { runState: true }, nodes, edges }
 }
 
-/** 任务流步骤编号 → 步骤库预设（与派生图的映射一致）。 */
-const TASKS_STARTER_STEPS: readonly (readonly [string, string])[] = [
-  ['1.0', 'create-task'],
-  ['1.1', 'explore'],
-  ['1.2', 'research'],
+/** 编号和预设与派生图一致。示例专用的提示和说明不影响单独拖入的步骤及旧版识别。 */
+const TASKS_STARTER_STEPS: readonly (readonly [
+  id: string,
+  preset: string,
+  prompt?: LocaleKey,
+  description?: LocaleKey,
+])[] = [
+  ['1.0', 'create-task', 'starter.tasks.createPrompt', 'starter.tasks.createDesc'],
+  ['1.1', 'explore', 'starter.tasks.explorePrompt'],
+  ['1.2', 'research', 'starter.tasks.researchPrompt'],
   ['1.3', 'context'],
-  ['1.4', 'activate'],
+  ['1.4', 'activate', 'starter.tasks.activatePrompt'],
   ['1.5', 'criteria'],
   ['2.1', 'implement'],
-  ['2.2', 'review'],
-  ['2.3', 'fix'],
-  ['2.4', 'rollback'],
-  ['3.1', 'retrospective'],
-  ['3.2', 'spec-update'],
-  ['3.3', 'commit'],
-  ['3.4', 'report'],
+  ['2.2', 'review', 'starter.tasks.reviewPrompt'],
+  ['2.3', 'fix', 'starter.tasks.fixPrompt'],
+  ['2.4', 'rollback', 'starter.tasks.rollbackPrompt', 'starter.tasks.rollbackDesc'],
+  ['3.1', 'retrospective', 'starter.tasks.retroPrompt', 'starter.tasks.retroDesc'],
+  ['3.2', 'spec-update', 'starter.tasks.specPrompt'],
+  ['3.3', 'commit', 'starter.tasks.commitPrompt', 'starter.tasks.commitDesc'],
+  ['3.4', 'report', 'starter.tasks.reportPrompt'],
 ]
 
 /** 任务目录里的四份产物（相对路径占位，用户按自己的任务改）。 */
@@ -447,31 +454,37 @@ const TASKS_STARTER_RESOURCES = [
   { id: 'task-review', labelKey: 'starter.tasks.review', file: 'review.md' },
 ] as const
 
-/** 步骤一列、资源一列的起点与间距（与派生图一致）。 */
-const TASKS_STEP_X = 80
-const TASKS_STEP_Y = 80
-const TASKS_STEP_GAP = 132
-const TASKS_RESOURCE_X = 520
-const TASKS_RESOURCE_Y = 80
-const TASKS_RESOURCE_GAP = 256
+/** 左列到实现，右列从审查开始。每列 7 步，留足审查与修复两条反向分支的间距。 */
+function taskStepPosition(index: number, legacy: boolean): Point {
+  if (legacy) return { x: 80, y: 80 + index * 132 }
+  const rows = 7
+  return { x: index < rows ? 80 : 1000, y: 80 + (index % rows) * 152 }
+}
 
-/**
- * 任务流示例：workflow.md 的 14 个步骤排一列，任务产物排一列。
- * 与派生图同一套顺序与布局，但这是一张普通的文件图——可以编辑、可以执行；
- * 路径按自己的任务改（资源卡的说明里写着）。
- */
+/** 可编辑、可执行的完整任务流示例。跟随图另按实际执行证据生成。 */
 export function tasksStarterGraph(t: T): StarterGraph {
+  return buildTasksStarter(t, false)
+}
+
+/** 仅供识别未经编辑的旧示例，保留原文、坐标和连线顺序。 */
+export function legacyTasksStarterGraph(t: T): StarterGraph {
+  return buildTasksStarter(t, true)
+}
+
+function buildTasksStarter(t: T, legacy: boolean): StarterGraph {
   const nodes: WorkflowNode[] = []
-  for (const [index, [id, presetId]] of TASKS_STARTER_STEPS.entries()) {
+  for (const [index, [id, presetId, prompt, description]] of TASKS_STARTER_STEPS.entries()) {
     const preset = PRESETS.find((entry) => entry.id === presetId)
     if (preset === undefined) continue
-    // 产出由资源卡承载（1.1 写三份计划文档、2.2 写审查报告），步骤自己不声明文件。
+    // 产出由资源卡承载，步骤自己不声明文件。
     // label 带步骤编号（`1.1 需求探索`），与派生图一致：卡片上一眼对得上 `--step`。
     const { output: _output, ...data } = presetData(preset, t)
+    if (!legacy && prompt !== undefined) data.prompt = t(prompt)
+    if (!legacy && description !== undefined) data.description = t(description)
     nodes.push({
       id,
       type: NODE_TYPE,
-      position: { x: TASKS_STEP_X, y: TASKS_STEP_Y + index * TASKS_STEP_GAP },
+      position: taskStepPosition(index, legacy),
       data: { ...data, label: `${id} ${data.label}` },
     })
   }
@@ -479,24 +492,24 @@ export function tasksStarterGraph(t: T): StarterGraph {
     nodes.push({
       id: resource.id,
       type: RESOURCE_TYPE,
-      position: {
-        x: TASKS_RESOURCE_X,
-        y: TASKS_RESOURCE_Y + index * TASKS_RESOURCE_GAP,
-      },
+      // 展示区 200 加标题 38，卡片之间留 18。
+      position: { x: legacy ? 520 : 488, y: 80 + index * 256 },
       data: {
         label: t(resource.labelKey),
+        ...(legacy ? {} : { view: { ...defaultView('markdown', 0), height: 200, look: 'card' } }),
         items: [
           {
             kind: 'file',
             value: `tasks/<task>/${resource.file}`,
-            note: t('starter.tasks.resourceNote'),
+            note: t(legacy ? 'starter.tasks.resourceNote' : 'starter.tasks.documentNote'),
           },
         ],
       },
     })
   }
+  // 普通产出会要求整份重写。任务文档和审查记录都需要先读再更新。
+  const update = legacy ? {} : { update: true }
   const edges: StarterGraph['edges'] = [
-    // 步骤链：2.2 之后按审查结论分流（未通过去修复，通过去更新规范）。
     { source: '1.0', target: '1.1' },
     { source: '1.1', target: '1.2' },
     { source: '1.2', target: '1.3' },
@@ -505,19 +518,32 @@ export function tasksStarterGraph(t: T): StarterGraph {
     { source: '1.5', target: '2.1' },
     { source: '2.1', target: '2.2' },
     { source: '2.2', target: '2.3', when: 'fail' },
-    { source: '2.2', target: '3.2', when: 'pass' },
-    { source: '2.3', target: '2.1' },
+    ...(legacy
+      ? [
+          { source: '2.2', target: '3.2', when: 'pass' },
+          { source: '2.3', target: '2.1' },
+        ]
+      : [
+          { source: '2.2', target: '3.1', when: 'pass' },
+          { source: '2.3', target: '2.2', when: 'pass' },
+          { source: '2.3', target: '2.4', when: 'fail' },
+          { source: '3.1', target: '3.2' },
+        ]),
     { source: '3.2', target: '3.3' },
     { source: '3.3', target: '3.4' },
-    // 资源读写：1.1 写三份计划文档、2.1 读它们；2.2 写审查报告、2.3 按它修。
-    { source: '1.1', target: 'task-prd' },
-    { source: '1.1', target: 'task-design' },
-    { source: '1.1', target: 'task-implement' },
+    { source: '1.1', target: 'task-prd', ...update },
+    { source: '1.1', target: 'task-design', ...update },
+    { source: '1.1', target: 'task-implement', ...update },
     { source: 'task-prd', target: '2.1' },
     { source: 'task-design', target: '2.1' },
     { source: 'task-implement', target: '2.1' },
-    { source: '2.2', target: 'task-review' },
-    { source: 'task-review', target: '2.3' },
+    { source: '2.2', target: 'task-review', ...update },
+    ...(legacy
+      ? [{ source: 'task-review', target: '2.3' }]
+      : [
+          { source: '2.3', target: 'task-review', update: true },
+          { source: 'task-review', target: '2.4' },
+        ]),
   ]
   return { settings: { runState: true }, nodes, edges }
 }

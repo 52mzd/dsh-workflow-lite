@@ -15,7 +15,7 @@
  */
 
 import { nextFire } from '../../shared/schedule.ts'
-import { sourceProblem } from '../../shared/trigger.ts'
+import { reachedLimit, sourceProblem } from '../../shared/trigger.ts'
 import type { TriggerData, TriggerSchedule } from '../../shared/types.ts'
 import type { TriggerGraphs, WorkflowTrigger } from './graphs.ts'
 import type { TriggerRun, TriggerRuns } from './runRecords.ts'
@@ -71,12 +71,28 @@ export function isActive(data: TriggerData, run: TriggerRun | undefined): boolea
   return data.enabled === true && run?.stopped === undefined
 }
 
+/** 启停或触发源恢复健康后，之前还在等回执的派发只更正历史。 */
+export function resetFailures(run: TriggerRun): void {
+  delete run.failures
+  for (const item of run.pending ?? []) delete item.streak
+}
+
+/** 自动触发发不出去，连续失败达到上限时只停调度，保留卡片上的开关。 */
+export function recordFailure(run: TriggerRun, limit: number, reason?: string): void {
+  const failures = (run.failures ?? 0) + 1
+  run.failures = failures
+  if (!reachedLimit(failures, limit)) return
+  run.stopped = `连续 ${String(failures)} 次失败：${reason ?? '原因不明'}`
+  delete run.due
+  resetFailures(run)
+}
+
 /** 从这一刻开始跑：上一回的排期、失败计数、看过的实例都清掉。 */
 export function startRun(run: TriggerRun, since: number): void {
   run.since = since
   delete run.due
   delete run.rule
-  delete run.failures
+  resetFailures(run)
   delete run.stopped
   delete run.seen
 }
@@ -86,7 +102,7 @@ function stopRun(run: TriggerRun): void {
   delete run.since
   delete run.due
   delete run.rule
-  delete run.failures
+  resetFailures(run)
   delete run.stopped
 }
 

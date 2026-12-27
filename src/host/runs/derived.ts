@@ -7,7 +7,7 @@
  * 重启后由 `sources/specrune/task.ts` 重新 ensure、按当前 step/phase 重建
  * （req:plugins/dsh-plugin-conventions#derived-not-persisted）。
  *
- * 实例 id 由图名确定性推导：重启后同一个任务还是同一个 id，画布记住的实例 id 仍能命中。
+ * 实例 id 由来源键确定性推导，未提供键的来源沿用图名。
  * 派生实例**不占** `index.current[session]`：工具的 `resume` / `state` 不给实例 id 时
  * 永远落不到它上面（派生图不可执行）。
  *
@@ -36,7 +36,8 @@ import { NODE_EVENT, type StatePatch } from './runProgress.ts'
 export interface DerivedInstance {
   id: string
   workflow: string
-  /** 第一次跟随它的会话（暂停 / 继续落在这里）。 */
+  sourceKey?: string
+  /** 控制会话，默认由第一次跟随它的会话认领。 */
   session?: string
   /**
    * 从投影恢复的历史实例（`run/list` 重启后建回来）：**没有正在跟随的会话**。
@@ -50,7 +51,8 @@ export interface DerivedInstance {
 }
 
 /** 图名 → 稳定 id（重启后同一个任务还是同一个 id）。 */
-export function derivedId(workflow: string): string {
+export function derivedId(workflow: string, sourceKey?: string): string {
+  if (sourceKey !== undefined) return `derived-${sourceKey}`
   return `derived-${createHash('sha256').update(workflow).digest('hex').slice(0, 8)}`
 }
 
@@ -65,16 +67,23 @@ function sourceOfInstance(instance: DerivedInstance): DerivedSource {
 /** 派生实例表：进程内，不落盘。 */
 export class DerivedRuns {
   private readonly instances = new Map<string, DerivedInstance>()
+  private readonly names = new Map<string, DerivedInstance>()
 
   /** 确保这个图有一个实例（同图复用；重启后重新建，状态按接下来的 patch 重建）。 */
   ensure(input: {
     workflow: string
+    sourceKey?: string
     document: WorkflowDocument
     session?: string
+    /** 来源已核实当前控制权，允许同一实例移交会话或撤销控制。 */
+    replaceSession?: boolean
     cwd?: string
     restored?: true
   }): DerivedInstance {
-    const id = derivedId(input.workflow)
+    const id = derivedId(input.workflow, input.sourceKey)
+    // 同名换源或同源改名时，旧名称不得再指向新实例。
+    if (this.names.get(input.workflow)?.id !== id) this.remove(input.workflow)
+    if (this.instances.get(id)?.workflow !== input.workflow) this.removeById(id)
     const existing = this.instances.get(id)
     if (existing !== undefined) {
       // 图结构只随任务与 workflow.md 变；每次 ensure 用最新生成结果（内存里，不算副本）。
@@ -96,6 +105,7 @@ export class DerivedRuns {
       if (Object.keys(existing.state.nodes).join('|') !== before) {
         existing.state.updatedAt = isoNow()
       }
+      if (input.replaceSession) delete existing.session
       if (existing.session === undefined && input.session !== undefined) {
         existing.session = input.session
       }
@@ -107,6 +117,7 @@ export class DerivedRuns {
     const instance: DerivedInstance = {
       id,
       workflow: input.workflow,
+      ...(input.sourceKey && { sourceKey: input.sourceKey }),
       ...(input.session === undefined ? {} : { session: input.session }),
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
       ...(input.restored === true ? { restored: true as const } : {}),
@@ -123,6 +134,7 @@ export class DerivedRuns {
       }),
     }
     this.instances.set(id, instance)
+    this.names.set(input.workflow, instance)
     return instance
   }
 
@@ -206,22 +218,16 @@ export class DerivedRuns {
         ) {
           next.startedAt = nodePatch.from === undefined ? previous : fromIso
         }
-        // 合成流水：running 只写一条 start（别和 NODE_EVENT 的 start 重复，R1-7）；
-        // 其他状态先 start（时间取 startedAt / 区间起点），再结果事件（时间取本步事件时间）。
-        if (nodePatch.status === 'running') {
+        // 首次看到结果时补齐 start。上一状态已是 running 时，本轮 start 已经记过。
+        if (current.status !== 'running') {
           instance.state.log.push({
             at: next.startedAt ?? fromIso,
             node: id,
             event: 'start',
             ...(next.round === undefined ? {} : { round: next.round }),
           })
-        } else {
-          instance.state.log.push({
-            at: next.startedAt ?? fromIso,
-            node: id,
-            event: 'start',
-            ...(next.round === undefined ? {} : { round: next.round }),
-          })
+        }
+        if (nodePatch.status !== 'running') {
           instance.state.log.push({
             at: atIso,
             node: id,
@@ -268,6 +274,7 @@ export class DerivedRuns {
     const summary: InstanceSummary = {
       id: instance.id,
       workflow: instance.workflow,
+      ...(instance.sourceKey && { sourceKey: instance.sourceKey }),
       planId: '',
       mode: 'auto',
       ...(instance.cwd === undefined ? {} : { cwd: instance.cwd }),
@@ -332,17 +339,19 @@ export class DerivedRuns {
 
   /** 按实例 id 删（`run/delete` 用；派生实例只在内存里）。 */
   removeById(id: string): boolean {
+    const instance = this.instances.get(id)
+    if (instance) this.names.delete(instance.workflow)
     return this.instances.delete(id)
   }
 
   /** 任务没了：实例跟着消失（内存里删掉即可）。 */
   remove(workflow: string): void {
     const instance = this.byWorkflow(workflow)
-    if (instance !== undefined) this.instances.delete(instance.id)
+    if (instance !== undefined) this.removeById(instance.id)
   }
 
   private byWorkflow(workflow: string): DerivedInstance | undefined {
-    return this.instances.get(derivedId(workflow))
+    return this.names.get(workflow)
   }
 
   /** 资源里的文件 / 文件夹在不在（派生图没有磁盘路径映射，绝对路径直接用）。 */

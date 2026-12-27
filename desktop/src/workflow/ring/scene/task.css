@@ -1,0 +1,771 @@
+/* A task replaces data inside the dashboard. The fit, board, camera, and
+   the outer bounds of each column always belong to the overview. */
+:host(.in-task) {
+  --trail-h: 54px;
+  --muted: #92a4b9;
+  --line: #b8daff24;
+  --light: #97e9ef;
+  --paper: #070c14;
+  --space: var(--column-inset, 14px);
+  --pane-width: var(--column-width, 320px);
+  --start: var(--left, 24vw);
+  --end: var(--right, 24vw);
+  --top-edge: var(--column-top);
+  --lower-edge: var(--bottom);
+}
+:host(.in-task) .lt .sec-h {
+  margin-bottom: 6px;
+}
+:host(.in-task) .lt #taskBar {
+  position: static;
+  height: 36px;
+  flex: none;
+  margin: 0 0 10px;
+  padding: 0;
+  gap: 0;
+  background: none;
+  border: 0;
+}
+.lt #taskBar .task-options {
+  display: none;
+}
+.lt #taskBar .task-identity {
+  gap: 9px;
+}
+.lt #taskBar #taskName {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.lt #taskBar #exitTask {
+  width: 32px;
+  height: 32px;
+  color: var(--ice);
+}
+:host(.in-task) .lt #playback {
+  display: grid;
+  position: static;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  padding: 10px 0 0;
+  margin-top: auto;
+  height: auto;
+  background: none;
+}
+.lt #playback .sequence-label i,
+.lt #playback .sequence-label svg {
+  width: 16px;
+  height: 16px;
+}
+.lt #playback .sequence-label b {
+  font: 500 14px var(--cjk);
+  color: var(--ink2);
+}
+.lt #sequenceState {
+  display: none;
+}
+.lt #playback .sequence-nav {
+  grid-area: 1/2;
+  font-size: 13px;
+}
+.lt #visits {
+  grid-column: 1/-1;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.lt #playback .trail-step {
+  padding: 10px 12px;
+  gap: 2px;
+  flex: none;
+}
+.lt #playback .trail-step span {
+  font-size: 14px;
+}
+.lt #playback .trail-step b {
+  display: none;
+}
+.lt #playback .trail-step small {
+  font-size: 11px;
+}
+.lt #playback .trail-step[aria-current] {
+  box-shadow: inset 0 -1px var(--tone);
+}
+:host(.in-task) .lt .cls {
+  margin-bottom: 12px;
+}
+:host(.in-task) #blank {
+  position: static;
+}
+:host(.in-task) #cls {
+  gap: 3px;
+}
+:host(.in-task) #cls .cl[role='button'] {
+  grid-template-columns: 2px 33px minmax(0, 1fr) auto;
+  grid-template-rows: 20px 1px 16px;
+  row-gap: 5px;
+  column-gap: 10px;
+  min-height: 55px;
+  flex: 1;
+  max-height: 78px;
+  border: 1px solid transparent;
+  border-bottom-color: #c0e6ff17;
+  background: linear-gradient(90deg, #b8daff05, transparent);
+}
+:host(.in-task) #cls .cl[aria-pressed='true'] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 13%, transparent), #060d16c2);
+  border-color: color-mix(in srgb, var(--c) 45%, transparent);
+}
+:host(.in-task) #cls .cl:hover {
+  background-color: #bedfff0b;
+}
+:host(.in-task) #cls .cl .k {
+  font: 600 15px var(--mono);
+}
+:host(.in-task) #cls .cl .z {
+  font: 600 15px/20px var(--cjk);
+}
+:host(.in-task) #cls .cl .pc {
+  font: 13px/20px var(--cjk);
+  color: #a8b9cb;
+}
+:host(.in-task) #cls .cl .st {
+  font: 13px/16px var(--cjk);
+  color: #91a4b9;
+}
+:host(.in-task) #cls .cl .bar {
+  opacity: 0.46;
+}
+:host(.in-task) #pagebar {
+  font-size: 11px;
+}
+/* When the reader is closed the right column resumes its live telemetry. */
+:host(.in-task:not(.reading):not(.classic)) .rc {
+  box-sizing: border-box;
+  padding-top: 44px;
+}
+:host(.in-task) :is(#taskBar, #playback, #readActions, #dialogue, .graph-options) {
+  box-sizing: border-box;
+  font: 13px/1.4 var(--cjk);
+  pointer-events: auto;
+}
+:is(#taskBar, #playback, #readActions, .graph-options) button,
+#dialogue .step-head button {
+  border: 0;
+  background: none;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  color: #a3b6cc;
+  font: 500 12px var(--cjk);
+  white-space: nowrap;
+  padding: 7px 10px;
+}
+:is(#taskBar, #playback, #readActions, .graph-options, #dialogue) button:hover:not(:disabled) {
+  color: #e9fdff;
+  background-color: #91e7ff0e;
+}
+:host(.in-task) button:focus-visible {
+  outline: 1px solid var(--light);
+  outline-offset: -1px;
+}
+:host(.in-task) button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+:host(.in-task) button.icon-control {
+  padding: 6px;
+  min-width: 30px;
+}
+:host(.in-task) .icon-control svg {
+  fill: none;
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:is(#taskBar, #playback, #readActions) i {
+  display: flex;
+  align-items: center;
+}
+#taskBar,
+#playback {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space);
+  gap: 18px;
+}
+#taskBar {
+  top: 0;
+  height: 40px;
+  background: linear-gradient(#04070dfc, #04070dec);
+  border-bottom: 1px solid var(--line);
+}
+.task-identity,
+.task-options,
+.step-line,
+.sequence-label,
+.sequence-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.task-identity {
+  flex: 1 1 auto;
+}
+.task-identity > div {
+  min-width: 0;
+}
+.sequence-label small,
+.step-sign {
+  display: flex;
+  align-items: center;
+  color: #879bb1;
+  letter-spacing: 0.13em;
+  font: 500 10px/16px var(--mono);
+}
+.task-identity strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-identity strong {
+  font-weight: 600;
+  font-size: 17px;
+  line-height: 26px;
+}
+#exitTask {
+  border: 1px solid var(--line) !important;
+}
+/* Navigation belongs to the steps, leaving the ring's axis clear. */
+:host(.in-task) .lt .sec-h {
+  justify-content: flex-start;
+  padding: 2px 0 6px;
+  gap: 8px;
+}
+:host(.in-task) #ltMeta {
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+:host(.in-task) #lens {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  border: none;
+  padding: 0 3px 0 8px;
+  min-height: 34px;
+  background: none;
+  color: var(--light);
+  font: 500 12px/1.4 var(--cjk);
+  letter-spacing: 0.02em;
+  pointer-events: auto;
+  cursor: pointer;
+  white-space: nowrap;
+}
+:host(.in-task) #lens b {
+  font: inherit;
+}
+:host(.in-task) #lens i {
+  display: inline-flex;
+}
+:host(.in-task) #lens svg {
+  width: 15px;
+  height: 15px;
+}
+:host(.in-task:not(.flat)) #lens [data-art='Orbit'],
+:host(.in-task.flat) #lens [data-art='Workflow'] {
+  display: none;
+}
+:host(.in-task) #lens:hover {
+  background: none;
+  color: #e6fcff;
+}
+:host(.in-task) #lens:hover svg {
+  filter: drop-shadow(0 0 4px #68deff77);
+}
+:host(.in-task) .task-options #lens {
+  margin: 0 8px 0 0;
+}
+#taskBar #taskList,
+:host(.classic) #taskBar {
+  display: none;
+}
+#readActions {
+  display: flex;
+  position: absolute;
+  top: var(--top-edge);
+  right: var(--space);
+  width: var(--pane-width);
+  gap: 5px;
+  z-index: 5;
+}
+#readActions button {
+  flex: 1;
+  border: 1px solid var(--line);
+  background: #0a111cf5;
+}
+/* The final frame of a graph dismissal uses the same rails, even when
+   the task itself is also being dismissed. */
+:host(:not(.compact):not(.classic)) #flow[data-leaving] {
+  inset: var(--column-top) var(--right) var(--bottom) var(--left);
+}
+:host(.in-task:not(.classic)) #flow {
+  inset: var(--top-edge) var(--end) var(--lower-edge) var(--start);
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.graph-options {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 8px 0 14px;
+  height: 38px;
+  background: #070e18;
+  border-top: 1px solid var(--line);
+  color: #8c9db1;
+}
+.graph-options span {
+  margin-right: auto;
+  font: 11px var(--mono);
+}
+.graph-options button {
+  font-size: 11px;
+  color: #b2cce2;
+}
+:host(.in-task) #playback {
+  height: var(--trail-h);
+  border-top: 1px solid var(--line);
+  bottom: 0;
+  background: #050912f7;
+}
+.sequence-label {
+  flex: none;
+}
+.sequence-label i {
+  color: var(--light);
+}
+.sequence-label b {
+  font-size: 13px;
+  font-weight: 500;
+}
+#visits {
+  display: flex;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #334459 transparent;
+  min-width: 0;
+  align-items: center;
+  flex: 1;
+  gap: 0;
+}
+#playback .trail-step {
+  padding: 8px 13px;
+  gap: 6px;
+  border-bottom: 1px solid #a4c3e52d;
+}
+#playback .trail-step span {
+  font: 12px var(--mono);
+  color: var(--tone);
+}
+#playback .trail-step b {
+  font-weight: 500;
+}
+#playback .trail-step small {
+  font: 10px var(--mono);
+  color: var(--tone);
+}
+#playback .trail-step[aria-current] {
+  background: linear-gradient(0deg, color-mix(in srgb, var(--tone) 14%, transparent), transparent);
+  border-bottom-color: var(--tone);
+  color: white;
+}
+.sequence-nav {
+  flex: none;
+  gap: 4px;
+  font: 12px var(--mono);
+  color: var(--ink2);
+}
+.sequence-nav [data-act='prev'] svg {
+  transform: rotate(180deg);
+}
+:host(.in-task.reading) #dialogue {
+  inset: var(--top-edge) var(--space) var(--lower-edge) auto;
+  width: var(--pane-width);
+  height: auto;
+  max-height: none;
+  transform: none;
+  box-shadow: none;
+  border: 1px solid var(--line);
+  background: linear-gradient(125deg, color-mix(in srgb, var(--c) 5%, #060c15), var(--paper) 34%);
+  gap: 0;
+  padding: 0;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+#dialogue .step-head {
+  padding: 12px 17px 0;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+#dialogue .step-head h2 {
+  font: 600 19px/1.45 var(--cjk);
+  margin: 5px 0 9px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  max-height: 84px;
+  overflow: auto;
+}
+.step-line {
+  gap: 4px;
+}
+.step-sign,
+#stepCode {
+  color: var(--c);
+  font: 500 12px var(--mono);
+  letter-spacing: 0.05em;
+}
+#stepHint {
+  margin: 0 auto 0 6px;
+  font: 11px var(--cjk);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#readerTabs {
+  display: flex;
+  gap: clamp(8px, 1vw, 18px);
+  align-items: center;
+}
+#dialogue #readerTabs button {
+  padding: 9px 0 10px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  gap: 5px;
+}
+#dialogue #readerTabs button[aria-pressed='true'] {
+  color: var(--light);
+  border-color: var(--light);
+  background: none;
+}
+#relatedCount {
+  font: 10px var(--mono);
+  color: var(--light);
+}
+#conversation,
+#documentArea,
+#stepInfo {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+#conversation {
+  padding: 0 17px 14px;
+}
+#conversation .meta {
+  padding: 10px 0;
+  letter-spacing: 0;
+  font-family: var(--cjk);
+  color: #97acc3;
+}
+#conversation .rounds:not(:empty) {
+  gap: 5px;
+  margin-top: 13px;
+}
+#conversation .rounds .round {
+  border: 1px solid var(--line);
+  color: #91a7bd;
+  padding: 4px 10px;
+}
+#conversation .rounds .round[aria-pressed='true'] {
+  color: var(--light);
+  border-color: #82e4ed4a;
+  background: #86e8eb0a;
+}
+#conversation .messages {
+  padding: 0 3px 0 0;
+  font-family: var(--cjk);
+  scrollbar-color: #8199ad55 transparent;
+}
+#conversation article {
+  padding: 14px 0 1px;
+  border-top: 1px solid var(--line);
+}
+#conversation article p {
+  margin: 9px 0 13px;
+  font-size: 14px;
+  line-height: 1.76;
+  color: #d5dfeb;
+}
+#conversation article small {
+  font-size: 11px;
+  color: var(--light);
+  margin-top: 0;
+}
+#stepInfo {
+  display: block;
+  overflow: auto;
+  padding: 0 18px 18px;
+  scrollbar-width: thin;
+}
+#stepInfo h3 {
+  font: 600 12px var(--cjk);
+  color: var(--light);
+  margin: 18px 0 6px;
+}
+#stepInfo p {
+  font: 14px/1.7 var(--cjk);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: #d0deef;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#dialogue .inline-doc {
+  padding: 8px 12px;
+  display: block;
+  margin-top: 5px;
+  width: 100%;
+  text-align: left;
+}
+#docStatus {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  background: var(--paper);
+  z-index: 1;
+}
+:host(.in-task.classic) {
+  --start: var(--rail);
+  --light: #95caff;
+  --paper: #1b1f27;
+  --pane-width: var(--reader) !important;
+  --space: 0px;
+  --top-edge: var(--head);
+  --lower-edge: var(--trail-h);
+  --trail-h: 60px;
+}
+:host(.in-task.classic) #playback {
+  left: var(--rail);
+  padding: 0 12px;
+  background: #1b1e25;
+  z-index: 3;
+}
+:host(.in-task.classic) #flow {
+  bottom: var(--trail-h) !important;
+}
+:host(.in-task.classic) #dialogue {
+  background: #1b1f27;
+}
+:host(.in-task.classic:not(.reading)) #readActions {
+  inset: auto 14px calc(var(--trail-h) + 3px) auto;
+  width: auto;
+}
+:host(.in-task.classic:not(.reading)) .graph-options {
+  padding-right: 238px;
+}
+:host(.in-task.classic) .graph-options {
+  background: #191d23;
+}
+:host(.in-task.classic) #readActions button {
+  padding: 4px 10px;
+  background: transparent;
+  border: 0;
+}
+:host(.in-task.wide-canvas) #flow {
+  inset: var(--top-edge) var(--space) var(--lower-edge) !important;
+  z-index: 9;
+}
+:host(.in-task.classic.wide-canvas) #flow {
+  left: var(--rail) !important;
+}
+:host(.wide-reader.in-task.reading) #dialogue {
+  width: min(910px, calc(100% - var(--start) - var(--space)));
+  box-shadow:
+    0 0 0 200vw #01040b96,
+    0 14px 35px #01040b8f;
+  z-index: 11;
+}
+:host(.in-task.wide-reader) #conversation,
+:host(.in-task.wide-reader) #stepInfo {
+  padding-inline: clamp(18px, 4vw, 62px);
+}
+#drawer {
+  z-index: 12;
+}
+/* Short labels and a compact header keep all three tabs reachable at
+   the native, unscaled reading size even on a small laptop. */
+:host(.in-task.reading) #dialogue {
+  container-type: inline-size;
+}
+@container (max-width: 300px) {
+  #dialogue .step-head {
+    padding: 7px 10px 0;
+  }
+  #dialogue .step-head h2 {
+    font-size: 16px;
+    margin: 3px 0 5px;
+  }
+  #dialogue #readerTabs {
+    gap: 11px;
+  }
+  #dialogue #readerTabs button {
+    font-size: 12px;
+    gap: 3px;
+  }
+  #conversation {
+    padding-inline: 10px;
+  }
+  #stepInfo {
+    padding-inline: 10px;
+  }
+  .step-sign {
+    display: none;
+  }
+  #stepHint {
+    margin-left: 2px;
+    font-size: 10px;
+  }
+}
+@media (max-width: 1119px) {
+  :host(.in-task.reading:not(.classic)) #dialogue:not([hidden]) {
+    width: min(360px, 95vw);
+    box-shadow: 0 0 0 110vw #03070b70;
+  }
+  :host(.in-task) #readActions button {
+    padding: 5px 4px;
+    font-size: 11px;
+  }
+  :host(.in-task) #readActions i {
+    display: none;
+  }
+}
+:host(.in-task.compact:not(.classic)) {
+  --space: 9px;
+  --start: var(--space);
+  --end: var(--space);
+  --top-edge: calc(var(--mini-head, 84px) + 46px);
+  --lower-edge: calc(var(--mini-foot, 80px) + 50px);
+  --trail-h: 46px;
+  --pane-width: min(410px, 95vw);
+}
+:host(.in-task.compact:not(.classic)) #taskBar {
+  top: var(--mini-head, 84px);
+  height: 40px;
+  gap: 5px;
+  padding-inline: var(--space);
+  background: #050910d9;
+}
+:host(.in-task.compact) .task-identity {
+  gap: 5px;
+}
+:host(.in-task.compact) .task-identity strong {
+  font-size: 13px;
+}
+:host(.in-task.compact) .task-options {
+  gap: 2px;
+  flex: none;
+}
+:host(.in-task.compact) #taskBar #taskList {
+  display: inline-flex;
+  padding: 4px;
+}
+:host(.in-task.compact) .task-options #lens {
+  margin: 0;
+  font-size: 12px;
+}
+:host(.in-task.compact:not(.classic)) #playback {
+  bottom: var(--mini-foot, 80px);
+  padding-inline: 6px;
+  gap: 4px;
+}
+:host(.in-task.compact) #playback .sequence-label {
+  display: none;
+}
+:host(.in-task.compact:not(.classic)) #readActions {
+  inset: auto 10px calc(var(--lower-edge) + 4px) auto;
+  width: auto;
+}
+:host(.in-task.compact) #readActions button {
+  padding: 6px 9px;
+}
+:host(.in-task.compact:not(.classic):not(.reading)) .graph-options {
+  padding-right: 158px;
+}
+:host(.in-task.compact) #help {
+  display: none;
+}
+:host(.compact.in-task.reading:not(.classic)) #dialogue:not([hidden]) {
+  inset: var(--top-edge) var(--space) var(--lower-edge) auto;
+  width: min(440px, calc(100% - 2 * var(--space)));
+}
+:host(.compact.in-task.wide-reader.reading:not(.classic)) #dialogue:not([hidden]) {
+  inset: 4px;
+  width: auto;
+}
+@media (max-width: 979px), (max-aspect-ratio: 1/1) {
+  :host(.in-task.classic.reading) #flow {
+    right: 0 !important;
+  }
+  :host(.in-task.classic) {
+    --pane-width: min(410px, 94vw) !important;
+  }
+  .sequence-label {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  .graph-options span,
+  #visitPosition {
+    display: none;
+  }
+  #playback {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  :host(.in-task.classic.reading) #dialogue {
+    width: auto;
+    inset: var(--head) 0 var(--trail-h);
+  }
+  :host(.in-task.classic.wide-reader.reading) #dialogue {
+    inset: 4px;
+  }
+  :host(.in-task) .graph-options {
+    padding-inline: 4px !important;
+    justify-content: flex-start;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :host(.in-task.reading) #dialogue:not([hidden]),
+  :host(.in-task) :is(#conversation, #documentArea, #stepInfo):not([hidden]) {
+    animation: task-reveal 0.17s ease-out;
+  }
+}
+@keyframes task-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

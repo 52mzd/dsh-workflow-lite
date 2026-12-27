@@ -1,0 +1,30 @@
+{
+  "id": "app-host-follow",
+  "name": "app-host-follow",
+  "title": "SpecRune App 自动跟随 OpenCode 与 Pi 工作流",
+  "description": "复用现有画布和桌面监控，从外部会话只读获取 SpecRune 任务及步骤，在经典、符文星环和浮窗中跟随更新。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-26",
+  "completedAt": "2026-12-27",
+  "branch": "codex/nsgo-desktop-experiment",
+  "base_branch": "codex/nsgo-desktop-experiment",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-26-app-readonly-sessions",
+    "12-26-app-host-evidence",
+    "12-26-app-follow-integration"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

@@ -1,7 +1,7 @@
 /**
  * dsh-workflow-lite — 工作流中心：放所有**跨工作流、跨会话**的东西。
  *
- * 标题栏和「工作流设置」同一种样子，几页的切换放在标题栏里：前四页是一组分段（按字宽排、带图标），
+ * 标题栏和「工作流设置」同一种样子，几页的切换放在标题栏里：前五页是一组分段（按字宽排、带图标），
  * 「存储」「设置」用得少，是右边关闭旁的两个图标按钮（悬停有名字）：
  * 前四页左栏同一个样子（`list/`）：搜索框旁「视图选项」（分组、排序、筛选，记在本机浏览器里），
  * 分组标题可折叠、滚动时钉在顶上，一项可以出现在几组里。
@@ -9,10 +9,13 @@
  *   查看、改整体状态、移到本会话、删除记录（状态文件另外问要不要一起删）；
  * - **工作流**（`workflows/HubWorkflows.tsx`）：全部工作流，按标签 / 触发 / 修改时间分组；每一行能打标签、就地改名、删除，
  *   标签的改名、删除在组标题上；选一张看它的标签和版本——存、切换、改说明、删除，不用先打开它；
- *   导入、导出工作流包也在这一页；
+ *   导出工作流包也在这一页；
  * - **触发**（`triggers/HubTriggers.tsx`）：所有工作流里的触发器——左栏分组、筛选和「全部暂停」，
  *   右栏选中那个的状态、概览、时间线、按触发方式的那一页和设置（铅笔打开和画布面板同一个对话框）；
  * - **记忆**（`HubMemories.tsx`）：记忆库里的每一条——按类型 / 使用 / 工作流分组；名称、描述、在用的工作流、文件和版本，删掉不用的；
+ * - **发现**（`HubDiscover.tsx`）：加过的来源（源清单）和其中的工作流，导入、查看更新；「添加」是收来源和工作流的唯一入口
+ *   （链接、本机文件、拖进来都行）；
+ *   从来源更新的对话框（`UpdateDialog.tsx`）全中心一个，挂在这里，各页更新完照结果跟上；
  * - **存储**（`HubStorage.tsx`）：数据目录、各样东西的占用，清理已结束的实例与旧版本遗留文件；
  * - **设置**（`HubSettings.tsx`）：插件自己的几项设置（数据目录、步骤上限、自动保存等待……）。
  *
@@ -39,6 +42,7 @@ import {
   shouldMountSecondary,
   slotPhaseOf,
 } from '../../model/hubSwitch.ts'
+import type { PackScope } from '../../model/pack.ts'
 import type { WorkflowLiteRpc } from '../../rpc.ts'
 import { cx } from '../kit/cx.ts'
 import { Icon, type IconName } from '../kit/Icon.tsx'
@@ -49,11 +53,13 @@ import ui from '../kit/ui.module.css'
 import { FadeMark } from '../motion/marks.tsx'
 import { tabDirection } from '../motion/paneTransition.ts'
 import { REDUCED } from '../motion/shared.ts'
+import { HubDiscover } from './discover/HubDiscover.tsx'
 import { HubMemories } from './HubMemories.tsx'
 import { HubSettings, type SettingsJump } from './HubSettings.tsx'
 import { HubStorage } from './HubStorage.tsx'
 import css from './hubDialog.module.css'
 import { HubSlot } from './hubSlot.tsx'
+import { UpdateDialog, type UpdateDone } from './remote/UpdateDialog.tsx'
 import { HubRuns } from './runs/HubRuns.tsx'
 import { HubTriggers } from './triggers/HubTriggers.tsx'
 import { HubWorkflows } from './workflows/HubWorkflows.tsx'
@@ -63,20 +69,23 @@ const PAGES: readonly HubPage[] = [
   'workflows',
   'triggers',
   'memories',
+  'discover',
   'storage',
   'settings',
 ]
 
-/** 分段里的四页（各带图标）、关闭旁边的两页（只有图标）。 */
 /**
- * 前四页：各带一个颜色（页签上的图标一直是这个色，没选中时淡一些），扫一眼按颜色认页。
- * 实例绿（在跑、跑完），工作流是主色蓝，触发琥珀（各处的闪电同色），记忆青（和步骤库里的记忆卡同色）；四色两两分得开。
+ * 分段里的五页（各带图标）、关闭旁边的两页（只有图标）。
+ * 前五页各带一个颜色（页签上的图标一直是这个色，没选中时淡一些），扫一眼按颜色认页。
+ * 实例绿（在跑、跑完），工作流是主色蓝，触发琥珀（各处的闪电同色），记忆青（和步骤库里的记忆卡同色），
+ * 发现珊瑚；五色两两分得开。
  */
 const MAIN: readonly { page: HubPage; label: LocaleKey; icon: IconName; tint: StepColor }[] = [
   { page: 'runs', label: 'hub.runs', icon: 'runs', tint: 'green' },
   { page: 'workflows', label: 'hub.wfPage', icon: 'hub', tint: 'blue' },
   { page: 'triggers', label: 'hub.trgPage', icon: 'bolt', tint: 'amber' },
   { page: 'memories', label: 'hub.memories', icon: 'memory', tint: 'teal' },
+  { page: 'discover', label: 'hub.discover', icon: 'compass', tint: 'coral' },
 ]
 const SIDE: readonly { page: HubPage; label: LocaleKey; icon: IconName }[] = [
   { page: 'storage', label: 'hub.storage', icon: 'storage' },
@@ -124,7 +133,7 @@ export function HubDialog(props: {
   workflows: {
     current: string | null
     /** 导入导出盘点 skill 时站在哪个会话、哪个工作区。 */
-    scope: { cwd?: string; session?: string }
+    scope: PackScope
     flush(): Promise<boolean>
     onReload(): void
     onOpen(name: string): void
@@ -150,6 +159,12 @@ export function HubDialog(props: {
   const [jump, setJump] = useState<SettingsJump | undefined>(
     props.focus?.kind === 'settings' ? props.focus.jump : undefined,
   )
+  /** 「发现」页点了「已导入」：到「工作流」页选中它（`seq` 每次加一）。 */
+  const [reveal, setReveal] = useState<{ name: string; seq: number } | null>(null)
+  /** 正开着更新对话框的那张（各页都从这里打开，全中心只有一个对话框）。 */
+  const [updating, setUpdating] = useState<string | null>(null)
+  /** 最近一次从来源更新的结果：各页据此刷新。 */
+  const [updated, setUpdated] = useState<UpdateDone | null>(null)
   /** 正在进行中的两层交接（旧页退场 + 新页进场）；结束后清空，旧页切回隐藏态。 */
   const [transition, setTransition] = useState<HubTransition | null>(null)
   const shownPageRef = useRef(shownPage)
@@ -238,11 +253,20 @@ export function HubDialog(props: {
   const openTriggerSettings = useCallback((): void => {
     turnRef.current('settings', 'trigger')
   }, [])
+  const openUpdate = useCallback((name: string): void => setUpdating(name), [])
+  const openDiscover = useCallback((): void => {
+    turnRef.current('discover')
+  }, [])
+  const showWorkflow = useCallback((name: string): void => {
+    setReveal((previous) => ({ name, seq: (previous?.seq ?? 0) + 1 }))
+    turnRef.current('workflows')
+  }, [])
 
   const runsActive = pageActiveOf('runs', shownPage, transition)
   const workflowsActive = pageActiveOf('workflows', shownPage, transition)
   const triggersActive = pageActiveOf('triggers', shownPage, transition)
   const memoriesActive = pageActiveOf('memories', shownPage, transition)
+  const discoverActive = pageActiveOf('discover', shownPage, transition)
 
   const runsNode = useMemo(
     () => (
@@ -282,6 +306,11 @@ export function HubDialog(props: {
         active={workflowsActive}
         start={props.focus?.kind === 'workflow' ? props.focus.name : undefined}
         startExport={props.focus?.kind === 'export'}
+        reveal={reveal}
+        host={props.host}
+        onUpdate={openUpdate}
+        onDiscover={openDiscover}
+        updated={updated}
         onNotice={props.onNotice}
         onOpen={openWorkflowAndClose}
       />
@@ -291,8 +320,13 @@ export function HubDialog(props: {
       props.rpc,
       props.session,
       props.workflows,
+      props.host,
       workflowsActive,
       props.focus,
+      reveal,
+      openUpdate,
+      openDiscover,
+      updated,
       props.onNotice,
       openWorkflowAndClose,
     ],
@@ -361,6 +395,38 @@ export function HubDialog(props: {
       memoriesActive,
       props.onNotice,
       openWorkflowAndClose,
+    ],
+  )
+  const discoverNode = useMemo(
+    () => (
+      <HubDiscover
+        t={t}
+        rpc={props.rpc}
+        active={discoverActive}
+        scope={props.workflows.scope}
+        current={props.workflows.current}
+        flush={props.workflows.flush}
+        onReload={props.workflows.onReload}
+        onChanged={props.workflows.onChanged}
+        onShow={showWorkflow}
+        onUpdate={openUpdate}
+        updated={updated}
+        onNotice={props.onNotice}
+      />
+    ),
+    [
+      t,
+      props.rpc,
+      discoverActive,
+      props.workflows.scope,
+      props.workflows.current,
+      props.workflows.flush,
+      props.workflows.onReload,
+      props.workflows.onChanged,
+      showWorkflow,
+      openUpdate,
+      updated,
+      props.onNotice,
     ],
   )
 
@@ -447,6 +513,11 @@ export function HubDialog(props: {
             {memoriesNode}
           </HubSlot>
         )}
+        {visited.has('discover') && (
+          <HubSlot page="discover" phase={phaseOf('discover')} dir={dir}>
+            {discoverNode}
+          </HubSlot>
+        )}
         {shouldMountSecondary('storage', shownPage, transition) && (
           <HubSlot page="storage" phase={phaseOf('storage')} dir={dir}>
             <HubStorage t={t} rpc={props.rpc} onChanged={runs.refresh} />
@@ -463,6 +534,23 @@ export function HubDialog(props: {
           </HubSlot>
         )}
       </div>
+      {updating !== null && (
+        <UpdateDialog
+          t={t}
+          rpc={props.rpc}
+          workflow={updating}
+          scope={props.workflows.scope}
+          current={props.workflows.current}
+          flush={props.workflows.flush}
+          onClose={() => setUpdating(null)}
+          onDone={(name, text, reload) => {
+            setUpdating(null)
+            setUpdated((previous) => ({ workflow: name, text, seq: (previous?.seq ?? 0) + 1 }))
+            if (reload) props.workflows.onReload()
+            props.workflows.onChanged()
+          }}
+        />
+      )}
     </Modal>
   )
 }

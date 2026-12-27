@@ -15,10 +15,12 @@ const SAVED: PluginConfigValues = {
   saveDebounceMs: 400,
   maxResultBytes: 262_144,
   installSkill: true,
+  sidebarEntry: true,
   triggerPort: 3791,
   triggerHost: '127.0.0.1',
   triggerShell: '',
   triggerOutputLines: 300,
+  downloadMirror: '',
 }
 
 describe('设置草稿与数字步进', () => {
@@ -42,16 +44,19 @@ describe('设置草稿与数字步进', () => {
         saveDebounceMs: '1.5',
         maxResultBytes: '0',
         installSkill: false,
+        sidebarEntry: false,
         triggerPort: '80',
         triggerHost: '192.168.1',
         triggerShell: '',
         triggerOutputLines: '300',
+        downloadMirror: '',
       },
       SAVED,
       t,
     )
     expect(values.dataDir).toBe('D:/flows')
     expect(values.installSkill).toBe(false)
+    expect(values.sidebarEntry).toBe(false)
     expect(Object.keys(errors).sort()).toEqual([
       'maxNodes',
       'maxResultBytes',

@@ -71,7 +71,7 @@ export interface StepData extends Record<string, unknown> {
   executorIdle: boolean
   /** 实例视图里的运行状态；模板编辑时为 `null`。 */
   run: StepRun | null
-  onRunStatus: (id: string, anchor: Element) => void
+  onRunStatus: ((id: string, anchor: Element) => void) | undefined
 }
 
 /** 资源卡上的一项（展开时一行一项）。 */

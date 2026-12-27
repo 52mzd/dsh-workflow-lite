@@ -17,6 +17,7 @@ import {
   type StepNode,
   type WorkflowDocument,
 } from '../../src/shared/types.ts'
+import { validateDocument } from '../../src/shared/validate.ts'
 import {
   assertGraphShape,
   cleanWorkflowName,
@@ -248,6 +249,37 @@ describe('任务完成（finish + 空触发）：补全完整流程', () => {
     { id: '3.3', title: 'Commit changes' },
     { id: '3.4', title: 'Wrap-up reminder' },
   ]
+
+  it('复审只替换修复的通过边，保留条件、资源与默认图', async () => {
+    await write('review.md')
+    const input = { task: task(), steps: fullWorkflow }
+    const defaults = deriveDocument(input)
+    const review = deriveDocument({ ...input, fixReturn: '2.2' })
+    expect(review.nodes).toEqual(defaults.nodes)
+    expect(review.edges.map((edge) => edge.id)).toEqual(
+      defaults.edges.map((edge) => (edge.id === '2.3->2.1#pass' ? '2.3->2.2#pass' : edge.id)),
+    )
+    expect(review.edges.find((edge) => edge.id === '2.3->2.2#pass')?.data).toEqual({ when: 'pass' })
+    expect(assertGraphShape(review, fullWorkflow)).toEqual([])
+    expect(deriveDocument({ ...input, fixReturn: '2.1' })).toEqual(defaults)
+    expect(deriveDocument(input)).toEqual(defaults)
+  })
+
+  it('等待修复结果时只暂缓回边，保留回滚分支、文件读写和已有步骤连接', async () => {
+    await write('review.md')
+    const input = { task: task(), steps: fullWorkflow }
+    const graph = deriveDocument({ ...input, fixReturn: null })
+    const defaults = deriveDocument(input)
+    expect(graph.nodes).toEqual(defaults.nodes)
+    expect(graph.edges).toEqual(defaults.edges.filter((edge) => edge.id !== '2.3->2.1#pass'))
+    expect(assertGraphShape(graph, fullWorkflow)).toEqual([])
+    const report = validateDocument(graph, { workflowName: 'Review', maxNodes: 100 })
+    expect(report.save).toEqual([])
+    expect(report.compile).toEqual([])
+    expect(
+      graph.edges.every((edge) => edge.sourceHandle === null && edge.targetHandle === null),
+    ).toBe(true)
+  })
 
   it('全部步骤有证据（14 步）+ 4 个资源 + 完整边（链 / 分支 / 回环 / 读写）', async () => {
     await write('prd.md', 'design.md', 'implement.md', 'review.md')
@@ -713,7 +745,7 @@ describe('workflowNameFor', () => {
 describe('推断步骤标记（1.5 / 2.4）', () => {
   const workflow: WorkflowStep[] = [
     { id: '1.5', title: 'Completion criteria' },
-    // `2.4 回滚` 的正常入边是 `2.3 修复` 的 fail 分支；这里放上 2.3 才走那条边（见 `STEP_BRANCHES`）。
+    // `2.4 回滚` 的正常入边是 `2.3 修复` 的 fail 分支；这里放上 2.3 才走那条边（见 `stepBranches`）。
     { id: '2.3', title: 'Fix findings' },
     { id: '2.4', title: 'Rollback' },
     { id: '3.1', title: 'Debug retrospective' },

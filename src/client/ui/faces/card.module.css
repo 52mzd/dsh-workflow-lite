@@ -150,6 +150,16 @@
   white-space: nowrap;
 }
 
+/* 项目流程用 workflow.md 原标题。两行仍在既有图标与卡片高度内。 */
+:global([data-wl-definition]) .title {
+  display: -webkit-box;
+  line-height: 15px;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 .card[data-run="skipped"] .title {
   text-decoration: line-through;
 }

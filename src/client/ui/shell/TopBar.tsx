@@ -8,9 +8,10 @@
  * @module @xiaoso/dsh-workflow-lite/client/ui/shell/TopBar
  */
 
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback, useContext, useLayoutEffect, useRef } from 'react'
 import type { ValidationProblem } from '../../../shared/types.ts'
 import { withHostProblems } from '../../app/agents.ts'
+import { EmbeddedViewContext, showFollowTools } from '../../app/embeddedView.ts'
 import type { Runs } from '../../app/useRuns.ts'
 import type { Workflow } from '../../app/useWorkflow.ts'
 import type { WorkflowTriggerMarks } from '../../app/useWorkflowTriggerMarks.ts'
@@ -28,8 +29,8 @@ import { FadeMark } from '../motion/marks.tsx'
 import { SwapText } from '../motion/swapText.tsx'
 import run from '../run/run.module.css'
 import { ModePill, type ShowControlsProps } from '../show/ShowControls.tsx'
-import { Launch, type LaunchProps } from './Launch.tsx'
-import { launchControlProps } from './launchProps.ts'
+import { Launch } from './Launch.tsx'
+import { type LaunchControlProps, launchControlProps } from './launchProps.ts'
 import { WorkflowSwitcher } from './WorkflowSwitcher.tsx'
 
 export const NO_SLOTS: TopSlots = { trigger: null, left: null, mode: null, right: null }
@@ -49,18 +50,7 @@ export interface TopBarProps {
   onLocate(nodeId: string): void
   onPreview(): void
   /** 「执行」那一半要的东西。 */
-  launch: Pick<
-    LaunchProps,
-    | 'blocked'
-    | 'starting'
-    | 'session'
-    | 'rows'
-    | 'canCreate'
-    | 'newChoice'
-    | 'agents'
-    | 'onRun'
-    | 'follow'
-  >
+  launch: LaunchControlProps
   onSettings(): void
   /** 打开这张工作流的版本。 */
   onVersions(): void
@@ -70,6 +60,7 @@ export interface TopBarProps {
   runs: Runs
   /** 哪几张工作流有触发开着（名字下拉里的小闪电）。 */
   triggerMarks: WorkflowTriggerMarks
+  onSwitchStart(): void
   onOpenRun(id: string): void
   onOpenHub(): void
   onOpenWorkflow(name: string): void
@@ -105,6 +96,11 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
   const ready = state.phase === 'ready' || (loading && last.current.phase === 'ready')
   const inRun = props.runId !== null
   const view = loading ? last.current : state
+  const followSource = useContext(EmbeddedViewContext)?.followSource
+  const observeOnly =
+    view.readOnly &&
+    (!showFollowTools(followSource, view.sourceKey) ||
+      (followSource !== undefined && props.launch.follow?.running === undefined))
   /** 「编辑 / 展示」那颗的位置：名字药丸一变宽就被挤过去，跟着底面一起滑（见 useGlide 的 followers）。 */
   const modeSeat = useRef<HTMLDivElement | null>(null)
   const pillBox = useRef<HTMLDivElement | null>(null)
@@ -187,7 +183,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
               data-testid="wl-toggle-library"
               data-on={libraryOn}
               // 实例视图、展示模式里没有步骤库：按钮留在原位、点不了，名字下拉的位置才不会跟着挪。
-              disabled={inRun || showing}
+              disabled={inRun || showing || view.readOnly}
               onClick={props.onToggleLibrary}
             >
               <FadeMark on={libraryOn}>
@@ -202,6 +198,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
           wf={wf}
           runs={props.runs}
           triggerMarks={props.triggerMarks}
+          onSwitchStart={props.onSwitchStart}
           onOpenRun={props.onOpenRun}
           onOpenWorkflow={props.onOpenWorkflow}
           onNewWorkflow={props.onNewWorkflow}
@@ -218,23 +215,26 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
               })}
         />
         {inRun && <span ref={props.slotRefs.left} style={{ display: 'contents' }} />}
-        {!inRun && state.name !== null && state.phase !== 'broken' && (
-          <button
-            type="button"
-            data-glide=""
-            className={css.status}
-            data-tone={tone}
-            data-testid="wl-status"
-            aria-live="polite"
-            disabled={tone !== 'error'}
-            data-wl-tip={state.saveError ?? undefined}
-            onClick={wf.retrySave}
-          >
-            <span className={css.dot} />
-            <SwapText text={t(STATUS_TEXT[tone])} />
-            {tone === 'error' && <span className={css.retry}>· {t('common.retry')}</span>}
-          </button>
-        )}
+        {!inRun &&
+          state.name !== null &&
+          state.phase !== 'broken' &&
+          view.view !== 'definition' && (
+            <button
+              type="button"
+              data-glide=""
+              className={css.status}
+              data-tone={tone}
+              data-testid="wl-status"
+              aria-live="polite"
+              disabled={tone !== 'error'}
+              data-wl-tip={state.saveError ?? undefined}
+              onClick={wf.retrySave}
+            >
+              <span className={css.dot} />
+              <SwapText text={t(STATUS_TEXT[tone])} />
+              {tone === 'error' && <span className={css.retry}>· {t('common.retry')}</span>}
+            </button>
+          )}
       </div>
 
       {(inRun || ready) && (
@@ -251,12 +251,8 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
 
       {inRun && <span ref={props.slotRefs.right} style={{ display: 'contents' }} />}
 
-      {ready && !inRun && (
-        <div
-          className={css.right}
-          data-busy={loading || undefined}
-          {...(loading ? { inert: '' } : {})}
-        >
+      {ready && !inRun && view.view !== 'definition' && (
+        <div className={css.right} data-busy={loading || undefined} inert={loading}>
           <ToolsPill
             showing={showing}
             issues={
@@ -265,7 +261,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
                 <Issues
                   t={t}
                   problems={withHostProblems(view.problems, props.hostProblems)}
-                  fix={props.fixIssues}
+                  fix={observeOnly ? undefined : props.fixIssues}
                   onLocate={props.onLocate}
                 />
               ) : null
@@ -315,6 +311,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
               data-pending={props.versionsPending}
               aria-label={t('ver.title')}
               data-testid="wl-versions-open"
+              disabled={view.readOnly}
               onClick={props.onVersions}
             >
               <Icon name="history" size={16} />
@@ -325,7 +322,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
               data-wl-tip={t('pack.exportOpen')}
               aria-label={t('pack.exportOpen')}
               data-testid="wl-export-open"
-              disabled={view.doc === null}
+              disabled={view.doc === null || view.readOnly}
               onClick={props.onExport}
             >
               <Icon name="download" size={16} />
@@ -342,12 +339,14 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
             </button>
           </ToolsPill>
 
-          <Launch
-            t={t}
-            empty={view.doc === null || view.doc.nodes.length === 0}
-            onPreview={props.onPreview}
-            {...launchControlProps(props.launch)}
-          />
+          {!observeOnly && (
+            <Launch
+              t={t}
+              empty={view.doc === null || view.doc.nodes.length === 0}
+              onPreview={props.onPreview}
+              {...launchControlProps(props.launch)}
+            />
+          )}
         </div>
       )}
     </div>

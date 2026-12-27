@@ -24,7 +24,7 @@ import {
 import { hasHistory, syncOps } from '../../shared/runSync.ts'
 import type { WorkflowDocument } from '../../shared/types.ts'
 import { compileDocument } from '../plan.ts'
-import { readFileText, writeFileAtomic } from '../store/atomic.ts'
+import { readFileText, unlinkFile, writeFileAtomic } from '../store/atomic.ts'
 import type { Outcome } from '../store/repoResult.ts'
 import { cursorHint, describeEdits, describeField, groupEdits } from './prompts.ts'
 import { fail, type RunCore } from './runCore.ts'
@@ -71,6 +71,11 @@ function valueAt(root: unknown, path: readonly string[]): EditValue {
 
 function sameValue(a: EditValue, b: EditValue): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function enqueue(record: InstanceRecord, body: string): void {
+  record.pendingNotice =
+    record.pendingNotice === undefined ? body : `${record.pendingNotice}\n\n${body}`
 }
 
 type EditsCore = Pick<
@@ -161,7 +166,7 @@ export class RunEdits {
       await this.core.keepHistory(record, document, previous, check.state.nodes)
     const mtime = (await stat(statePath)).mtimeMs
     if (!notify) return { ok: true, result: { notified: false, mtime, quiet: true } }
-    const notified = await this.tell(record, session, {
+    const notice = this.notice(record, {
       where: statePath,
       edits,
       graph: [],
@@ -169,7 +174,7 @@ export class RunEdits {
       position:
         document === null ? '' : cursorHint(runCursor(document, check.state), check.state.status),
     })
-    return { ok: true, result: { notified, mtime } }
+    return { ok: true, result: { notified: await this.tell(record, session, notice), mtime } }
   }
 
   /** 逐条核对"改前"还是文件里的值，都对上才把改动落到 YAML 上（就地改）。 */
@@ -295,12 +300,13 @@ export class RunEdits {
         problems: blocking,
       })
     }
+    const answers = await this.core.answersOf(record)
     const compiled = await compileDocument(
       this.core.deps.dataDir(),
       record.workflow,
       next,
       [],
-      { answers: await this.core.answersOf(record) },
+      { answers },
       record.cwd,
     )
     if (!compiled.ok) return compiled
@@ -319,10 +325,12 @@ export class RunEdits {
       .map((change) => describeGraphChange(change, document, next))
     const now = isoNow()
     let stateText: string | null = null
+    let previousState: string | null = null
     let state: RunState | null = null
     if (record.statePath !== undefined) {
       const text = await readFileText(record.statePath)
       if (text === null) return fail('not_found', `状态文件不在了：${record.statePath}`)
+      previousState = text
       const doc = parseDocument(text)
       if (doc.errors.length > 0) {
         return fail('blocked', '状态文件现在的 YAML 写法有误，先等模型修好再改', {
@@ -366,49 +374,69 @@ export class RunEdits {
       state = checked.state
     }
 
-    const graphPath = snapshotFile(this.core.deps.dataDir(), record.id)
-    const previous = await readFileText(graphPath)
-    try {
-      await writeFileAtomic(graphPath, writeDocument(next))
-      if (stateText !== null && record.statePath !== undefined) {
-        await writeFileAtomic(record.statePath, stateText)
-      }
-    } catch (error) {
-      // 不留半截：状态没写进去就把快照换回去。
-      if (previous !== null) await writeFileAtomic(graphPath, previous).catch(() => {})
-      return fail('io_error', `保存失败：${error instanceof Error ? error.message : String(error)}`)
-    }
-    await this.core.store.update((index) => {
-      const entry = index.instances.find((candidate) => candidate.id === record.id)
-      if (entry !== undefined) entry.planId = planId
-    })
     const updated: InstanceRecord = { ...record, planId }
-    // 任务描述换成新图的；写不进去也不要紧，模型 resume 时会再写一遍。
-    await this.core.planOf(updated, next, record.cwd).catch(() => undefined)
-    const mtime = record.statePath === undefined ? 0 : (await stat(record.statePath)).mtimeMs
     const quiet = !notify || (graphLines.length === 0 && edits.length === 0)
-    const notified = quiet
-      ? false
-      : await this.tell(updated, session, {
+    const notice = quiet
+      ? undefined
+      : this.notice(updated, {
           ...(record.statePath === undefined ? {} : { where: record.statePath }),
           edits,
           graph: graphLines,
           note,
           position: state === null ? '' : cursorHint(runCursor(next, state), state.status),
         })
+    // 客户端看见新状态编号时，计划必须已经可读。索引最后提交，失败则按相反顺序还原。
+    const undo: Array<() => Promise<void>> = []
+    const publish = async (path: string, text: string, expected?: string | null) => {
+      const previous = await readFileText(path)
+      if (expected !== undefined && previous !== expected) throw new Error('文件已被其他程序修改')
+      await writeFileAtomic(path, text)
+      undo.push(async () => {
+        // 桌面客户端也能直接写状态。失败时不能把它新写的进度覆盖掉。
+        if ((await readFileText(path)) !== text) throw new Error(`文件已被其他程序修改：${path}`)
+        if (previous === null) await unlinkFile(path)
+        else await writeFileAtomic(path, previous)
+      })
+    }
+    const { planFile } = this.core.deps
+    try {
+      const plan = await planFile?.(updated, next, answers)
+      if (plan) await publish(plan.path, plan.text)
+      await publish(snapshotFile(this.core.deps.dataDir(), record.id), writeDocument(next))
+      if (stateText !== null && record.statePath !== undefined) {
+        await publish(record.statePath, stateText, previousState)
+      }
+      await this.core.store.update((index) => {
+        const entry = index.instances.find((candidate) => candidate.id === record.id)
+        if (!entry || entry.planId !== record.planId) throw new Error('实例已经改变')
+        entry.planId = planId
+        if (notice && !this.core.deps.notify) enqueue(entry, notice.body)
+      })
+    } catch (error) {
+      const failures = []
+      for (const restore of undo.reverse()) {
+        try {
+          await restore()
+        } catch (cause) {
+          failures.push(String(cause))
+        }
+      }
+      const detail = failures.length ? `。还原失败，请先检查实例文件：${failures.join('，')}` : ''
+      return fail('io_error', `保存失败，请检查文件权限后重试：${String(error)}${detail}`)
+    }
+    // 插件恢复时会再写一遍任务描述。整卷计划已随快照发布，不能再清空它所在的目录。
+    if (!planFile) await this.core.planOf(updated, next, record.cwd).catch(() => undefined)
+    const mtime = record.statePath === undefined ? 0 : (await stat(record.statePath)).mtimeMs
+    const notified =
+      notice && this.core.deps.notify ? await this.tell(updated, session, notice) : false
     return {
       ok: true,
       result: { notified, mtime, planId, ...(quiet ? { quiet: true as const } : {}) },
     }
   }
 
-  /**
-   * 把用户的改动告诉模型：会话在跑就排进下一步、空闲就开一轮；送不到（会话的 agent 不在）就暂存进索引，
-   * 模型下次调用工具时附上。送到了回 `true`。
-   */
-  private async tell(
+  private notice(
     record: InstanceRecord,
-    session: string | undefined,
     change: {
       /** 写进了哪个文件（状态文件）；只改了不记状态的实例的图时没有。 */
       where?: string
@@ -418,7 +446,7 @@ export class RunEdits {
       note: string | undefined
       position: string
     },
-  ): Promise<boolean> {
+  ) {
     const lines = describeEdits(change.edits)
     const graphLines = change.graph.map((line) => `- ${line}`)
     const what = graphLines.length === 0 ? '运行状态' : lines.length === 0 ? '图' : '图与运行状态'
@@ -430,13 +458,15 @@ export class RunEdits {
     const ask =
       graphLines.length === 0
         ? '请先重新读取状态文件，按最新状态调整接下来的执行：用户指定了下一步就先做它，改回 pending 的步骤要重新执行，skipped 的不再执行，顶层是 waiting 就停下来问用户、cancelled 就结束。之后照常维护状态文件（改之前先重新读）。'
-        : [
-            `图已经变了：先调用 workflow_lite（action=resume，instance=${record.id}）拿最新的计划，按新计划接着做——`,
-            '做完的步骤不用重做（除非状态被改回 pending），新加的步骤按计划的顺序补上，删掉的不再做；各步骤的任务描述文件已经换成新的。',
-            record.statePath === undefined
-              ? ''
-              : '用户指定了下一步就先做它，顶层是 waiting 就停下来问用户、cancelled 就结束。之后照常维护状态。',
-          ].join('')
+        : this.core.deps.planFile
+          ? '图已经变了，请读取最新计划。按新顺序补上新步骤，已完成的步骤不用重做，删掉的步骤不再执行。'
+          : [
+              `图已经变了：先调用 workflow_lite（action=resume，instance=${record.id}）拿最新的计划，按新计划接着做——`,
+              '做完的步骤不用重做（除非状态被改回 pending），新加的步骤按计划的顺序补上，删掉的不再做；各步骤的任务描述文件已经换成新的。',
+              record.statePath === undefined
+                ? ''
+                : '用户指定了下一步就先做它，顶层是 waiting 就停下来问用户、cancelled 就结束。之后照常维护状态。',
+            ].join('')
     const body = [
       `[workflow-lite] 用户在画布上修改了${what}${change.where === undefined ? '' : `，已写入 ${change.where}`}`,
       `实例 ${record.id} · 工作流 ${record.workflow}`,
@@ -449,6 +479,15 @@ export class RunEdits {
       '',
       ask,
     ].join('\n')
+    return { body, summary }
+  }
+
+  /** 送不到的通知暂存进索引，模型下次调用工具时附上。 */
+  private async tell(
+    record: InstanceRecord,
+    session: string | undefined,
+    { body, summary }: { body: string; summary: string },
+  ): Promise<boolean> {
     const owner = record.session ?? session
     let notified = false
     if (owner !== undefined && this.core.deps.notify !== undefined) {
@@ -458,8 +497,7 @@ export class RunEdits {
       await this.core.store.update((current) => {
         const target = current.instances.find((candidate) => candidate.id === record.id)
         if (target === undefined) return
-        target.pendingNotice =
-          target.pendingNotice === undefined ? body : `${target.pendingNotice}\n\n${body}`
+        enqueue(target, body)
       })
     }
     return notified

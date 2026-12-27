@@ -2894,14 +2894,14 @@ describe('派生实例只在内存里（R1-3 / R1-4 集成）', () => {
         }),
       }
       const result = await ensureDerived(deps, task.fact, 'session-a', { owner: true })
-      const saved = await readProjection(dataDir, task.fact.taskRef)
+      const saved = await readProjection(dataDir, task.fact)
       expect(saved?.document).toEqual(result?.document)
       expect(saved?.cursor).toEqual({ seq: 7, time: 1796000000000 })
 
       // viewer 不写投影（R1-1）：先删掉再走 viewer，投影仍为空。
       await rm(dataDir, { recursive: true, force: true })
       await ensureDerived(deps, task.fact, 'viewer', { owner: false })
-      expect(await readProjection(dataDir, task.fact.taskRef)).toBeNull()
+      expect(await readProjection(dataDir, task.fact)).toBeNull()
     } finally {
       await rm(dataDir, { recursive: true, force: true })
     }
@@ -3078,8 +3078,8 @@ describe('派生图：版本 / 改名 / 导出都 blocked（不报 not_found）'
     expect(conflict.code).toBe('conflict')
   })
 
-  it('pack/scan / pack/export：派生图 blocked（不报 not_found）', async () => {
-    for (const endpoint of ['pack/scan', 'pack/export'] as const) {
+  it('pack/scan / pack/export / pack/publish：派生图 blocked（不报 not_found）', async () => {
+    for (const endpoint of ['pack/scan', 'pack/export', 'pack/publish'] as const) {
       const error = failure(
         await dispatchPack(makeDeps(), endpoint, { name: '演示任务', versions: [1] }),
       )
@@ -3330,7 +3330,7 @@ describe('派生图的设置与派发计划', () => {
 
   it('plan/build 对没有实例、没有投影的派生图也能出计划（按 phase 现场生成）', async () => {
     expect(derived.documentOf('演示任务')).toBeUndefined()
-    expect(await readProjection(dataDir, '.specrune/tasks/12-01-demo')).toBeNull()
+    expect(await readProjection(dataDir, followTask().fact)).toBeNull()
 
     const result = await dispatchPlan(makeDeps(), 'plan/build', { name: '演示任务' })
     expect(result.ok).toBe(true)

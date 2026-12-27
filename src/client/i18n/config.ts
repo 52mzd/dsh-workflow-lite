@@ -40,6 +40,12 @@ export const zh = {
   'theme.umberDesc': '带一点暖褐的深色底、琥珀橙强调色',
 
   // ── 插件设置 ────────────────────────────────────────────────
+  'cfg.groupEntry': '入口',
+  'cfg.sidebarEntry': '在侧边栏显示入口',
+  'cfg.sidebarEntryDesc': 'DSH 左侧边栏里放一行「工作流」，不在会话里也能打开工作流。',
+  'cfg.detailTitle': '工作流设置',
+  'cfg.detailMore': '其他设置在「工作流中心 → 设置」里。',
+  'cfg.detailSaving': '正在保存',
   'cfg.groupStorage': '存储',
   'cfg.groupCanvas': '画布',
   'cfg.groupModel': '模型',
@@ -67,6 +73,16 @@ export const zh = {
   'cfg.triggerOutputLines': '最近的输出保留',
   'cfg.triggerOutputLinesDesc':
     '每个带命令的触发器最多留这么多行输出，更早的丢掉；一行超过 2000 字的截断。存在本机。',
+  'cfg.groupImport': '导入与更新',
+  'cfg.downloadMirror': '下载镜像',
+  'cfg.downloadMirrorDesc':
+    '从 GitHub 导入、检查更新慢或打不开时经镜像下载；只改从哪下载，记住的来源不变。镜像没取到时改从原地址再试一次。',
+  'cfg.mirrorOff': '不用',
+  'cfg.mirrorCustom': '自定义',
+  'cfg.mirrorPrefixDesc': '加在原地址前面',
+  'cfg.mirrorJsdelivrDesc': '只认仓库里的文件，新版本可能要过一阵才看得到',
+  'cfg.mirrorCustomDesc': '填一个地址前缀',
+  'cfg.mirrorInvalid': '要是 http 或 https 的地址前缀',
   'cfg.lines': '行',
   'cfg.host.local': '仅本机（127.0.0.1）',
   'cfg.host.any': '所有网卡（0.0.0.0）',
@@ -142,6 +158,13 @@ export const en: Record<keyof typeof zh, string> = {
   'theme.umberDesc': 'Dark base with a hint of brown and an amber accent',
 
   // ── 插件设置 ────────────────────────────────────────────────
+  'cfg.groupEntry': 'Entry',
+  'cfg.sidebarEntry': 'Show in the sidebar',
+  'cfg.sidebarEntryDesc':
+    'Adds a Workflow row to the DSH left sidebar, so workflows open outside a session too.',
+  'cfg.detailTitle': 'Workflow settings',
+  'cfg.detailMore': 'Other settings are in Workflow hub → Settings.',
+  'cfg.detailSaving': 'Saving',
   'cfg.groupStorage': 'Storage',
   'cfg.groupCanvas': 'Canvas',
   'cfg.groupModel': 'Model',
@@ -172,6 +195,16 @@ export const en: Record<keyof typeof zh, string> = {
   'cfg.triggerOutputLines': 'Recent output kept',
   'cfg.triggerOutputLinesDesc':
     'Each trigger that runs a command keeps at most this many lines of output and drops older ones; lines over 2000 characters are cut. Stored on this computer.',
+  'cfg.groupImport': 'Import and updates',
+  'cfg.downloadMirror': 'Download mirror',
+  'cfg.downloadMirrorDesc':
+    'Downloads GitHub files through a mirror when importing or checking for updates is slow or blocked; only where files come from changes, remembered sources stay the same. If the mirror fails, the original address is tried once.',
+  'cfg.mirrorOff': 'Off',
+  'cfg.mirrorCustom': 'Custom',
+  'cfg.mirrorPrefixDesc': 'Put in front of the original address',
+  'cfg.mirrorJsdelivrDesc': 'Repository files only; new versions may take a while to show up',
+  'cfg.mirrorCustomDesc': 'Enter an address prefix',
+  'cfg.mirrorInvalid': 'Must be an http or https address prefix',
   'cfg.lines': 'lines',
   'cfg.host.local': 'This machine only (127.0.0.1)',
   'cfg.host.any': 'All interfaces (0.0.0.0)',

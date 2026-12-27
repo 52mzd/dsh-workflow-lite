@@ -1,0 +1,44 @@
+{
+  "version": "0.18.0",
+  "receipts": {
+    "version": "0.18.1-local.16",
+    "commit": "14f3c97519ef98a1133852574b806a73b12bcc5c",
+    "packages": {
+      "specrune-darwin-arm64": "sha512-HPhMoP03OVJ7e/ImxJSARTOxnP8Ftb/cR4SFm46UFapRVrra84o3FFZ0S5IVljgAJkuJ5w/OJvvrI8yQIgO00A==",
+      "specrune-darwin-x64": "sha512-B8WpbUUgvvh5n2aO3ETTwvvGLl19K0mVsYphRg4L5S4mqzDMgoVR0QXSncd2lTC3QK6NQPi839qgafa7takAHQ==",
+      "specrune-linux-arm64": "sha512-AZtDgaiZj7+hvBEOsblf0Tw3cmcUc62+XuxFXVIXy5MeYpf+v4hwa+eRodyiLUMjaykwm/nLAJOdM4OxSmRFRg==",
+      "specrune-linux-x64": "sha512-mRSzqJI9NQ8/P0oq9o+Nu2zWAWWhkvQcwnD70qnuh5dUPSh61k2pu4daKFf5ss6keag+Llcq2QJ/9X57vSVRag==",
+      "specrune-opencode": "sha512-x+iAGMOmPKfFyy72EQrAqKJ00LXpLPbICMlDqcVsPimRH1QKAMOsutdLvfLusDM3GISDBOvjsGA/AJtzJ7uPVw==",
+      "specrune-pi": "sha512-pEIWQH5PHjmhiGb6st5FSDROFfE+S4xVKa+huCuH6b037/mDI2yREJhpVUvzPrPzCJH5xXeUBoOfqfpkgQ+iUQ==",
+      "specrune-windows-arm64": "sha512-qUlhIT0Ky1TdepHRPQyoHLVPdAUs2hqg844r8y/MPloHUB9NgwCB2NkVjByOqqm2+xCbk3Hmll5AgG7JfG2Fww==",
+      "specrune-windows-x64": "sha512-JULCcgeNqXv2SX1cgeQL7ILNuLnxW4xyxq8LCB5g6f7X9QDsCFQESaGYp2z7sWyvK1bLpvOphJwUitrQR1jrDA=="
+    }
+  },
+  "dsh": {
+    "specrune-dsh-host": {
+      "version": "0.18.0+bridge.82828ce1.1",
+      "commit": "82828ce1f5629e41561e3d023c7ad7878c71eae9",
+      "source": "sha512-W96NE9UywW/ip2Rz6ppL3kRSFVIur5I3juqzfVvk1Z3xnq0A+UPx0OGsqMdj3p2cqTJiDQ6KKReobaBagx+osg=="
+    },
+    "specrune-dsh-host-compat": {
+      "version": "0.18.0+bridge.948a38e0",
+      "commit": "948a38e0d33540f5b5826ccdc65e804c13094d76",
+      "source": "sha512-6BtNIO+WVxCPI4xbIWrgoR/xIql8e9EgTdk8xDSdKzngVShW/a/S9BrUz9DlwYC8fHu5N8Sc4aC4R5R4Nxi6tA=="
+    }
+  },
+  "pnpmVersion": "11.29.1",
+  "packages": {
+    "pnpm": "sha512-wTrf2/a6mt25cUyk3JU4gZ1JwW7T8UL/HVCcJZ34JTePaISqbGc7DGfe1dCOfKXgUjk6TWOPcu85gUcpiYNscw==",
+    "specrune-codex": "sha512-Q4AeFuA8oM2maISbG2D3ui6ukN5xDO77g5t69FH4oDrQP08LZgaWoBiseywmF5h/xm0K7DtcJrALX44moiDWHQ==",
+    "specrune-opencode": "sha512-6fNAwmPz47CsbXRY4kxyqSm9LD6zvNFOcfudkVTZGn/SfpKFaSo3PXkosWHhzJfjyZ0AE49vL5ErB08b+Aer3Q==",
+    "specrune-pi": "sha512-tnLasK388AQ34pBii9apSr4CTur+W3H2FVxTxasr3e1JOEJPmIHMHz/ugZsr28bKsdQjboaLq2p9iXBhzp0+NA==",
+    "specrune-dsh-host": "sha512-A0d5jzxbJJ2ALUFD6IxQOyE9pOwq2i+QOIlXKSsVOfcQaRj0NdDfVQNNkXXidWZF3u38tL/0QI66cq/xQ4iEQQ==",
+    "specrune-darwin-x64": "sha512-TbpWKkMSr6o9xfRZ97odIi2UoKp0cvzjPumKUpbTC5MvTqaI6Nlhw1GmlWskAoG6WIUdQA9Z23aAOnkBAOhlUA==",
+    "specrune-darwin-arm64": "sha512-2rREpPk6wMageH4vJBg+lOgi2xy5LBMy1dW7GGXjS4LSMTCnOer3OEE4JeglScN3BBRom/4/0tugyGLAqb5ddg==",
+    "specrune-linux-x64": "sha512-4Hz/B7dY+OSN89aziFHwJmwS/2LkeZujBSP2CJZaxbYi/OXglJolEpKaqE2THFlrfTszDz430fzr+OBNUgwaVg==",
+    "specrune-linux-arm64": "sha512-cZcRCPb5kw8Y7Vj6+BI41gZ4WmNdjQ0EMztRMRODr8qlOhmcK1mdikzaVuR77fFVOtkZ6vIwC+PEU1cTLP+ZHg==",
+    "specrune-windows-x64": "sha512-bW5ON5MtEimJlvE0BaKwL1nWCx6RPpurPaXzch2aM5OHebhd8fD7IhJNgfe7Vr+l4uktU0OwtUv6BLja30Fsbw==",
+    "specrune-windows-arm64": "sha512-Kqm1gMeLmgyJQL6HfxbQS+FCHh5W9FK2Fo+3bFjBaE9jmvds8a+nf6acqCAxZvQ2N632kvKVrthrEWvscQBEPQ==",
+    "specrune-dsh-host-compat": "sha512-nZs3OsvCAoKGDDEy5pKJHq/I21h3uwZsO99I/0SiFSHBewlHXstfdYXZDE9I9/OR1sQGM00V8ItpadDvNuyyTQ=="
+  }
+}

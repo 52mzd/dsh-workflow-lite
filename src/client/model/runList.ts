@@ -9,8 +9,25 @@
  */
 
 import { type InstanceSummary, isTracked } from '../../shared/runState.ts'
+import type { WorkflowEntry } from '../../shared/types.ts'
 import { workspaceKey } from './hubRuns.ts'
 import { fixedOrder, type ListSpec, type StoredView } from './listView.ts'
+
+/** 实例记的是创建时的名字。模板改名后仍按固定 ID 找，只有旧实例才能按名字找。 */
+export function runTemplate(
+  instance: InstanceSummary | undefined,
+  workflows: readonly Pick<WorkflowEntry, 'name' | 'workflowId' | 'sourceKey'>[],
+): string | undefined {
+  if (!instance) return undefined
+  if (instance.sourceKey) {
+    return workflows.find((entry) => entry.sourceKey === instance.sourceKey)?.name
+  }
+  return workflows.find((entry) =>
+    instance.workflowId === undefined
+      ? entry.name === instance.workflow
+      : entry.workflowId === instance.workflowId,
+  )?.name
+}
 
 export type RunGroupBy = 'workspace' | 'workflow' | 'status' | 'session' | 'none'
 export type RunSortBy = 'created' | 'updated' | 'name'

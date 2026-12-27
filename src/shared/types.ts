@@ -845,6 +845,11 @@ export interface WorkflowEntry {
   readonly?: true
   /** 派生图来自哪个工作区（列表分组用；文件图没有）。 */
   workspace?: string
+  /** 来源内的稳定引用。结合工作区定位派生图，不依赖可能重名的标题。 */
+  sourceRef?: string
+  /** 按来源恢复和打开只读图，标题变更或同名时仍能核对。 */
+  sourceKey?: string
+  hasDefinition?: true
   /** 派生图对应任务的原始状态（`task.json` 的 `status`，如 `in_progress` / `completed`）。 */
   status?: string
   /**
@@ -867,6 +872,8 @@ export interface VersionEntry {
   note: string
   /** 切换到别的版本之前自动存的那份：切到的是哪个版本。 */
   autoBefore?: number
+  /** 从来源收到的版本：来源那边的编号（「来源 vN」）。 */
+  upstream?: number
   nodeCount: number
   /** 这一版里开着的触发卡片数（没有不给）：切换时问恢复当时的开关还是全部关掉。 */
   switchedOn?: number

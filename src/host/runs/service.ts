@@ -135,8 +135,9 @@ export class RunService {
   latest(
     workflow: string,
     targets: readonly { node: string; value: string }[],
+    workspace?: string,
   ): Promise<RunLatestResponse> {
-    return this.reader.latest(workflow, targets)
+    return this.reader.latest(workflow, targets, workspace)
   }
 
   /** 看实例里的一份产出文件（文件面板与查看框）。 */

@@ -12,6 +12,7 @@ import type { WorkflowDocument } from '../../../../shared/types.ts'
 import type { T } from '../../../i18n.ts'
 import type { Selection } from '../../../model/editor.ts'
 import { cardSize, RES_H } from '../../../model/layout.ts'
+import { isLiveEdge } from '../../../model/liveEdge.ts'
 import { samePlain } from '../../../model/samePlain.ts'
 import { whenKind } from '../../../model/whenKind.ts'
 import { cx } from '../../kit/cx.ts'
@@ -51,7 +52,7 @@ export interface EdgesInput {
   t: T
   run: RunDecor | undefined
   /** 连线对象缓存（传 ref 本身：读写的是调用那一刻的 `.current`）。 */
-  edgeCache: React.MutableRefObject<EdgeCache>
+  edgeCache: React.RefObject<EdgeCache>
 }
 
 export function buildEdges({
@@ -111,7 +112,7 @@ export function buildEdges({
       spotlight !== null && (idKey(edge.source) === spotlight || idKey(edge.target) === spotlight)
     // 实例视图：走过的线照常、没走过的淡下去；通往正在执行的步骤的线上跑光带。
     const taken = run === undefined || run.taken.has(edge.id)
-    const live = run !== undefined && taken && run.nodes[edge.target]?.status === 'running'
+    const live = run !== undefined && taken && isLiveEdge(edge.id, run.nodes[edge.target])
     const active = selected || edge.id === hoverEdge || touches || live
     const lit = touches || selected
     const untaken = !taken && !selected

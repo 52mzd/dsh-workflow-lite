@@ -69,6 +69,32 @@ export const zh = {
   'starter.tasks.implement': '实施计划',
   'starter.tasks.review': '审查报告',
   'starter.tasks.resourceNote': '相对路径占位：把 <task> 换成实际任务目录',
+  'starter.tasks.documentNote':
+    '若路径中仍有占位符，先换成实际任务目录。先读已有文档，保留原文和历史记录。',
+  'starter.tasks.createDesc': '复用关联任务，或准备新任务',
+  'starter.tasks.createPrompt':
+    '已关联任务时，先读已有资料，沿用当前任务，不另建任务或覆盖文档。未关联时，按本次目标和范围准备新任务的计划。',
+  'starter.tasks.explorePrompt':
+    '复用关联任务已有的需求、设计和实施计划，不覆盖已有文档。确认目标、范围和可验证的验收标准，按需补充缺失的内容。未关联时可在本次任务目录创建计划。',
+  'starter.tasks.researchPrompt':
+    '需要调研时，核对资料与现有实现，记录来源和取舍。否则继续下一步。',
+  'starter.tasks.activatePrompt':
+    '核对已有的任务关联。需要激活新任务时，先向用户说明目标和验收标准，得到确认后再激活。',
+  'starter.tasks.reviewPrompt':
+    '每轮都独立审查当前改动，先核实审查报告中未解决或已修复的问题，再按验收标准和规范复查。只追加审查记录，不修改代码。\n全部问题已处理且没有新增阻塞或重要问题时，最后一行写 `VERDICT: pass`，否则写 `VERDICT: fail`。',
+  'starter.tasks.fixPrompt':
+    '先核对审查轮数，默认上限为 3 轮。已达上限或无法继续时停止修改，说明原因，最后一行写 `VERDICT: fail`。否则逐项修复，在审查报告中追加修复记录和验证证据，保留问题待复核。修好后最后一行写 `VERDICT: pass`，交回独立审查。',
+  'starter.tasks.rollbackDesc': '停止并报告，按要求回滚',
+  'starter.tasks.rollbackPrompt':
+    '停止执行，保留现有改动，向用户报告未解决的问题并等待指示。仅在用户明确要求回滚时，核对范围后撤回指定的改动，保留其他工作。',
+  'starter.tasks.retroDesc': '按需复盘调试过程',
+  'starter.tasks.retroPrompt': '按需复盘耗时的调试过程，记录根因和预防措施。无需复盘时直接继续。',
+  'starter.tasks.specPrompt': '先读相关规范。只有新增可复用的契约或约定时才更新，避免重复。',
+  'starter.tasks.commitDesc': '准备提交说明，按要求提交',
+  'starter.tasks.commitPrompt':
+    '核对本次改动及验证结果，拟写提交说明。仅在用户明确要求时才提交指定改动，不推送或发布。',
+  'starter.tasks.reportPrompt':
+    '逐项核对验收标准，汇总产物、验证证据、剩余风险和待用户决定的事项。不擅自完成或归档任务，不发布。',
   'preset.report.label': '汇总',
   'preset.report.desc': '写给人看的结论',
   'preset.report.prompt':
@@ -208,6 +234,34 @@ export const en: Record<keyof typeof zh, string> = {
   'starter.tasks.review': 'Review report',
   'starter.tasks.resourceNote':
     'Relative-path placeholder: replace <task> with the real task folder',
+  'starter.tasks.documentNote':
+    'Replace any remaining path placeholder with the actual task folder. Read existing documents first and preserve their contents and history.',
+  'starter.tasks.createDesc': 'Reuse the linked task or plan a new one',
+  'starter.tasks.createPrompt':
+    'If a task is linked, read and reuse its existing materials. Do not create another task or overwrite its documents. Otherwise, prepare a new plan based on the goal and scope.',
+  'starter.tasks.explorePrompt':
+    'Reuse the linked requirements, design and implementation plan. Do not overwrite existing documents. Confirm the goal, scope and testable acceptance criteria, filling gaps as needed. If no task is linked, you can create a plan in the task folder for this run.',
+  'starter.tasks.researchPrompt':
+    'If research is needed, check sources and existing implementations and record the trade-offs. Otherwise, continue to the next step.',
+  'starter.tasks.activatePrompt':
+    'Check the current task link. Before activating a new task, explain the goal and acceptance criteria to the user and wait for confirmation.',
+  'starter.tasks.reviewPrompt':
+    'Review the current changes independently each round. Verify open and fixed findings first, then check the acceptance criteria and specs. Append to the review report without changing code.\nIf all findings are resolved and there are no new blockers or major issues, end with `VERDICT: pass`. Otherwise, end with `VERDICT: fail`.',
+  'starter.tasks.fixPrompt':
+    'Check the review budget first. The default limit is 3 rounds. If the limit has been reached or progress is blocked, stop editing, explain why and end with `VERDICT: fail`. Otherwise, fix each finding and append the fixes and evidence to the review report. Leave verification to a fresh review. Once fixed, end with `VERDICT: pass`.',
+  'starter.tasks.rollbackDesc': 'Stop and report. Roll back on request.',
+  'starter.tasks.rollbackPrompt':
+    'Stop execution, preserve the changes, report outstanding findings and wait for instructions. Roll back only if the user explicitly requests it. Confirm the scope and revert only the specified changes, preserving all other work.',
+  'starter.tasks.retroDesc': 'Review debugging if needed',
+  'starter.tasks.retroPrompt':
+    'If needed, identify the cause of a lengthy debugging session and how to prevent a recurrence. Otherwise, continue.',
+  'starter.tasks.specPrompt':
+    'Read the relevant specs. Update them only for new, reusable contracts or conventions. Avoid duplication.',
+  'starter.tasks.commitDesc': 'Draft a message. Commit on request.',
+  'starter.tasks.commitPrompt':
+    'Check the changes and verification results and draft a commit message. Commit the specified changes only if the user explicitly requests it. Do not push or publish.',
+  'starter.tasks.reportPrompt':
+    'Verify each acceptance criterion and summarise the deliverables, evidence, risks and outstanding decisions. Do not complete or archive the task without explicit permission. Do not publish.',
   'preset.report.label': 'Summarise',
   'preset.report.desc': 'Write the conclusion for a human',
   'preset.report.prompt':

@@ -704,6 +704,8 @@ export interface InstanceSummary {
   id: string
   workflow: string
   workflowId?: string
+  /** 派生实例返回对应的只读图时按来源匹配。 */
+  sourceKey?: string
   planId: string
   mode: ExecutionMode
   goal?: string

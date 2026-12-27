@@ -222,6 +222,30 @@ export class FireLog {
     return row === undefined ? undefined : (toRecord(row) ?? undefined)
   }
 
+  /** 最后一次发出去的触发。排队后才放行的按实际放行时刻算。 */
+  lastSent(workflow: string, node: string): FireRecord | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT ${COLUMNS} FROM trigger_fires
+         WHERE workflow = ? AND node = ? AND outcome = 'sent'
+         ORDER BY ${SENT_AT} DESC, seq DESC LIMIT 1`,
+      )
+      .get(workflow, node)
+    return row === undefined ? undefined : (toRecord(row) ?? undefined)
+  }
+
+  /** 延迟回执补记了更早的失败。停用原因取实际派发顺序中最近的自动失败。 */
+  lastAutomaticFailure(workflow: string, node: string): string | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT reason FROM trigger_fires
+         WHERE workflow = ? AND node = ? AND outcome = 'failed' AND channel != 'now'
+         ORDER BY ${SENT_AT} DESC, seq DESC LIMIT 1`,
+      )
+      .get(workflow, node)
+    return text(row?.reason)
+  }
+
   /** 全部卡片各自最近一次触发（`trigger/all` 一次查完，避免每张卡单独 prepare 一次）。 */
   lastAll(): FireRecord[] {
     return toRecords(
@@ -346,7 +370,7 @@ export class FireLog {
     const result = this.db
       .prepare(
         `UPDATE trigger_fires SET outcome = ?, reason = ?, session = ?, agent = ?, sent_at = ?
-         WHERE id = ? AND outcome = 'queued'`,
+         WHERE id = ? AND outcome = 'queued' AND instance IS NULL`,
       )
       .run(outcome, extra.reason ?? null, extra.session ?? null, agent, sentAt, id)
     return Number(result.changes) > 0
@@ -356,7 +380,7 @@ export class FireLog {
   cancel(id: string, reason: string): boolean {
     const result = this.db
       .prepare(
-        `UPDATE trigger_fires SET outcome = 'skipped', reason = ? WHERE id = ? AND outcome = 'queued'`,
+        `UPDATE trigger_fires SET outcome = 'skipped', reason = ? WHERE id = ? AND outcome = 'queued' AND instance IS NULL`,
       )
       .run(reason, id)
     return Number(result.changes) > 0
@@ -367,7 +391,7 @@ export class FireLog {
     const result = this.db
       .prepare(
         `UPDATE trigger_fires SET outcome = 'skipped', reason = ?
-         WHERE workflow = ? AND node = ? AND outcome = 'queued'`,
+         WHERE workflow = ? AND node = ? AND outcome = 'queued' AND instance IS NULL`,
       )
       .run(reason, workflow, node)
     return Number(result.changes)
@@ -453,6 +477,50 @@ export class FireLog {
     this.db
       .prepare('UPDATE trigger_fires SET instance = ?, joined = 0 WHERE id = ?')
       .run(instance, id)
+  }
+
+  /** 宿主已为排队项准备好实例，派发中不能再取消或重复领取。 */
+  claimDelivery(id: string, instance: string, at: number, agent?: SessionAgent): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE trigger_fires SET instance = ?, sent_at = ?, agent = ?
+         WHERE id = ? AND outcome = 'queued' AND instance IS NULL`,
+      )
+      .run(instance, at, agent === undefined ? null : JSON.stringify(agent), id)
+    return Number(result.changes) > 0
+  }
+
+  /** 已分配实例、未收到确认的派发不能重新执行，超时后从排队项中移出。 */
+  expireDeliveries(before: number, reason: string): string[] {
+    return this.db
+      .prepare(
+        `UPDATE trigger_fires SET outcome = 'failed', reason = ?
+         WHERE outcome = 'queued' AND instance IS NOT NULL AND ${SENT_AT} < ? RETURNING id`,
+      )
+      .all(reason, before)
+      .map((row) => String(row.id))
+  }
+
+  /** 宿主确认启动，或在客户端收到指令前拒绝。旧回执不能覆盖另一实例或已记下的失败。 */
+  deliveryResult(id: string, instance: string, reason?: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE trigger_fires SET outcome = ?, reason = ?
+         WHERE id = ? AND instance = ? AND (outcome = 'queued' OR (outcome = 'sent' AND ? IS NOT NULL))`,
+      )
+      .run(reason === undefined ? 'sent' : 'failed', reason ?? null, id, instance, reason ?? null)
+    return Number(result.changes) > 0
+  }
+
+  /** 只记接收触发的首个真实会话，之后手动转交实例不改历史。 */
+  bindSession(id: string, instance: string, session: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE trigger_fires SET session = ?
+         WHERE id = ? AND instance = ? AND session IS NULL AND joined = 0 AND outcome IN ('queued', 'sent')`,
+      )
+      .run(session, id, instance)
+    return Number(result.changes) > 0
   }
 
   /** 模型按触发条件判断这次不需要执行：记下它给的原因。 */

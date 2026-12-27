@@ -80,10 +80,12 @@ beforeEach(async () => {
       saveDebounceMs: 500,
       maxResultBytes: 262_144,
       installSkill: true,
+      sidebarEntry: true,
       triggerPort: 3791,
       triggerHost: '127.0.0.1',
       triggerShell: '',
       triggerOutputLines: 500,
+      downloadMirror: '',
     }),
   })
 })

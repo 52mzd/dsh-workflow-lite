@@ -8,11 +8,15 @@ import type { PackExportRequest, PackMemoryAction, PackSkillAction } from '../..
 import type { ChoiceKeep } from '../../shared/sessionChoice.ts'
 import type { SkillBrowseRequest, SkillBuildRequest, SkillMeta } from '../../shared/skillPack.ts'
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
-import { exportPack, type PackDeps, scanPack } from '../pack/exporter.ts'
-import { applyPack, inspectPack } from '../pack/importer.ts'
+import { exportPack, scanPack } from '../pack/exporter.ts'
+import { applyPack } from '../pack/importer.ts'
+import { inspectPack } from '../pack/inspect.ts'
+import { publishPack } from '../pack/publisher.ts'
 import { skillDir, skillFile, skillImage } from '../pack/skillBrowse.ts'
 import { exportSkill, previewSkill } from '../pack/skillExporter.ts'
 import { appendChunk, discard, readChunk } from '../pack/staging.ts'
+import { recordOrigin } from '../remote/origins.ts'
+import { packDeps, readScope, remoteDeps } from './featureDeps.ts'
 import {
   asRecord,
   fail,
@@ -148,28 +152,20 @@ function readExportPicks(
   }
 }
 
-/** 看 skill 时站在哪个会话、哪个工作区。 */
-function readScope(input: Record<string, unknown>): { cwd?: string; session?: string } {
-  const cwd = optionalString(input, 'cwd')
-  const session = optionalString(input, 'session')
-  return {
-    ...(cwd === undefined ? {} : { cwd }),
-    ...(session === undefined ? {} : { session }),
+/** 导出、发布共用：哪张、哪几版、打包哪些、怎么带，以及发布地址。 */
+function readExport(input: Record<string, unknown>): PackExportRequest {
+  const pack = input.pack ?? []
+  if (!Array.isArray(pack) || !pack.every((key) => typeof key === 'string')) {
+    throw new Error('pack must be a list of keys')
   }
-}
-
-function packDeps(deps: RpcDeps): PackDeps {
+  const source = optionalString(input, 'source')
   return {
-    dataDir: deps.dataDir(),
-    repository: deps.repository,
-    ...(deps.skills === undefined ? {} : { skills: deps.skills }),
-    skillsRoot: deps.pack.skillsRoot,
-    plugin: deps.pack.plugin,
-    ...(deps.pack.validate === undefined ? {} : { validate: deps.pack.validate }),
-    ...(deps.pack.mcp === undefined ? {} : { mcp: deps.pack.mcp }),
-    catalog: () => deps.sessions.catalog(),
-    // 导入时检查触发卡片占用的地址：图从注册表读（与画布 / 触发器同一条路）。
-    graphOf: (name) => deps.graphs.graphOf(name),
+    name: requireString(input, 'name'),
+    versions: requireNumbers(input, 'versions'),
+    pack: pack as string[],
+    ...readExportPicks(input),
+    ...(source === undefined ? {} : { source }),
+    ...readScope(input),
   }
 }
 
@@ -178,16 +174,17 @@ export async function dispatchPack(
   endpoint: Extract<WorkflowLiteEndpoint, `pack/${string}`>,
   payload: unknown,
 ): Promise<RpcResult<unknown>> {
+  const input = asRecord(payload)
+  // 只读来源的图实时生成、没有版本：在扫描、导出和发布前统一挡住，避免误报「图不存在」。
+  if (endpoint === 'pack/scan' || endpoint === 'pack/export' || endpoint === 'pack/publish') {
+    if (await deps.graphs.isReadonly(requireString(input, 'name'))) {
+      return fail('blocked', '只读来源的图不能导出为包')
+    }
+  }
   switch (endpoint) {
     case 'pack/scan': {
-      const input = asRecord(payload)
-      const name = requireString(input, 'name')
-      // 只读来源的图内容实时生成、没有版本：挡在挑版本之前，别让 readVersion 报成「图不存在」。
-      if (await deps.graphs.isReadonly(name)) {
-        return fail('blocked', '只读来源的图不能导出为包')
-      }
       const outcome = await scanPack(packDeps(deps), {
-        name,
+        name: requireString(input, 'name'),
         versions: requireNumbers(input, 'versions'),
         ...readScope(input),
       })
@@ -196,29 +193,25 @@ export async function dispatchPack(
     }
 
     case 'pack/export': {
-      const input = asRecord(payload)
-      const name = requireString(input, 'name')
-      // 同上：只读来源的图没有版本，导出不成包。
-      if (await deps.graphs.isReadonly(name)) {
-        return fail('blocked', '只读来源的图不能导出为包')
-      }
-      const pack = input.pack ?? []
-      if (!Array.isArray(pack) || !pack.every((key) => typeof key === 'string')) {
-        throw new Error('pack must be a list of keys')
-      }
-      const outcome = await exportPack(packDeps(deps), {
-        name,
-        versions: requireNumbers(input, 'versions'),
-        pack: pack as string[],
-        ...readExportPicks(input),
-        ...readScope(input),
+      const outcome = await exportPack(packDeps(deps), readExport(input))
+      if (!outcome.ok) return failFrom(outcome.error)
+      return ok(outcome.result)
+    }
+
+    case 'pack/publish': {
+      const baseUrl = optionalString(input, 'baseUrl')
+      const sourceName = optionalString(input, 'sourceName')
+      const outcome = await publishPack(packDeps(deps), {
+        ...readExport(input),
+        folder: requireString(input, 'folder'),
+        ...(baseUrl === undefined ? {} : { baseUrl }),
+        ...(sourceName === undefined ? {} : { sourceName }),
       })
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
 
     case 'pack/read': {
-      const input = asRecord(payload)
       const offset = typeof input.offset === 'number' ? input.offset : 0
       const outcome = await readChunk(deps.dataDir(), requireString(input, 'token'), offset)
       if (!outcome.ok) return failFrom(outcome.error)
@@ -226,7 +219,6 @@ export async function dispatchPack(
     }
 
     case 'pack/upload': {
-      const input = asRecord(payload)
       const offset = typeof input.offset === 'number' ? input.offset : -1
       const data = typeof input.data === 'string' ? input.data : ''
       const outcome = await appendChunk(
@@ -240,7 +232,6 @@ export async function dispatchPack(
     }
 
     case 'pack/inspect': {
-      const input = asRecord(payload)
       const outcome = await inspectPack(packDeps(deps), {
         token: requireString(input, 'token'),
         ...readScope(input),
@@ -250,7 +241,6 @@ export async function dispatchPack(
     }
 
     case 'pack/apply': {
-      const input = asRecord(payload)
       const mode = input.mode
       if (mode !== 'new' && mode !== 'merge') throw new Error('mode must be new or merge')
       const assets = input.assets
@@ -281,6 +271,10 @@ export async function dispatchPack(
         }
       }
       const enable = optionalStrings(input, 'enable')
+      const versions = input.versions
+      if (versions !== undefined && versions !== 'all' && versions !== 'latest') {
+        throw new Error('versions must be all or latest')
+      }
       const outcome = await applyPack(packDeps(deps), {
         token: requireString(input, 'token'),
         mode,
@@ -289,26 +283,31 @@ export async function dispatchPack(
         skills,
         memories,
         ...(enable === undefined ? {} : { enable }),
+        ...(input.remember === true ? { remember: true } : {}),
+        ...(versions === undefined ? {} : { versions }),
         ...readScope(input),
       })
       if (!outcome.ok) return failFrom(outcome.error)
-      return ok(outcome.result)
+      const { origin, latest, ...result } = outcome.result
+      // 勾了「记住来源」：记在这张工作流的身份上（记不上不算导入失败）。
+      if (origin !== undefined) {
+        await recordOrigin(remoteDeps(deps), result.name, origin, latest).catch(() => undefined)
+      }
+      return ok(result)
     }
 
     case 'pack/discard': {
-      const input = asRecord(payload)
       await discard(deps.dataDir(), requireString(input, 'token'))
       return ok({ removed: true })
     }
 
     case 'pack/skillPreview': {
-      const outcome = await previewSkill(packDeps(deps), readSkillBuild(asRecord(payload)))
+      const outcome = await previewSkill(packDeps(deps), readSkillBuild(input))
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
 
     case 'pack/skillExport': {
-      const input = asRecord(payload)
       const target = input.target
       if (target !== 'zip' && target !== 'install') throw new Error('target must be zip or install')
       const outcome = await exportSkill(packDeps(deps), {
@@ -322,19 +321,18 @@ export async function dispatchPack(
     }
 
     case 'pack/skillDir': {
-      const outcome = await skillDir(deps.dataDir(), readSkillBrowse(asRecord(payload)))
+      const outcome = await skillDir(deps.dataDir(), readSkillBrowse(input))
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
 
     case 'pack/skillFile': {
-      const outcome = await skillFile(deps.dataDir(), readSkillBrowse(asRecord(payload)))
+      const outcome = await skillFile(deps.dataDir(), readSkillBrowse(input))
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }
 
     case 'pack/skillImage': {
-      const input = asRecord(payload)
       const src = optionalString(input, 'src')
       const outcome = await skillImage(deps.dataDir(), {
         ...readSkillBrowse(input),

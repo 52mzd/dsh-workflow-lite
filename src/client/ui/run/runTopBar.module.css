@@ -26,6 +26,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 先收起次要文案，保留步骤状态、进度和所有可点击操作。 */
+@container (max-width: 1180px) {
+  .copyLabel {
+    display: none;
+  }
+}
+
+@container (max-width: 1020px) {
+  .switchTime,
+  .templateLabel {
+    display: none;
+  }
+}
+
+@container (max-width: 860px) {
+  .switchKind {
+    display: none;
+  }
+}
+
 /* ── 实例列表（顶栏下拉里的一行）──────────────────── */
 
 /*

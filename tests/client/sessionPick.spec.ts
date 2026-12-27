@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readSessionPick, restoredRun, writeSessionPick } from '../../src/client/app/sessionPick.ts'
+import { PAGE_PLACE, type ViewPlace } from '../../src/client/app/viewPlace.ts'
+
+const at = (session: string): ViewPlace => ({ kind: 'session', session })
 
 describe('sessionPick', () => {
   let store: Map<string, string>
@@ -15,19 +18,42 @@ describe('sessionPick', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  it('按会话隔离读写并在换回编辑时清除实例，无会话/损坏数据时返回 null', () => {
-    writeSessionPick('s1', { workflow: '日报', run: 'r1' })
-    writeSessionPick('s2', { workflow: '巡检' })
-    expect(readSessionPick('s1')).toEqual({ workflow: '日报', run: 'r1' })
-    expect(readSessionPick('s2')).toEqual({ workflow: '巡检' })
-    expect(readSessionPick('s3')).toBeNull()
-    expect(readSessionPick(undefined)).toBeNull()
+  it('工作区恢复任务时保留来源和只读视图，同名切换也会更新', () => {
+    const project = { kind: 'page', workspace: '/one' } as const
+    writeSessionPick(project, { workflow: 'A', sourceKey: 'first', view: 'definition' })
+    expect(readSessionPick(project)).toEqual({
+      workflow: 'A',
+      sourceKey: 'first',
+      view: 'definition',
+    })
+    writeSessionPick(project, { workflow: 'A', sourceKey: 'second' })
+    expect(readSessionPick(project)).toEqual({ workflow: 'A', sourceKey: 'second' })
+  })
 
-    writeSessionPick('s1', { workflow: '日报' })
-    expect(readSessionPick('s1')).toEqual({ workflow: '日报' })
+  it('独立窗口按工作区恢复，不串到侧边栏或其他项目', () => {
+    const project = { kind: 'page', workspace: '/one' } as const
+    writeSessionPick(project, { workflow: '巡检', run: 'r1' })
+    expect(readSessionPick({ kind: 'page', workspace: '/two' })).toBeNull()
+    expect(readSessionPick(PAGE_PLACE)).toBeNull()
+    expect(readSessionPick(project)).toEqual({ workflow: '巡检', run: 'r1' })
+  })
+
+  it('按会话隔离读写并在换回编辑时清除实例，侧边栏页面单独一份，损坏数据时返回 null', () => {
+    writeSessionPick(at('s1'), { workflow: '日报', run: 'r1' })
+    writeSessionPick(at('s2'), { workflow: '巡检' })
+    expect(readSessionPick(at('s1'))).toEqual({ workflow: '日报', run: 'r1' })
+    expect(readSessionPick(at('s2'))).toEqual({ workflow: '巡检' })
+    expect(readSessionPick(at('s3'))).toBeNull()
+    expect(readSessionPick(PAGE_PLACE)).toBeNull()
+    writeSessionPick(PAGE_PLACE, { workflow: '周报' })
+    expect(readSessionPick(PAGE_PLACE)).toEqual({ workflow: '周报' })
+    expect(readSessionPick(at('s1'))).toEqual({ workflow: '日报', run: 'r1' })
+
+    writeSessionPick(at('s1'), { workflow: '日报' })
+    expect(readSessionPick(at('s1'))).toEqual({ workflow: '日报' })
 
     store.set('workflow-lite.sessionPick', '{oops')
-    expect(readSessionPick('s1')).toBeNull()
+    expect(readSessionPick(at('s1'))).toBeNull()
   })
 
   it('restoredRun 优先恢复上次在看的对象，不存在时回退当前实例', () => {

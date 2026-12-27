@@ -8,13 +8,23 @@
  * @module @xiaoso/dsh-workflow-lite/client/ui/shell/WorkflowView
  */
 
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { resolveSessionChoice } from '../../../shared/sessionChoice.ts'
 import type { Point } from '../../../shared/types.ts'
 import { agentCatalog, useDocCatalog, useHostProblems, withHostProblems } from '../../app/agents.ts'
 import type { Desktop } from '../../app/desktop.ts'
+import { EmbeddedViewContext } from '../../app/embeddedView.ts'
 import { useDocMcp } from '../../app/mcp.ts'
 import { readSessionPick, writeSessionPick } from '../../app/sessionPick.ts'
 import type { SessionBridge } from '../../app/sessions.ts'
@@ -22,11 +32,14 @@ import { useShowPrefs } from '../../app/showPrefs.ts'
 import { useRuns } from '../../app/useRuns.ts'
 import { useWorkflow, type Workflow } from '../../app/useWorkflow.ts'
 import { useWorkflowTriggerMarks } from '../../app/useWorkflowTriggerMarks.ts'
+import { placeSession, useStablePlace, type ViewPlace } from '../../app/viewPlace.ts'
 import type { NS, T } from '../../i18n.ts'
 import { isDirty } from '../../model/editor.ts'
+import { NODE_H, NODE_W } from '../../model/layout.ts'
 import { STARTERS } from '../../model/library.ts'
+import { runTemplate } from '../../model/runList.ts'
 import type { WorkflowLiteRpc } from '../../rpc.ts'
-import { type AddRequest, Canvas } from '../canvas/Canvas.tsx'
+import { type AddRequest, Canvas, type RunDecor } from '../canvas/Canvas.tsx'
 import { ZoomDock } from '../chrome/Dock.tsx'
 import dock from '../chrome/dock.module.css'
 import frame from '../chrome/frame.module.css'
@@ -78,6 +91,7 @@ import { useStepEdit } from './workflowView/useStepEdit.ts'
 import { useTriggerScene } from './workflowView/useTriggerScene.ts'
 import { useViewport } from './workflowView/useViewport.ts'
 import { useViewTheme } from './workflowView/useViewTheme.ts'
+import { useWhere } from './workflowView/useWhere.ts'
 
 /** 弹窗层的类：视图根的类（主题变量、通用规则）加上贴着视图根的定位。 */
 const LAYER_CLASS = cx(css.root, css.layer)
@@ -85,23 +99,22 @@ const LAYER_CLASS = cx(css.root, css.layer)
 /** 客户端入口注入的业务面。 */
 export interface WorkflowViewInjected {
   rpc: WorkflowLiteRpc
-  /** 这个 tab 所在的会话。 */
-  sessionId?: string
+  /** 挂在哪：会话页的 tab（绑着那个会话）或 DSH 左侧边栏打开的页面。 */
+  place: ViewPlace
   /** 会话列表与发消息（「执行」用）；宿主缺相应服务时不给。 */
   sessions?: SessionBridge
   /** 用系统程序打开文件；宿主没有桌面能力时不给。 */
   desktop?: Desktop
 }
 
-/** 槽位给这个组件的完整 props。 */
-export type WorkflowViewProps = PropsRuntime<'conversation.view'> &
-  PropsLocale<typeof NS> &
-  WorkflowViewInjected
+/** 槽位给这个组件的 props（会话页的 tab 和侧边栏页面都只用到这些）。 */
+export type WorkflowViewProps = PropsLocale<typeof NS> & WorkflowViewInjected
 
 /** 模板编辑的画布层：切工作流时点不了（上面盖着幕布，见 useCanvasSwitch）；内容没来先透明；卸载时立刻收掉遗留盖层。 */
 function CanvasLayer(props: {
   hidden: boolean
   busy: boolean
+  definition: boolean
   children: React.ReactNode
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
@@ -115,7 +128,8 @@ function CanvasLayer(props: {
       ref={ref}
       className={frame.canvas}
       data-hidden={props.hidden || undefined}
-      {...(props.busy ? { inert: '' } : {})}
+      data-wl-definition={props.definition || undefined}
+      inert={props.busy}
     >
       {props.children}
     </div>
@@ -132,8 +146,7 @@ export function WorkflowView(props: WorkflowViewProps): React.JSX.Element {
           <Shell
             rpc={props.rpc}
             t={props.t as T}
-            session={props.sessionId}
-            openView={props.openView}
+            place={props.place}
             {...(props.sessions === undefined ? {} : { sessions: props.sessions })}
             {...(props.desktop === undefined ? {} : { desktop: props.desktop })}
           />
@@ -146,20 +159,29 @@ export function WorkflowView(props: WorkflowViewProps): React.JSX.Element {
 function Shell(props: {
   rpc: WorkflowLiteRpc
   t: T
-  session: string | undefined
-  /** 切到本会话的另一个 tab（执行后切到对话看它跑）。 */
-  openView(view: string, focus: string): void
+  place: ViewPlace
   sessions?: SessionBridge
   desktop?: Desktop
 }): React.JSX.Element {
   const { t } = props
   /** 开着弹窗时视图被盖住：背后的动画停下、轮询不问（见 kit/viewCover.ts）。 */
   const [covered, cover] = useCoverCount()
-  /** 这个会话上次在这个 tab 里看的（进来时接着看，见 sessionPick.ts）。 */
-  const [pick] = useState(() => readSessionPick(props.session))
-  const wf = useWorkflow(props.rpc, t, pick?.workflow, props.session)
+  const place = useStablePlace(props.place)
+  const embedded = useContext(EmbeddedViewContext)
+  /** 这里上次看的（进来时接着看，见 sessionPick.ts）。 */
+  const [pick] = useState(() => readSessionPick(place))
+  const wf = useWorkflow(props.rpc, t, pick, placeSession(place), embedded?.workspace.cwd)
   const { state, analysis } = wf
-  const runs = useRuns(props.rpc, props.session)
+  const where = useWhere({
+    place,
+    rpc: props.rpc,
+    sessions: props.sessions,
+    desktop: props.desktop,
+    workflow: state.name,
+  })
+  const { session, host } = where
+  /** 会话页 tab 列本会话的实例，侧边栏页面列全部。 */
+  const runs = useRuns(props.rpc, session)
   const triggerMarks = useWorkflowTriggerMarks(props.rpc)
   /** 正在看的工作流实例；`null` = 模板编辑。 */
   const [runId, setRunId] = useState<string | null>(null)
@@ -182,11 +204,24 @@ function Shell(props: {
     }
   }, [])
   // 切换工作流：旧图原地盖着，新图在底下摆好再交叉淡过去，画布不卸载重建（见 useCanvasSwitch）。
+  const progress = useMemo<RunDecor | undefined>(() => {
+    if (!state.progress) return undefined
+    return {
+      nodes: Object.fromEntries(
+        Object.entries(state.progress.nodes).map(([id, node]) => [id, { ...node, edited: false }]),
+      ),
+      taken: new Set(state.progress.taken),
+      files: {},
+    }
+  }, [state.progress])
   const canvasLive =
     state.phase === 'ready' && state.doc !== null && analysis !== null
       ? {
           key: `${state.name ?? ''}#${state.loadSeq}`,
           name: state.name,
+          viewKey: state.sourceKey ? JSON.stringify([state.sourceKey, state.view]) : state.name,
+          definition: state.view === 'definition',
+          progress,
           doc: state.doc,
           analysis,
         }
@@ -207,38 +242,69 @@ function Shell(props: {
   const [versionsOpen, setVersionsOpen] = useState(false)
   const { booting, setBooting, setTemplateSettled } = useBooting({ state, runs })
   const matchesVersion = useMatchesVersion({ rpc: props.rpc, state, versionsOpen })
-  const workflowNames = useMemo(
-    () => wf.catalog?.workflows.map((entry) => entry.name) ?? null,
-    [wf.catalog],
-  )
+  // 空的 runId 也可能是用户刚选的工作流。请求开始时就记录选择，避免慢查询抢回视图。
+  const navigation = useRef(0)
+  const userNavigation = useCallback(() => {
+    navigation.current++
+    embedded?.onUserNavigation?.()
+  }, [embedded])
   const { freshRun, setFreshRun, seenCurrent, restored } = useFreshRun({
     runs,
     runId,
     setRunId,
     pick,
-    workflows: workflowNames,
+    navigation,
+    workflows: wf.catalog?.workflows ?? null,
     quiet: covered,
   })
   // 记下这个会话在看什么（下次进来接着看）；恢复完之前不记。工作流还没开出来时留着上次记的那张。
   useEffect(() => {
-    if (!restored) return
-    const workflow = state.name ?? readSessionPick(props.session)?.workflow
-    writeSessionPick(props.session, {
+    if (!restored || state.phase === 'loading') return
+    const saved = state.name === null ? readSessionPick(place) : undefined
+    const workflow = state.name ?? saved?.workflow
+    const sourceKey = state.sourceKey ?? saved?.sourceKey
+    writeSessionPick(place, {
       ...(workflow === undefined ? {} : { workflow }),
+      ...(sourceKey && { sourceKey }),
+      ...((state.view ?? saved?.view) === 'definition' && { view: 'definition' as const }),
       ...(runId === null ? {} : { run: runId }),
     })
-  }, [restored, props.session, state.name, runId])
-  const openRun = useCallback((id: string, node?: string): void => {
+  }, [restored, place, state.phase, state.name, state.sourceKey, state.view, runId])
+  const showRun = useCallback((id: string, node?: string): void => {
     setFreshRun(null)
     setRunId(id)
     setRunStep(node === undefined ? null : { run: id, node })
   }, [])
+  const openRun = useCallback(
+    (id: string, node?: string): void => {
+      userNavigation()
+      showRun(id, node)
+    },
+    [userNavigation, showRun],
+  )
+  const showTemplate = useCallback(
+    (name: string): void => {
+      const ticket = navigation.current
+      const sourceKey = wf.catalog?.workflows.find((entry) => entry.name === name)?.sourceKey
+      const changed = state.name !== name || state.phase === 'loading'
+      if (sourceKey && (changed || state.sourceKey !== sourceKey || state.view === 'definition')) {
+        void wf.open(name, { sourceKey }).then((opened) => {
+          if (opened && ticket === navigation.current) setRunId(null)
+        })
+        return
+      }
+      setRunId(null)
+      if (changed) void wf.open(name)
+      else wf.cancelOpen()
+    },
+    [state.name, state.phase, state.sourceKey, state.view, wf],
+  )
   const openTemplate = useCallback(
     (name: string): void => {
-      setRunId(null)
-      if (state.name !== name || state.phase === 'loading') void wf.open(name)
+      userNavigation()
+      showTemplate(name)
     },
-    [state.name, state.phase, wf],
+    [userNavigation, showTemplate],
   )
   /** 实例视图把「重新读这个实例」挂在这里（顶栏的下拉里「从磁盘重新加载」要用）。 */
   const reloadRun = useRef<(() => void) | null>(null)
@@ -256,26 +322,35 @@ function Shell(props: {
     [],
   )
   const newWorkflow = useCallback((): void => {
+    userNavigation()
     setRunId(null)
     void wf.create()
-  }, [wf])
+  }, [wf, userNavigation])
   const {
-    sessionRows,
     starting,
     launchBlocked,
-    sessionCwd,
-    host,
+    follow,
     canCreate,
     startRun,
     asking,
     setAsking,
     lastAnswers,
     launch,
-  } = useLaunch({ props, t, wf, runs, openRun, seenCurrent })
+  } = useLaunch({
+    rpc: props.rpc,
+    sessions: props.sessions,
+    where,
+    t,
+    wf,
+    runs,
+    openRun,
+    seenCurrent,
+  })
 
   const { docRef, textView, setTextView, latestOpen, setLatestOpen, canvasDisplay } =
     useCanvasDisplay({
       rpc: props.rpc,
+      scope: embedded?.displayScope,
       state,
       runId,
       openRun,
@@ -299,7 +374,7 @@ function Shell(props: {
    */
   const [libraryDrawer, setLibraryDrawer] = useState(false)
   // 展示模式里没有步骤库。
-  const libraryOpen = (narrow ? libraryDrawer : libraryPref) && !showing
+  const libraryOpen = (narrow ? libraryDrawer : libraryPref) && !showing && !state.readOnly
   const [planOpen, setPlanOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [quick, setQuick] = useState<(AddRequest & { at: Point }) | null>(null)
@@ -388,9 +463,7 @@ function Shell(props: {
     t,
     rpc: props.rpc,
     wf,
-    session: props.session,
-    sessionRows,
-    sessionCwd,
+    where,
     select,
     openRun,
     openSession,
@@ -429,6 +502,68 @@ function Shell(props: {
   const { focusFile, onFocusFile, focusLibrary, freeStepName, freshTemplateLook, addToCanvas } =
     usePanelLink({ wf, state, flow, rootRef, insetsRef, setFocus, addStep })
 
+  const locationRun =
+    embedded && runId !== null ? runs.list.find((item) => item.id === runId) : undefined
+  const locationName =
+    runId !== null ? (runTemplate(locationRun, wf.catalog?.workflows ?? []) ?? null) : state.name
+  const locationSource = runId !== null ? locationRun?.sourceKey : state.sourceKey
+  useEffect(() => {
+    if (state.phase !== 'loading') {
+      embedded?.onLocation({
+        workflow: locationName,
+        instance: runId,
+        readOnly: state.readOnly,
+        sourceKey: locationSource,
+        view: runId === null ? state.view : undefined,
+      })
+    }
+  }, [embedded, state.phase, locationName, locationSource, state.readOnly, state.view, runId])
+  useImperativeHandle(embedded?.actions, () => ({
+    flush: () => runs.writes.flush(wf.flush),
+    preferTemplate(workspace) {
+      if (runId === null && state.phase === 'ready' && state.name && !state.readOnly) {
+        writeSessionPick({ kind: 'page', workspace }, { workflow: state.name })
+      }
+    },
+    async workflows() {
+      return (await props.rpc.call('graph/list', {})).workflows
+    },
+    refreshProgress: wf.refreshProgress,
+    async openInstance(id, current) {
+      const ticket = ++navigation.current
+      if (!(await wf.flush())) throw Error(t('ver.flushFailed'))
+      const found = (await runs.all()).some((row) => row.id === id)
+      if (!found) return false
+      if (!runs.list.some((row) => row.id === id)) await runs.refresh()
+      if (ticket !== navigation.current || current?.() === false) return false
+      setHubOpen(false)
+      showRun(id)
+      return true
+    },
+    async openTemplate(name, sourceKey, view, current) {
+      const ticket = ++navigation.current
+      const active = () => ticket === navigation.current && current?.() !== false
+      setHubOpen(false)
+      if (view === undefined) await wf.refreshCatalog()
+      if (!active() || !(await wf.open(name, { sourceKey, view }, active)) || !active())
+        return false
+      setRunId(null)
+      return true
+    },
+    async create() {
+      navigation.current++
+      setHubOpen(false)
+      setRunId(null)
+      await wf.create()
+    },
+    add(source, client) {
+      if (runId !== null || showing || state.readOnly || state.phase !== 'ready') return
+      if (!client) return addToCanvas(source)
+      const at = flow.screenToFlowPosition(client)
+      void addStep(source, { x: at.x - NODE_W / 2, y: at.y - NODE_H / 2 })
+    },
+  }))
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void =>
     handleKeyDown(event, {
       state,
@@ -448,10 +583,7 @@ function Shell(props: {
 
   const doc = state.doc
   const newChoice = useMemo(() => resolveSessionChoice(undefined, doc?.settings), [doc?.settings])
-  const agents = useCallback(
-    () => agentCatalog(props.rpc, props.session),
-    [props.rpc, props.session],
-  )
+  const agents = useCallback(() => agentCatalog(props.rpc, session), [props.rpc, session])
   const catalog = useDocCatalog(agents, doc)
   const readMcp = useCallback(() => props.rpc.call('host/mcpServers', {}), [props.rpc])
   const mcp = useDocMcp(readMcp, doc)
@@ -460,9 +592,8 @@ function Shell(props: {
     t,
     rpc: props.rpc,
     wf,
-    session: props.session,
     sessions: props.sessions,
-    cwd: sessionCwd,
+    where,
     canCreate,
     problems: withHostProblems(state.problems, hostProblems),
   })
@@ -483,15 +614,12 @@ function Shell(props: {
     <HubLayer
       t={t}
       rpc={props.rpc}
-      host={host}
-      session={props.session}
-      sessionRows={sessionRows}
+      where={where}
       sessionsReady={props.sessions?.available() === true}
       runs={runs}
       openRun={openRun}
       openSession={openSession}
       wf={wf}
-      sessionCwd={sessionCwd}
       hubFocus={hubFocus}
       onClose={() => setHubOpen(false)}
       openTemplate={openTemplate}
@@ -513,7 +641,7 @@ function Shell(props: {
         data-panel={panelOpen ? 'open' : 'closed'}
         data-mode={runId === null ? 'template' : 'run'}
         data-booting={booting ? 'true' : undefined}
-        data-session={props.session}
+        data-session={session}
         data-covered={covered ? '' : undefined}
         role="region"
         aria-label={t('tab.label')}
@@ -527,7 +655,7 @@ function Shell(props: {
                   <RunView
                     t={t}
                     rpc={props.rpc}
-                    session={props.session}
+                    session={session}
                     id={runId}
                     focusStep={runStep}
                     runs={runs}
@@ -555,6 +683,7 @@ function Shell(props: {
                   <CanvasLayer
                     hidden={state.phase === 'loading' && shown === null}
                     busy={canvasSwitch.busy}
+                    definition={shown?.definition === true}
                   >
                     <HoldWhile hold={canvasSwitch.busy}>
                       {shown !== null && modeSwitch.show.mounted && (
@@ -570,6 +699,7 @@ function Shell(props: {
                           <ShowCanvas
                             t={t}
                             doc={shown.doc}
+                            run={shown.progress}
                             analysis={shown.analysis}
                             pick={show.pick}
                             loadKey={shown.key}
@@ -613,11 +743,13 @@ function Shell(props: {
                           <Canvas
                             t={t}
                             doc={shown.doc}
+                            {...(shown.progress && { run: shown.progress })}
                             workflows={wf.catalog?.workflows}
                             agents={catalog}
                             analysis={shown.analysis}
                             loadKey={shown.key}
-                            {...(shown.name === null ? {} : { viewKey: shown.name })}
+                            {...(shown.viewKey === null ? {} : { viewKey: shown.viewKey })}
+                            fixed={shown.definition}
                             selection={state.selection}
                             problems={state.problems}
                             insets={insets}
@@ -653,7 +785,9 @@ function Shell(props: {
                     </HoldWhile>
                   </CanvasLayer>
 
-                  {state.phase === 'idle' && wf.catalog !== null && <Welcome t={t} wf={wf} />}
+                  {state.phase === 'idle' && wf.catalog !== null && (
+                    <Welcome t={t} wf={wf} create={newWorkflow} open={openTemplate} />
+                  )}
                   {state.phase === 'broken' && <Broken t={t} wf={wf} />}
 
                   <InspectorPanes
@@ -698,9 +832,8 @@ function Shell(props: {
                     t={t}
                     rpc={props.rpc}
                     desktop={props.desktop}
-                    session={props.session}
+                    where={where}
                     wf={wf}
-                    host={host}
                     memoryPick={memoryPick}
                     textView={textView}
                     setTextView={setTextView}
@@ -717,11 +850,9 @@ function Shell(props: {
                     asking={asking}
                     setAsking={setAsking}
                     lastAnswers={lastAnswers}
-                    sessionRows={sessionRows}
                     startRun={startRun}
                     planOpen={planOpen}
                     setPlanOpen={setPlanOpen}
-                    sessionCwd={sessionCwd}
                     locate={locate}
                     focusCanvas={focusCanvas}
                   />
@@ -746,7 +877,7 @@ function Shell(props: {
                   )}
                 </TriggerContext.Provider>
               )}
-              {live && (
+              {live && !state.readOnly && (
                 <div className={css.library} aria-hidden={!libraryOpen}>
                   <Library
                     t={t}
@@ -779,12 +910,12 @@ function Shell(props: {
                   launch={{
                     blocked: launchBlocked,
                     starting,
-                    session: props.session,
-                    rows: sessionRows,
+                    where,
                     canCreate,
                     newChoice,
                     agents,
                     onRun: launch,
+                    follow,
                   }}
                   hostProblems={hostProblems}
                   fixIssues={fixIssues}
@@ -792,13 +923,14 @@ function Shell(props: {
                   onVersions={() => setVersionsOpen(true)}
                   runs={runs}
                   triggerMarks={triggerMarks}
-                  onOpenRun={openRun}
+                  onSwitchStart={userNavigation}
+                  onOpenRun={showRun}
                   onOpenHub={openHub}
                   onExport={() => {
                     setHubFocus({ kind: 'export' })
                     setHubOpen(true)
                   }}
-                  onOpenWorkflow={openTemplate}
+                  onOpenWorkflow={showTemplate}
                   onNewWorkflow={newWorkflow}
                   onReloadRun={() => reloadRun.current?.()}
                   canvas={{
@@ -822,7 +954,12 @@ function Shell(props: {
 // 整页状态
 // ─────────────────────────────────────────────────────────────
 
-function Welcome(props: { t: T; wf: Workflow }): React.JSX.Element {
+function Welcome(props: {
+  t: T
+  wf: Workflow
+  create(): void
+  open(name: string): void
+}): React.JSX.Element {
   const { t, wf } = props
   const recent = [...(wf.catalog?.workflows ?? [])]
     .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -849,7 +986,7 @@ function Welcome(props: { t: T; wf: Workflow }): React.JSX.Element {
           type="button"
           className={cx(ui.btn, ui.primary)}
           data-testid="wl-welcome-new"
-          onClick={() => void wf.create()}
+          onClick={props.create}
         >
           <Icon name="plus" size={15} />
           {t('wf.new')}
@@ -861,7 +998,7 @@ function Welcome(props: { t: T; wf: Workflow }): React.JSX.Element {
                 key={entry.name}
                 type="button"
                 className={ui.menuItem}
-                onClick={() => void wf.open(entry.name)}
+                onClick={() => props.open(entry.name)}
               >
                 <Icon name="folder" size={15} />
                 <span className={ui.menuLabel}>{entry.name}</span>

@@ -8,7 +8,7 @@
  * @module @xiaoso/dsh-workflow-lite/client/app/useRuns
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isStep } from '../../shared/model.ts'
 import {
   type InstanceSummary,
@@ -34,8 +34,9 @@ import {
   valueAt,
 } from '../model/runDraft.ts'
 import type { SideHistory } from '../model/runHistory.ts'
-import { shareSame } from '../model/samePlain.ts'
+import { samePlain, shareSame } from '../model/samePlain.ts'
 import { errorCode, errorMessage, type WorkflowLiteRpc, WorkflowLiteRpcError } from '../rpc.ts'
+import { type RunDraft, RunWrites } from './runWrites.ts'
 import { useRefresher } from './useRefresher.ts'
 
 /** 实例视图轮询的间隔。 */
@@ -54,9 +55,12 @@ export function runPollMs(view: InstanceView | null): number {
 }
 
 export interface Runs {
-  /** 本会话的实例（新的在前）。 */
+  writes: RunWrites
+  /** 列的是哪些：`session` = 本会话的；`all` = 全部会话的（侧边栏页面不绑会话，没有当前实例，也不能设）。 */
+  scope: 'session' | 'all'
+  /** 列着的实例（新的在前）。 */
   list: InstanceSummary[]
-  /** 本会话的当前实例。 */
+  /** 本会话的当前实例；列全部时没有。 */
   current: string | undefined
   /** 第一次拉完没有。 */
   loaded: boolean
@@ -78,7 +82,19 @@ export interface Runs {
   ): Promise<RunSaveResponse>
 }
 
+/** @param session - 只列这个会话的实例；不给列全部会话的。 */
 export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs {
+  const [writes] = useState(() => new RunWrites())
+  useEffect(() => {
+    const flush = (): void => {
+      writes.flushLocal()
+    }
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [writes])
   const [list, setList] = useState<InstanceSummary[]>([])
   const [current, setCurrent] = useState<string | undefined>(undefined)
   const [loaded, setLoaded] = useState(false)
@@ -86,7 +102,8 @@ export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs
   // 轮询、改完后的刷新、切换列表里的刷新会叠在一起：排成一条队，旧的回来晚了也盖不掉新的。
   const lister = useRefresher(
     {
-      fetch: (session: string) => rpc.call('run/list', { session }),
+      fetch: (session: string | undefined) =>
+        rpc.call('run/list', session === undefined ? {} : { session }),
       apply: (result) => {
         setList(result.instances)
         setCurrent(result.current)
@@ -99,10 +116,6 @@ export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs
     [rpc, session],
   )
   const refresh = useCallback(async (): Promise<void> => {
-    if (session === undefined) {
-      setLoaded(true)
-      return
-    }
     await lister.run(session)
   }, [lister, session])
 
@@ -153,20 +166,23 @@ export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs
       options: { notify: boolean; note?: string },
     ): Promise<RunSaveResponse> => {
       const note = options.note?.trim() ?? ''
-      const result = await rpc.call('run/save', {
-        id,
-        ...(session === undefined ? {} : { session }),
-        edits: [{ path: ['status'], from: from ?? null, to }],
-        ...(note === '' ? {} : { note }),
-        ...(options.notify ? {} : { notify: false }),
-      })
+      const result = await writes.track(
+        rpc.call('run/save', {
+          id,
+          ...(session === undefined ? {} : { session }),
+          edits: [{ path: ['status'], from: from ?? null, to }],
+          ...(note === '' ? {} : { note }),
+          ...(options.notify ? {} : { notify: false }),
+        }),
+      )
       await refresh()
       return result
     },
-    [rpc, session, refresh],
+    [rpc, session, refresh, writes],
   )
 
-  return { list, current, loaded, refresh, bind, remove, all, setStatus }
+  const scope = session === undefined ? 'all' : 'session'
+  return { scope, list, current, loaded, refresh, bind, remove, all, setStatus, writes }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -180,6 +196,7 @@ export interface RunToast {
 }
 
 export interface Run {
+  local: RunDraft
   /** 最近一次读到的实例（含快照与校验结论）；第一次读回来之前是 `null`。 */
   view: InstanceView | null
   /** 上一次合法的状态（文件写坏时画布保留它）。 */
@@ -231,25 +248,6 @@ interface DraftStacks {
   seq: number
 }
 
-function draftKey(id: string): string {
-  return `workflow-lite.run-draft.${id}`
-}
-
-/** 草稿存在本地：关掉实例视图或切走再回来，接着改。 */
-function readDraft(id: string): { edits: StateEdit[]; note: string } {
-  try {
-    const raw = window.localStorage.getItem(draftKey(id))
-    if (raw === null) return { edits: [], note: '' }
-    const parsed = JSON.parse(raw) as { edits?: unknown; note?: unknown }
-    return {
-      edits: Array.isArray(parsed.edits) ? (parsed.edits as StateEdit[]) : [],
-      note: typeof parsed.note === 'string' ? parsed.note : '',
-    }
-  } catch {
-    return { edits: [], note: '' }
-  }
-}
-
 /**
  * 草稿该写到哪个实例的 key：id 刚变的那一次返回 `null`（那份草稿属于**上一个**实例），
  * 并把归属改成新 id。下一次（草稿真的属于新实例了）才返回 id。
@@ -279,32 +277,25 @@ export function writeDraftFor(
   write(target, draft, note)
 }
 
-function writeDraft(id: string, edits: StateEdit[], note: string): void {
-  try {
-    if (edits.length === 0 && note === '') window.localStorage.removeItem(draftKey(id))
-    else window.localStorage.setItem(draftKey(id), JSON.stringify({ edits, note }))
-  } catch {
-    // 尽力而为。
-  }
-}
-
 export function useRun(
   rpc: WorkflowLiteRpc,
   id: string,
   session: string | undefined,
   t: T,
+  writes: RunWrites,
   onSaved?: () => void,
   /** 视图被弹窗盖着：不轮询，揭开时整份重读一次。 */
   quiet = false,
 ): Run {
+  const local = useMemo(() => writes.draft(id), [writes, id])
   const [view, setView] = useState<InstanceView | null>(null)
   const [lastGood, setLastGood] = useState<RunState | null>(null)
-  const [draft, setDraft] = useState<StateEdit[]>(() => readDraft(id).edits)
-  const [note, setNote] = useState(() => readDraft(id).note)
+  const [draft, setDraft] = useState<StateEdit[]>(() => local.fields.edits)
+  const [note, setNote] = useState(() => local.fields.note)
   const [notify, setNotify] = useState(true)
   const [conflicts, setConflicts] = useState<DraftConflict[]>([])
   const [overwritten, setOverwritten] = useState<string[][]>([])
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState(local.saving)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<RunToast | null>(null)
   const mtime = useRef<number | undefined>(undefined)
@@ -343,7 +334,7 @@ export function useRun(
     (update: (current: StateEdit[]) => StateEdit[]): void => {
       const before = draftRef.current
       const next = update(before)
-      if (JSON.stringify(next) === JSON.stringify(before)) return
+      if (samePlain(next, before)) return
       const old = stacksRef.current
       putStacks({
         past: [...old.past, before].slice(-DRAFT_HISTORY_LIMIT),
@@ -359,9 +350,10 @@ export function useRun(
   // 写进新实例的 key，新实例随即读出这份「别人的草稿」——看起来就是「改一个实例，其他也变了」。
   // 用 ref 记住上一次写入属于哪个实例：id 刚变的那一次跳过写入（那份草稿归上一个实例）。
   const draftOwner = useRef(id)
-  useEffect(() => {
+  const writeDraft = local.writeDraft
+  useLayoutEffect(() => {
     writeDraftFor(draftOwner, id, draft, note, writeDraft)
-  }, [id, draft, note])
+  }, [id, draft, note, writeDraft])
 
   const flash = useCallback((tone: RunToast['tone'], text: string): void => {
     setToast({ id: Date.now(), tone, text })
@@ -422,12 +414,14 @@ export function useRun(
     setView(null)
     setLastGood(null)
     setOverwritten([])
-    const stored = readDraft(id)
+    setConflicts([])
+    setSaving(local.saving)
+    const stored = local.fields
     resetDraft(stored.edits)
     setNote(stored.note)
     setNotify(true)
     void load(true)
-  }, [id, load, resetDraft])
+  }, [id, load, resetDraft, local])
 
   // 轮询：只在页面可见时问。状态文件没变时只回"没变"；每隔几轮整份重读一次——
   // 产出文件生成没有不会改状态文件的修改时间（尤其是不记进度的实例），靠它跟上。
@@ -539,12 +533,61 @@ export function useRun(
     setConflicts([])
   }, [resetDraft])
 
+  // 保存可能在实例切走后才完成。回执只更新原实例的数据和仍挂着的那份界面。
+  useLayoutEffect(() => {
+    local.onWriteError = () => flash('error', t('run.draftWriteFailed'))
+    local.onSaveError = (caught) => {
+      setSaving(false)
+      if (
+        errorCode(caught) === 'conflict' &&
+        !(caught instanceof WorkflowLiteRpcError && caught.details.get('graph') === true)
+      ) {
+        // 重新读一遍，把模型同时修改过的字段标在草稿上。
+        void load(true)
+        flash('error', t('run.saveConflict'))
+      } else {
+        flash('error', errorMessage(caught))
+      }
+    }
+    local.onCommit = (edits, result, notify) => {
+      saved.current = edits
+      setOverwritten([])
+      resetDraft(local.fields.edits)
+      setNote(local.fields.note)
+      setConflicts([])
+      setSaving(false)
+      flash(
+        'ok',
+        !notify
+          ? t('run.savedSilent')
+          : result.quiet === true
+            ? t('run.savedQuiet')
+            : result.notified
+              ? t('run.savedNotified')
+              : t('run.savedPending'),
+      )
+      void load(true)
+    }
+    return () => {
+      local.onCommit = undefined
+      local.onSaveError = undefined
+      local.onWriteError = undefined
+    }
+  }, [local, flash, t, load, resetDraft])
+  useLayoutEffect(
+    () => () => {
+      local.flush()
+    },
+    [local],
+  )
+
   const save = useCallback(
     async (graph?: {
       base: string
       document: WorkflowDocument
     }): Promise<RunSaveResponse | null> => {
-      if ((draftRef.current.length === 0 && graph === undefined) || saving) return null
+      if (local.onCommit === undefined || local.saving) return null
+      if (draftRef.current.length === 0 && graph === undefined) return null
       setSaving(true)
       const steps =
         graph === undefined
@@ -556,50 +599,24 @@ export function useRun(
           : draftRef.current.filter(
               (edit) => edit.path.length !== 3 || steps.has(edit.path[1] ?? ''),
             )
+      const request = {
+        id,
+        ...(session === undefined ? {} : { session }),
+        edits,
+        ...(note.trim() === '' ? {} : { note: note.trim() }),
+        ...(graph === undefined ? {} : { graph }),
+        ...(notify ? {} : { notify: false }),
+      }
       try {
-        const result = await rpc.call('run/save', {
-          id,
-          ...(session === undefined ? {} : { session }),
-          edits,
-          ...(note.trim() === '' ? {} : { note: note.trim() }),
-          ...(graph === undefined ? {} : { graph }),
-          ...(notify ? {} : { notify: false }),
-        })
-        saved.current = edits
-        setOverwritten([])
-        resetDraft([])
-        setNote('')
-        setConflicts([])
-        flash(
-          'ok',
-          !notify
-            ? t('run.savedSilent')
-            : result.quiet === true
-              ? t('run.savedQuiet')
-              : result.notified
-                ? t('run.savedNotified')
-                : t('run.savedPending'),
-        )
-        await load(true)
+        const result = await writes.track(local.save(request, () => rpc.call('run/save', request)))
         onSaved?.()
         return result
-      } catch (caught) {
-        if (
-          errorCode(caught) === 'conflict' &&
-          !(caught instanceof WorkflowLiteRpcError && caught.details.get('graph') === true)
-        ) {
-          // 有字段在开始改之后被模型改过：重新读一遍，冲突会在草稿上标出来。
-          await load(true)
-          flash('error', t('run.saveConflict'))
-        } else {
-          flash('error', errorMessage(caught))
-        }
+      } catch {
+        // 失败原因交给仍在查看该实例的界面显示。
         return null
-      } finally {
-        setSaving(false)
       }
     },
-    [rpc, id, session, note, notify, saving, flash, t, load, onSaved, resetDraft],
+    [rpc, id, session, note, notify, local, writes, onSaved],
   )
 
   const shown = useMemo(() => (base === null ? null : applyDraft(base, draft)), [base, draft])
@@ -609,6 +626,7 @@ export function useRun(
   )
 
   return {
+    local,
     view: mine,
     lastGood: mine === null ? null : lastGood,
     shown,

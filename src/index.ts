@@ -25,12 +25,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-tools'
 import { registerAuthoringSkill } from './host/authoringSkill.ts'
 import { registerBoardSkill } from './host/boardSkill.ts'
-import {
-  CONFIG_KEYS,
-  Config,
-  WORKFLOW_LITE_ROW_ID,
-  type WorkflowLiteSettings,
-} from './host/config.ts'
+import { CONFIG_KEYS, Config, type WorkflowLiteSettings } from './host/config.ts'
 import { DispatchService } from './host/executors/dispatch.ts'
 import { createExecutorPort } from './host/executors/subagents.ts'
 import type { SkillLister } from './host/hostFs.ts'
@@ -58,6 +53,7 @@ import { createSessionPort } from './host/triggers/sessions.ts'
 import { TriggerStore } from './host/triggers/store.ts'
 import { pluginVersion } from './host/version.ts'
 import type { GraphSource } from './shared/graphSource.ts'
+import { CONFIG_ROW_ID } from './shared/identity.ts'
 import type { WorkflowDocument } from './shared/types.ts'
 import { validateDocument } from './shared/validate.ts'
 import { createSpecruneSource } from './sources/specrune/index.ts'
@@ -66,7 +62,7 @@ import { registerSpecruneFollow } from './sources/specrune/task.ts'
 import { createFollowPort } from './sources/specrune/tasks.ts'
 
 /** Host 插件名（也是 profile patch 那行的 id）。 */
-export const name = WORKFLOW_LITE_ROW_ID
+export const name = CONFIG_ROW_ID
 
 /** 插件的配置声明——Cordis 从入口模块的命名空间上读它。 */
 export { Config }
@@ -235,6 +231,8 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
     triggerHost: config.triggerHost.get(),
     triggerShell: config.triggerShell.get(),
     triggerOutputLines: config.triggerOutputLines.get(),
+    downloadMirror: config.downloadMirror.get(),
+    sidebarEntry: config.sidebarEntry.get(),
   })
   // 导入导出（工具与画布共用）：skill 装进各家 agent 通用的那个目录（DSH 也从这里发现 skill）。
   const skillViewer = createSkillViewer(ctx, () => skills)
@@ -266,6 +264,7 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
           skills: skillViewer,
           ...pack,
           catalog: () => sessions.catalog(),
+          graphOf: (name) => graphs.graphOf(name),
         }),
       }),
     'workflow-lite: workflow_lite tool',

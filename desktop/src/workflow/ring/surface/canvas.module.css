@@ -1,0 +1,92 @@
+.canvas,
+.content {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+}
+.canvas {
+  isolation: isolate;
+  color-scheme: dark;
+  pointer-events: auto;
+  overflow: hidden;
+  font:
+    14px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    sans-serif;
+}
+.canvas [data-testid='wl-root'] {
+  --wl-canvas: var(--paper);
+  --wl-dot: color-mix(in srgb, var(--ice) 21%, transparent);
+  --wl-panel: color-mix(in srgb, var(--ice) 7%, var(--paper));
+  --wl-fill: color-mix(in srgb, var(--ice) 12%, var(--paper));
+  --wl-line: color-mix(in srgb, var(--ice) 20%, transparent);
+  --wl-line-strong: color-mix(in srgb, var(--ice) 38%, transparent);
+  --wl-accent: var(--light);
+  --wl-accent-text: var(--light);
+  --wl-accent-soft: color-mix(in srgb, var(--light) 11%, transparent);
+  background: radial-gradient(ellipse at center, var(--wl-panel) 0%, var(--wl-canvas) 84%);
+}
+
+/* The task name, return and document navigation live in the shared header.
+   Leave the view switch, display picker, layout, zoom and legend accessible. */
+.canvas div:has(> [data-testid='wl-hub-open']),
+.canvas
+  :is(
+    [data-testid='wl-inspector'],
+    [data-testid='wl-new'],
+    [data-testid='wl-launch'],
+    [data-testid='wl-versions-open'],
+    [data-testid='wl-export-open'],
+    [data-testid='wl-settings-open'],
+    [data-testid='wl-display-last-run'],
+    [data-testid='wl-step-memory']
+  ) {
+  display: none;
+}
+
+.canvas [data-glide-surface] {
+  background: color-mix(in srgb, var(--wl-panel) 95%, transparent);
+  border: 1px solid var(--wl-line);
+  box-shadow: var(--wl-shadow-1);
+  border-radius: calc(9px * var(--wl-round, 1));
+}
+
+.canvas [data-testid='wl-canvas-mode'] {
+  font-size: 12px;
+}
+
+/* Highlight the card itself. The React Flow node wrapper also owns ports,
+   badges and fan-out handles and must keep its measured size and transform. */
+.canvas
+  :is(
+    :global(.react-flow__node)[data-ring-current] > [data-testid='wl-step'],
+    :global(.react-flow__node)[data-ring-current] > [data-testid='wl-resource'],
+    [data-testid='wl-show-step'][data-ring-current],
+    [data-testid='wl-show-board'][data-ring-current] > [data-display],
+    [data-testid='wl-show-dock'][data-ring-current]
+  ) {
+  outline: 2px solid var(--wl-accent);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--wl-accent) 7%, transparent),
+    0 0 26px color-mix(in srgb, var(--wl-accent) 17%, transparent);
+}
+
+.canvas :is(:global(.react-flow__node), [data-box]):focus-visible {
+  outline: 2px solid var(--wl-accent-text);
+  outline-offset: 5px;
+}
+
+@container (max-width: 520px) {
+  .canvas [data-folded] > :is([data-testid='wl-undo'], [data-testid='wl-redo'], span) {
+    display: none;
+  }
+}
+
+@container (max-width: 390px) {
+  .canvas [data-testid='wl-issues'][data-tone='ok'] {
+    display: none;
+  }
+}

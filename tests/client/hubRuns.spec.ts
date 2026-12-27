@@ -7,6 +7,7 @@ import {
   type RunListView,
   runBucket,
   runListSpec,
+  runTemplate,
   updatedOf,
 } from '../../src/client/model/runList.ts'
 import type { InstanceSummary } from '../../src/shared/runState.ts'
@@ -26,6 +27,25 @@ function run(over: Partial<InstanceSummary>): InstanceSummary {
 }
 
 describe('hubRuns', () => {
+  it('返回任务流跟随来源，不能打开接手旧标题的任务', () => {
+    const rows = [
+      { name: 'wf', sourceKey: 'beta' },
+      { name: 'renamed', sourceKey: 'alpha' },
+    ]
+    expect(runTemplate(run({ sourceKey: 'alpha' }), rows)).toBe('renamed')
+    expect(runTemplate(run({ sourceKey: 'missing' }), rows)).toBeUndefined()
+  })
+
+  it('返回模板跟随改名，删除后不会认错同名新图，旧实例仍能按名字找', () => {
+    const rows = [
+      { name: 'wf', workflowId: 'new' },
+      { name: '改名', workflowId: 'old' },
+    ]
+    expect(runTemplate(run({ workflowId: 'old' }), rows)).toBe('改名')
+    expect(runTemplate(run({ workflowId: 'removed' }), rows)).toBeUndefined()
+    expect(runTemplate(run({}), rows)).toBe('wf')
+  })
+
   it('workspacesOf：当前工作区置顶、大小写/斜杠去重计数并保留最新路径写法', () => {
     const items = [
       run({ cwd: 'D:\\a', createdAt: 10 }),

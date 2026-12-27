@@ -13,10 +13,12 @@ const DEFAULTS: PluginConfigValues = {
   saveDebounceMs: 400,
   maxResultBytes: 262_144,
   installSkill: true,
+  sidebarEntry: true,
   triggerPort: 3791,
   triggerHost: '127.0.0.1',
   triggerShell: '',
   triggerOutputLines: 300,
+  downloadMirror: '',
 }
 
 function fakePort(
@@ -114,6 +116,7 @@ describe('pluginConfig', () => {
       { maxResultBytes: 100 },
       { dataDir: '   ' },
       { installSkill: 'yes' },
+      { sidebarEntry: 'off' },
       { routePrefix: '/x' },
       { triggerHost: 'localhost' },
       { triggerHost: '256.1.1.1' },

@@ -1,18 +1,38 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { LocaleKey } from '../../src/client/i18n.ts'
 import { en, zh } from '../../src/client/i18n.ts'
+import { boundsOf, cardRect } from '../../src/client/model/canvasGeometry.ts'
+import { initialState, reduce } from '../../src/client/model/editor.ts'
+import { NODE_W } from '../../src/client/model/layout.ts'
 import {
   decodeStepSource,
   encodeStepSource,
   INPUT_KIND_OPTIONS,
+  legacyTasksStarterGraph,
   PRESETS,
   presetData,
+  STARTERS,
   starterGraph,
 } from '../../src/client/model/library.ts'
-import { isInput, isResource, makeEdgeId, outputSpecs } from '../../src/shared/model.ts'
+import { SHOW_TYPES, showLayout } from '../../src/client/model/showLayout.ts'
+import { buildRoutes } from '../../src/client/ui/canvas/flow/buildRoutes.ts'
+import { buildPortablePlan } from '../../src/shared/compile/render.ts'
+import { analyzeGraph } from '../../src/shared/graph.ts'
+import {
+  isInput,
+  isResource,
+  isStep,
+  makeEdgeId,
+  outputSpecs,
+  readDocument,
+  writeDocument,
+} from '../../src/shared/model.ts'
 import { checkLabel, checkName, checkText } from '../../src/shared/naming.ts'
+import { resourceGraph } from '../../src/shared/resources.ts'
 import { INPUT_KINDS, type WorkflowDocument } from '../../src/shared/types.ts'
 import { validateDocument } from '../../src/shared/validate.ts'
+import { need } from '../support/need.ts'
 
 const t = (key: LocaleKey): string => zh[key]
 
@@ -106,5 +126,136 @@ describe('示例流程', () => {
     expect(report.save).toEqual([])
     expect(report.warning).toEqual([])
     expect(report.compile).toEqual([])
+  })
+})
+
+describe.each([
+  ['中文', zh],
+  ['英文', en],
+] as const)('任务流示例（%s）', (_, dictionary) => {
+  const translate = (key: LocaleKey) => dictionary[key]
+  const starter = need(STARTERS.find((item) => item.id === 'tasks')).build(translate)
+  const inserted = reduce(
+    {
+      ...initialState,
+      phase: 'ready',
+      doc: { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } },
+    },
+    { type: 'addGraph', ...starter },
+  )
+  const saved = readDocument(writeDocument(need(inserted.doc)))
+  const document = need(saved.document)
+  const analysis = analyzeGraph(document)
+  const prompts = new Map(document.nodes.filter(isStep).map((step) => [step.id, step.data.prompt]))
+
+  it('展示与执行都从 1.0 开始，14 步全部可达，修好后回到独立审查', () => {
+    const layout = showLayout(
+      document,
+      analysis,
+      { types: SHOW_TYPES, desc: true, split: true },
+      () => 100,
+    )
+    expect(layout.entries.map((entry) => entry.step)).toEqual(['1.0'])
+    expect(analysis.batches[0]?.nodes).toEqual(['1.0'])
+    const reached = new Set(['1.0'])
+    for (const id of reached) {
+      for (const next of analysis.successors.get(id) ?? []) reached.add(next)
+    }
+    expect(reached.size).toBe(14)
+    expect(reached).toEqual(new Set(analysis.nodeIds))
+    expect(analysis.cycles).toMatchObject([{ entry: '2.2', nodes: ['2.2', '2.3'] }])
+    expect(analysis.successors.get('2.4')).toEqual([])
+    expect(analysis.successors.get('3.1')).toEqual(['3.2'])
+    expect(analysis.successors.get('3.2')).toEqual(['3.3'])
+    expect(analysis.successors.get('3.3')).toEqual(['3.4'])
+    expect(starter.edges.filter((edge) => edge.when)).toEqual([
+      { source: '2.2', target: '2.3', when: 'fail' },
+      { source: '2.2', target: '3.1', when: 'pass' },
+      { source: '2.3', target: '2.2', when: 'pass' },
+      { source: '2.3', target: '2.4', when: 'fail' },
+    ])
+  })
+
+  it('四份 Markdown 正文有展示区，保留相对路径，可复用关联任务的原文', () => {
+    const resources = [...resourceGraph(document).values()]
+    expect(resources.map(({ resource }) => resource.data.items[0]?.value)).toEqual(
+      ['prd', 'design', 'implement', 'review'].map((file) => `tasks/<task>/${file}.md`),
+    )
+    for (const { resource, writers } of resources) {
+      expect(resource.data.view).toEqual({ item: 0, width: 320, height: 200, look: 'card' })
+      expect(writers.length).toBeGreaterThan(0)
+      expect(writers.every((writer) => writer.update)).toBe(true)
+    }
+  })
+
+  it('卡片不重叠，首尾步骤和全部产物都在紧凑的画布范围内', () => {
+    const sizes = new Map()
+    const bounds = need(boundsOf(document.nodes, sizes))
+    expect(bounds.w).toBeLessThanOrEqual(1160)
+    expect(bounds.h).toBeLessThanOrEqual(1030)
+    const boxes = document.nodes.map((node) => cardRect(node, sizes))
+    for (const [index, a] of boxes.entries()) {
+      expect(a.x).toBeGreaterThan(0)
+      expect(a.y).toBeGreaterThan(0)
+      for (const b of boxes.slice(index + 1)) {
+        expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(
+          true,
+        )
+      }
+    }
+  })
+
+  it.each([74, 96, 104])('步骤高 %i 时，四条判定线分开并留在步骤之间', (height) => {
+    const sizes = new Map(analysis.nodeIds.map((id) => [id, { width: NODE_W, height }]))
+    const { lanes } = buildRoutes({
+      doc: document,
+      dragging: {},
+      sized: sizes.size,
+      sizes,
+      routeBase: { current: null },
+    })
+    const branches = document.edges.filter((edge) => edge.data?.when)
+    const ys = branches.map((edge) => need(lanes.get(edge.id)))
+    expect(new Set(ys).size).toBe(4)
+    const box = need(boundsOf(document.nodes.filter(isStep), sizes))
+    expect(Math.max(...ys)).toBeLessThan(box.y + box.h)
+    expect(Math.min(...ys)).toBeGreaterThan(box.y)
+  })
+
+  it('保存重读后无校验问题，计划按判定分流并保留人工决定', () => {
+    const report = validateDocument(
+      document,
+      { workflowName: 'tasks', maxNodes: 200 },
+      saved.problems,
+    )
+    expect(report).toMatchObject({ save: [], compile: [], warning: [], hint: [] })
+    const { plan, problems } = buildPortablePlan(
+      { name: 'tasks', document, payloadPaths: new Map() },
+      analysis,
+    )
+    expect(problems).toEqual([])
+    expect(plan).not.toContain('每次执行整份重写')
+    for (const prompt of prompts.values()) expect(plan).toContain(need(prompt))
+    for (const id of ['2.2', '2.3']) {
+      expect(prompts.get(id)).toContain('VERDICT: pass')
+      expect(prompts.get(id)).toContain('VERDICT: fail')
+    }
+    expect(prompts.get('1.0')).toMatch(/不另建|do not create another/i)
+    expect(prompts.get('1.1')).toMatch(/不覆盖|do not overwrite/i)
+    expect(prompts.get('2.3')).toMatch(/3 轮|3 rounds/i)
+    expect(prompts.get('2.4')).toMatch(/仅在用户明确要求|only if the user explicitly requests/i)
+    expect(prompts.get('3.1')).toMatch(/按需|if needed/i)
+    expect(prompts.get('3.3')).toMatch(/仅在用户明确要求|only if the user explicitly requests/i)
+    expect(prompts.get('3.4')).toMatch(/不.*归档|do not .*archive/i)
+  })
+
+  it('按旧版原样重建，保留中英文文案、位置和全部连线供精确匹配', () => {
+    // 修改前直接对任务流示例的完整 JSON 取摘要，避免在测试里再抄一套图定义。
+    const digest = createHash('sha256').update(JSON.stringify(legacyTasksStarterGraph(translate)))
+    expect(digest.digest('hex')).toBe(
+      dictionary === zh
+        ? '09453d3b3b96e00f0a428466c4fbb850ed7f5538d4b0ac119dbf55ff28b45daf'
+        : '0c0c2aa99974de683926ed818660c30b1b0d3f22208633bfeecb4f89757ad1e1',
+    )
   })
 })

@@ -12,9 +12,10 @@
  * @module @xiaoso/dsh-workflow-lite/client/ui/editor/Library
  */
 
-import { Fragment, useState } from 'react'
+import { Fragment, useContext, useState } from 'react'
 import { appearanceOf, presetAppearance } from '../../../shared/appearance.ts'
 import type { TemplateEntry } from '../../../shared/types.ts'
+import { EmbeddedViewContext } from '../../app/embeddedView.ts'
 import type { T } from '../../i18n.ts'
 import {
   DND_MIME,
@@ -58,6 +59,27 @@ function writeCollapsed(collapsed: readonly Section[]): void {
   }
 }
 
+/** Browser hosts use HTML drag-and-drop. A native WebView can own the pointer
+ * gesture instead, so the OS doesn't claim the drag before the canvas sees it. */
+function useStepHandle(source: StepSource, enabled = true) {
+  const embedded = useContext(EmbeddedViewContext)
+  if (embedded && enabled) {
+    return {
+      draggable: false,
+      onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) =>
+        embedded.startDrag(event, source),
+    }
+  }
+  return {
+    draggable: enabled,
+    onDragStart(event: React.DragEvent<HTMLButtonElement>) {
+      if (!enabled) return
+      event.dataTransfer.setData(DND_MIME, encodeStepSource(source))
+      event.dataTransfer.effectAllowed = 'copy'
+    },
+  }
+}
+
 function Item(props: {
   source: StepSource
   /** 左边的图标块。 */
@@ -74,15 +96,11 @@ function Item(props: {
     <button
       type="button"
       className={cx(css.item, ui.fillOn)}
-      draggable={props.draggable !== false}
+      {...useStepHandle(props.source, props.draggable !== false)}
       data-broken={props.draggable === false}
       data-testid={props.testId}
       data-on={props.active}
       aria-pressed={props.active}
-      onDragStart={(event) => {
-        event.dataTransfer.setData(DND_MIME, encodeStepSource(props.source))
-        event.dataTransfer.effectAllowed = 'copy'
-      }}
       onClick={props.onClick}
     >
       {props.mark}
@@ -106,17 +124,14 @@ function DragOnly(props: {
   testId: string
   onClick: () => void
 }): React.JSX.Element {
+  const embedded = useContext(EmbeddedViewContext)
   return (
     <button
       type="button"
       className={css.item}
-      draggable
+      {...useStepHandle(props.source)}
       data-testid={props.testId}
-      onDragStart={(event) => {
-        event.dataTransfer.setData(DND_MIME, encodeStepSource(props.source))
-        event.dataTransfer.effectAllowed = 'copy'
-      }}
-      onClick={props.onClick}
+      onClick={embedded ? () => embedded.actions.current?.add(props.source) : props.onClick}
     >
       {props.mark}
       <span className={css.itemText}>
@@ -168,6 +183,8 @@ export function Library(props: {
   onClose: () => void
 }): React.JSX.Element {
   const { t, focus } = props
+  const embedded = useContext(EmbeddedViewContext)
+  const blank = useStepHandle({ kind: 'blank' })
   const scrollFade = useScrollFade()
   const [hinting, setHinting] = useState(0)
   const [nudge, setNudge] = useState(0)
@@ -220,14 +237,14 @@ export function Library(props: {
             <button
               type="button"
               className={css.item}
-              draggable
+              {...blank}
               data-testid="wl-lib-blank"
               data-nudge={nudge === 0 ? undefined : nudge % 2}
-              onDragStart={(event) => {
-                event.dataTransfer.setData(DND_MIME, encodeStepSource({ kind: 'blank' }))
-                event.dataTransfer.effectAllowed = 'copy'
-              }}
               onClick={() => {
+                if (embedded) {
+                  embedded.actions.current?.add({ kind: 'blank' })
+                  return
+                }
                 setNudge((value) => value + 1)
                 setHinting((value) => value + 1)
               }}

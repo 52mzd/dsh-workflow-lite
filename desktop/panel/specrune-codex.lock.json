@@ -1,0 +1,30 @@
+{
+  "version": "0.14.0-goal.1",
+  "sha256": {
+    "LICENSE": "f4ac6730bab3e5410ba6a78385973fcd8fcf296167b4f9cdf8062500daa7b462",
+    "README.md": "559fd7781b71928f7fb16858b68f7a6c1d75f2251de3e29992fb0add0986f58c",
+    "package.json": "f44621cb3f9aca387f3aff5fc61101067907c115a6295c57feb6444b9c696fc2",
+    "bin/specrune-codex.mjs": "62c6add939b49ac6dbdb347352adfe5cc3c17c9aa156f8a398db17a52a5c2465",
+    "src/bundle.mjs": "f7a629d74605ed0c5bec8fb026273e4aececea475dac55602d574483eeaff18e",
+    "src/goal-install.mjs": "b24bab4ce94af61899ad8ae719f74b4554d3af1033977a01ac433fd08d7fa325",
+    "src/install.mjs": "b2c0f3ec31b6621225815852cb6fa930fda78a30469b3425c27fa5de269a40d0",
+    "lib/installer-core.mjs": "eb5e8060c20bd4ba500a4548f3ea99e91418f7897d4c12db4fca559d4342fe9b",
+    "lib/platforms.cjs": "f16e801a1ec542311792b344558fab235f654944f0007a4cd0cc0ecaffc0a1dd",
+    "agents/specrune-check.toml": "46a371f16edc466d6c502f5ec451b364f368b2e188c597d77afc8affcd7967cc",
+    "agents/specrune-implement.toml": "2148aa68bf14bf032535208269f4a4b81d97bad0dd8b86091006a8563a4da144",
+    "agents/specrune-research.toml": "967297cb4253a97d486d1245e25e1c445d93ad176e6286378102ed59cb2dd1c9",
+    "assets/specrune.svg": "fec5579d5dd4c2e8135a67de7d160448462dd78e639ddbd47fd1aebe92b55d41",
+    "goal/specrune-goal/SKILL.md": "424fe8aa9e953a978c081dd15066a30c2e48ecae964a9cb9c1d68b782b75b3a6",
+    "goal/specrune-goal/agents/openai.yaml": "ec2fc896632415b7bd9ea1f0e981d50053599e9ee0851866f74190c7e4cd015c",
+    "hooks.json": "0e832a63a3c9451093443eb9da7bac9772ffbd98734f4fdd71b6875c7bc3bcc0",
+    "build-goal.mjs": "6d1638950ac9992aaa65e8d5556f4922746e9ae2d2660dad2af8e90173201d2d",
+    "goal-runtime/go.mod": "12f5b5a06f41f36fc99a3ce4a856a21787fa4f4f0c864d7dc3084c2d182767dd",
+    "goal-runtime/guard.go": "99a85818051a6efdbd9eb0c4225d27defc551527e33b0cc1c3947d56eaeaf62e",
+    "goal-runtime/hook.go": "2dd53563f7a548267e540609fd2c39b101ca82a87e92a5375be6f2a64f5bb108",
+    "goal-runtime/identity_darwin.go": "00a881a0ad981aecb4d0125c26878e0412b03e83a818e7d1e5dbfbdc37ab9857",
+    "goal-runtime/identity_linux.go": "27fd015a481c2f9708a71e9205c4a52770cadd48612b37d164917c0107be022b",
+    "goal-runtime/lifecycle.go": "eb15fa8de40b4a5164c70017fd014f7af824c5c02ac3c887696e88512fdbf18c",
+    "goal-runtime/main.go": "8767514a2c35f42b6602dc9d19786e9330da216bfbae5f8827dc5033335a0ce3",
+    "goal-runtime/stage.go": "30538dda889d4ef53ce6ebb38c4c6e6ba52ebcb16ce9ba72cf273c63e8ebc8d7"
+  }
+}

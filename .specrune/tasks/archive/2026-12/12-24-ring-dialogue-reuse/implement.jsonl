@@ -1,0 +1,3 @@
+{"file":".specrune/spec/backend/index.md","reason":"原生会话读取与错误处理"}
+{"file":".specrune/spec/backend/desktop-sessions.md","reason":"活跃绑定、临时项目授权、步骤与访问身份"}
+{"file":".specrune/spec/frontend/index.md","reason":"监控作用域和只读交互"}

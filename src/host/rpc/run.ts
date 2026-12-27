@@ -189,7 +189,7 @@ export async function dispatchRun(
       ) {
         throw new Error(`unknown storage action ${action}`)
       }
-      return ok(await storageAction(deps.runs, deps.dataDir(), action))
+      return ok(await storageAction(deps.runs, deps.dataDir(), action, deps.runWorkspace))
     }
 
     case 'run/start': {
@@ -313,6 +313,8 @@ export async function dispatchRun(
       const id = requireString(input, 'id')
       const node = requireString(input, 'node')
       const item = typeof input.item === 'number' && Number.isInteger(input.item) ? input.item : 0
+      // 跟随图只有任务目录里的当前文档，没有磁盘实例的逐轮快照。
+      if (deps.graphs.instanceSourceOf(id)) return ok({ versions: [], dropped: 0 })
       const outcome = await deps.runs.versions(id, node, item)
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
@@ -342,7 +344,7 @@ export async function dispatchRun(
         const source = deps.graphs.instanceSourceOf(ensured)
         if (source !== undefined) return ok(await readDerivedLatest(source, ensured, targets))
       }
-      return ok(await deps.runs.latest(workflow, targets))
+      return ok(await deps.runs.latest(workflow, targets, deps.runWorkspace))
     }
 
     case 'run/dir': {

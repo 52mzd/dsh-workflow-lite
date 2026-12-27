@@ -11,6 +11,7 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PlanBuildResponse } from '../../../shared/wire/plan.ts'
+import { downloadFile } from '../../app/download.ts'
 import type { T } from '../../i18n.ts'
 import { errorMessage } from '../../rpc.ts'
 import { Markdown } from '../files/Markdown.tsx'
@@ -42,6 +43,8 @@ export function PlanDialog(props: {
   const [result, setResult] = useState<PlanBuildResponse | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const build = useRef(props.build)
   build.current = props.build
@@ -50,6 +53,7 @@ export function PlanDialog(props: {
     let alive = true
     setResult(null)
     setFailure(null)
+    setSaveError(null)
     build
       .current(version === 'human')
       .then((value) => {
@@ -76,14 +80,17 @@ export function PlanDialog(props: {
   const blocked = result !== null && result.problems.length > 0
   const text = result === null || blocked ? '' : result.plan
 
-  const download = (): void => {
+  const download = async (): Promise<void> => {
     const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `${props.name}${version === 'human' ? '.full' : ''}.plan.md`
-    anchor.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setSaveError(null)
+    setSaving(true)
+    try {
+      await downloadFile(blob, `${props.name}${version === 'human' ? '.full' : ''}.plan.md`)
+    } catch (error) {
+      setSaveError(errorMessage(error))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const tree = (
@@ -158,8 +165,8 @@ export function PlanDialog(props: {
           <button
             type="button"
             className={cx(ui.btn, ui.small, ui.soft)}
-            disabled={text === ''}
-            onClick={download}
+            disabled={text === '' || saving}
+            onClick={() => void download()}
           >
             <Icon name="download" size={14} />
             {t('plan.download')}
@@ -178,6 +185,11 @@ export function PlanDialog(props: {
         </p>
 
         <div className={css.dialogBody}>
+          {saveError && (
+            <p className={css.failure} role="alert">
+              {saveError}
+            </p>
+          )}
           {failure !== null ? (
             <p className={css.failure}>{failure}</p>
           ) : result === null ? (

@@ -10,8 +10,8 @@
 
 import { useEffect, useState } from 'react'
 import { idKey, isResource } from '../../shared/model.ts'
-import type { WorkflowDocument } from '../../shared/types.ts'
-import { RUN_STAT_MAX, type RunLatestOutput } from '../../shared/wire/run.ts'
+import type { ResourceItem, WorkflowDocument } from '../../shared/types.ts'
+import { RUN_STAT_MAX, type RunLatestOutput, type RunLatestRequest } from '../../shared/wire/run.ts'
 import { displayOf } from '../model/display.ts'
 import { type WorkflowLiteRpc, withSession } from '../rpc.ts'
 import { RUN_POLL_MS } from './useRuns.ts'
@@ -31,17 +31,26 @@ export function displayKey(node: string, item: number): string {
   return `${idKey(node)}#${item}`
 }
 
+type LatestTarget = RunLatestRequest['targets'][number]
+
+/** 桌面端的文件占位不适用于同名文件夹。轮询和按需读取沿用相同标记。 */
+export function latestTarget(node: string, item: ResourceItem, scope?: string): LatestTarget {
+  const { value, kind } = item
+  return scope !== undefined && kind === 'folder' ? { node, value, kind } : { node, value }
+}
+
 /** 图里开着展示、展示的是文件或文件夹的那几项（`value` 是路径原文）。 */
 export function displayTargets(
   doc: WorkflowDocument | null,
-): { node: string; item: number; value: string }[] {
+  scope?: string,
+): (LatestTarget & { item: number })[] {
   if (doc === null) return []
   return doc.nodes.flatMap((node) => {
     if (!isResource(node)) return []
     const display = displayOf(node.data)
     const item = display === null ? undefined : node.data.items[display.item]
     if (display === null || (item?.kind !== 'file' && item?.kind !== 'folder')) return []
-    return [{ node: node.id, item: display.item, value: item.value }]
+    return [{ ...latestTarget(node.id, item, scope), item: display.item }]
   })
 }
 
@@ -123,7 +132,7 @@ const LATEST_POLL_MS = RUN_POLL_MS * 3
 
 /**
  * 模板视图：每一项「上次执行」生成的那一份（哪个实例、那边的第几项、修改时间）。
- * @returns 按模板里的 {@link displayKey}；哪个实例都没生成的不在表里。
+ * @returns 按模板里的 {@link displayKey}；已查询但无产物的项记 null，覆盖旧的预览。
  */
 export function useLatestOutputs(
   rpc: WorkflowLiteRpc,
@@ -133,17 +142,28 @@ export function useLatestOutputs(
   quiet = false,
   /** 当前会话：派生图现场建实例时用它的触发集合（见 `withSession`）。 */
   session?: string,
-): Readonly<Record<string, RunLatestOutput>> {
-  const targets = displayTargets(doc).slice(0, RUN_STAT_MAX)
+  scope?: string,
+  sourceKey?: string,
+): Readonly<Record<string, RunLatestOutput | null>> {
+  const targets = displayTargets(doc, scope).slice(0, RUN_STAT_MAX)
   const signature = JSON.stringify(targets)
+  const identity = sourceKey ?? scope
   const [latest, setLatest] = useState<{
     workflow: string | null
-    outputs: Record<string, RunLatestOutput>
-  }>({ workflow, outputs: {} })
+    scope?: string | undefined
+    outputs: Record<string, RunLatestOutput | null>
+  }>({ workflow, scope: identity, outputs: {} })
 
   useEffect(() => {
-    const asked = JSON.parse(signature) as { node: string; item: number; value: string }[]
+    const asked = JSON.parse(signature) as typeof targets
     if (workflow === null || asked.length === 0 || quiet) return
+    const publish = (got: (RunLatestOutput | null)[]): void => {
+      const outputs: Record<string, RunLatestOutput | null> = {}
+      asked.forEach((target, index) => {
+        outputs[displayKey(target.node, target.item)] = got[index] ?? null
+      })
+      setLatest((previous) => same(previous, { workflow, scope: identity, outputs }))
+    }
     return startPoll((alive) => {
       rpc
         .call(
@@ -151,28 +171,24 @@ export function useLatestOutputs(
           withSession(
             {
               workflow,
-              targets: asked.map(({ node, value }) => ({ node, value })),
+              ...(sourceKey && { sourceKey }),
+              targets: asked.map(({ item: _item, ...target }) => target),
             },
             session,
           ),
         )
         .then(({ latest: got }) => {
-          if (!alive()) return
-          const outputs: Record<string, RunLatestOutput> = {}
-          asked.forEach((target, index) => {
-            const found = got[index]
-            if (found !== null && found !== undefined) {
-              outputs[displayKey(target.node, target.item)] = found
-            }
-          })
-          setLatest((previous) => same(previous, { workflow, outputs }))
+          if (alive()) publish(got)
         })
-        .catch(() => {})
+        .catch(() => {
+          // 桌面端关联任务可能在预览时归档、移走或失效。清除上一份任务的内容。
+          if (identity && alive()) publish([])
+        })
     }, LATEST_POLL_MS)
-  }, [rpc, workflow, signature, quiet, session])
+  }, [rpc, workflow, signature, quiet, session, sourceKey, identity])
 
   // 换了工作流：上一张图的结果不算（新的回来之前先当没有）。
-  return latest.workflow === workflow ? latest.outputs : NONE
+  return latest.workflow === workflow && latest.scope === identity ? latest.outputs : NONE
 }
 
 const NONE: Readonly<Record<string, RunLatestOutput>> = Object.freeze({})

@@ -1,0 +1,30 @@
+{
+  "id": "app-follow-integration",
+  "name": "app-follow-integration",
+  "title": "联调插件安装与双宿主实时跟随",
+  "description": "将经过核验的宿主包、活动记录和原有画布接通，在两套界面、浮窗及真实宿主上验收从安装到归档的完整生命周期。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-26",
+  "completedAt": "2026-12-27",
+  "branch": "codex/nsgo-desktop-experiment",
+  "base_branch": "codex/nsgo-desktop-experiment",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "depends_on": [
+    "12-26-app-host-evidence"
+  ],
+  "decompose_reason": "两种宿主复用同一条打包到画布的路径，交错运行与老宿主回归需在同一候选构建中验收。",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

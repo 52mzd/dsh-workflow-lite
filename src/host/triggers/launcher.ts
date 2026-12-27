@@ -203,7 +203,8 @@ export class Launcher {
   ): Promise<FireRecord | null> {
     const { outcome, ...extra } = delivery
     if (!(await this.store.release(detail.record.id, outcome, extra, at))) return null
-    return { ...detail.record, outcome, ...extra, sentAt: at }
+    // 宿主实际派发时仍可能拒绝。失败计数和上次会话只认最终写下的结果。
+    return (await this.store.detail(detail.record.id))?.record ?? null
   }
 
   /**

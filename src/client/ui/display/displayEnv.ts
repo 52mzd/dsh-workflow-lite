@@ -28,6 +28,8 @@ export interface DisplayEnv {
     | {
         rpc: WorkflowLiteRpc
         outputs: Readonly<Record<string, RunLatestOutput>>
+        /** 可按真实实例和资源项打开，无需解析模板里的占位路径。 */
+        openByItem?: boolean
         /** 点「上次执行」：打开那个实例。 */
         openRun(instance: string): void
         /**
@@ -52,7 +54,7 @@ export const DisplayContext = createContext<DisplayEnv | null>(null)
 export interface DisplayContent {
   /** 展示区有东西可看：自定义文字总有；模板看「上次执行」，实例看这次的产物。没有时展示区是草图或说明。 */
   filled: boolean
-  /** 能「打开」到查看框：自定义文字总能；文件、文件夹要实例里有产物（模板里的路径带实例占位，打不开）。 */
+  /** 能「打开」到查看框：自定义文字总能，文件、文件夹要能定位到实际产物。 */
   canOpen: boolean
 }
 
@@ -70,9 +72,12 @@ export function displayContent(
   const text = item.kind === 'text'
   const fromLatest =
     (item.kind === 'file' || item.kind === 'folder') && env?.latest?.outputs[key] !== undefined
+  const resolved = fromLatest && env?.latest?.openByItem === true
   return {
     filled: text || (env?.run === null ? fromLatest : runOutput),
-    canOpen: env?.open !== undefined && (text || (env.run === null ? made === true : runOutput)),
+    canOpen:
+      env?.open !== undefined &&
+      (text || (env.run === null ? made === true || resolved : runOutput)),
   }
 }
 

@@ -14,6 +14,11 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 
+import type { ProjectFiles } from './projectFiles.ts'
+import { commandSegments } from './stepDefinitions.ts'
+
+export { commandSegments }
+
 /** 步骤来源（与 `workflowSteps.StepVia` 结构一致；不 import 它，避免循环依赖）。 */
 export type SignalVia = 'main' | 'subagent'
 
@@ -139,26 +144,6 @@ function stringArgument(data: unknown, key: string): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
 
-/** 去掉 heredoc 内容：`cat > f <<'EOF' … EOF` 只留 `cat > f `。 */
-function stripHeredocs(text: string): string {
-  const kept: string[] = []
-  let marker: string | null = null
-  for (const line of text.split('\n')) {
-    if (marker !== null) {
-      if (line.trim() === marker) marker = null
-      continue
-    }
-    const match = /<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/u.exec(line)
-    if (match === null) {
-      kept.push(line)
-      continue
-    }
-    marker = match[1] as string
-    kept.push(line.slice(0, match.index))
-  }
-  return kept.join('\n')
-}
-
 /**
  * 去掉 **`cat` / `tee` / `echo` / `printf` 的 heredoc 正文**（文档内容），保留 `python3` / `node`
  * 的 heredoc 正文（那是脚本，要扫 `open(...)`）。
@@ -181,19 +166,6 @@ function stripDocumentHeredocs(text: string): string {
     kept.push(line.slice(0, line.indexOf('<<')))
   }
   return kept.join('\n')
-}
-
-/** 去掉引号内的内容：`echo "specrune task add-context"` 不算执行过。 */
-function unquoted(text: string): string {
-  return text.replace(/'(?:[^'\\]|\\.)*'/gu, "''").replace(/"(?:[^"\\]|\\.)*"/gu, '""')
-}
-
-/** 命令按 `&&` / `||` / `;` / `|` / 换行切段（清洗 heredoc 与引号后）。 */
-export function commandSegments(text: string): string[] {
-  return unquoted(stripHeredocs(text))
-    .split(/&&|\|\||[;|\n]/u)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment !== '')
 }
 
 /** 命令里有没有一段真的以这个子命令开头。 */
@@ -464,12 +436,14 @@ export function collectStepSignals(
   since: number | null,
   via: SignalVia,
   taskDir?: string,
+  onSignal?: (id: string, at: number) => void,
 ): StepSignal[] {
   const own = log.boundary < 0 ? null : eventTime(log.events[log.boundary])
   const floor = own === null ? since : since === null ? own : Math.max(own, since)
   const signals: StepSignal[] = []
   const seen = new Set<string>()
   const add = (id: string, inferred?: true, at?: number): void => {
+    if (!inferred && at !== undefined) onSignal?.(id, at)
     if (seen.has(id)) return
     seen.add(id)
     signals.push({
@@ -622,9 +596,9 @@ export function collectStepSignals(
 }
 
 /** 一个 jsonl 文件里的非空条目数；读不到回 0。 */
-async function jsonlCount(path: string): Promise<number> {
+async function jsonlCount(path: string, read: ProjectFiles['readText']): Promise<number> {
   try {
-    const text = await readFile(path, 'utf8')
+    const text = await read(path, 'utf8')
     return text.split(/\r?\n/u).filter((line) => line.trim() !== '').length
   } catch {
     return 0
@@ -637,16 +611,21 @@ async function jsonlCount(path: string): Promise<number> {
  *
  * 任务还没开始（没有 1.0/1.4 信号）时调用方不该调它——规划期的空壳 prd 不该算完成标准。
  */
-export async function inferCompletionCriteria(taskDir: string): Promise<boolean> {
+export async function inferCompletionCriteria(
+  taskDir: string,
+  files?: ProjectFiles,
+): Promise<boolean> {
   // 任务目录没有 prd.md（规划空壳 / 目录不存在）：同步跳过，不做一次注定失败的异步读。
-  if (!existsSync(join(taskDir, 'prd.md'))) return false
+  const path = join(taskDir, 'prd.md')
+  if (files ? files.size(path) === undefined : !existsSync(path)) return false
+  const read = files?.readText ?? readFile
   try {
-    const prd = await readFile(join(taskDir, 'prd.md'), 'utf8')
+    const prd = await read(path, 'utf8')
     if (!/^##\s+(?:验收标准|Acceptance Criteria)\s*$/mu.test(prd)) return false
     if (!/^-\s*\[\s*\]\s*(?!TBD\b)\S/mu.test(prd)) return false
     const [implement, check] = await Promise.all([
-      jsonlCount(join(taskDir, 'implement.jsonl')),
-      jsonlCount(join(taskDir, 'check.jsonl')),
+      jsonlCount(join(taskDir, 'implement.jsonl'), read),
+      jsonlCount(join(taskDir, 'check.jsonl'), read),
     ])
     return implement > 0 && check > 0
   } catch {

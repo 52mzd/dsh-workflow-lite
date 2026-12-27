@@ -1,0 +1,6 @@
+{"file":".specrune/spec/backend/desktop-sessions.md","reason":"会话归属、临时预览权限、实际执行与回执判定"}
+{"file":".specrune/spec/backend/index.md","reason":"安装来源、资源完整性、原子替换与故障恢复"}
+{"file":".specrune/tasks/archive/2026-12/12-26-app-host-evidence/research/observations.md","reason":"复核原始行为和实测边界，区分隔离试验与正式验收"}
+{"file":".specrune/tasks/archive/2026-12/12-26-app-host-evidence/research/receipts-v1.md","reason":"核对核心 v1 样例、输入边界与本地候选来源"}
+{"file":".specrune/tasks/archive/2026-12/12-26-app-host-evidence/research/receipt-priority.md","reason":"第九轮后用户确认的方案，明确核心回执、静态降级、独立手动接力和 F16 验收边界"}
+{"file":".specrune/spec/frontend/index.md","reason":"浮窗、经典与星环接收同一份执行顺序和并列状态，核验显示与输入权限保持一致"}

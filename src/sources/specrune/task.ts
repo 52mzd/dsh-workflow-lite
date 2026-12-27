@@ -31,6 +31,7 @@ import {
   type TaskFact,
   withDerivedSettings,
 } from './graph.ts'
+import { resolveSteps as resolveEvidence } from './projection.ts'
 import {
   readCurrentStepAt,
   readSessionCursor,
@@ -123,7 +124,11 @@ function lastDelegatedStep(triggered: readonly TriggeredStep[]): string | null {
  * 落到该阶段第一个步骤；任务完成时整张图标 `done`。
  */
 export function followPatch(
-  follow: { steps: readonly (WorkflowStep & { at?: number; inferred?: true })[] },
+  follow: {
+    steps: readonly (WorkflowStep & { at?: number; inferred?: true })[]
+    /** 只传入实际执行的步骤，回环时当前步骤之后的卡也可能已经执行过。 */
+    recorded?: boolean
+  },
   task: Pick<TaskFact, 'phase'>,
   step: string | null,
   inferred = false,
@@ -166,19 +171,17 @@ export function followPatch(
   }
   const timesOf = (index: number): Pick<NodePatch, 'at' | 'from'> => times[index] ?? {}
   const nodes: Record<string, NodePatch> = {}
-  if (task.phase === 'finish') {
+  // 任务已结束或仅有推断证据时全部完成。受管任务按最后一次明确报告高亮，
+  // 先结束上一轮再开始下一轮，避免复审时修复步骤仍在运行或流水顺序颠倒。
+  if (task.phase === 'finish' || inferred || follow.recorded) {
+    const active = task.phase === 'finish' || inferred ? null : step
     ids.forEach((id, index) => {
-      nodes[id] = { status: 'done', ...timesOf(index) }
+      if (id !== active) nodes[id] = { status: 'done', ...timesOf(index) }
     })
-    return { status: 'done', nodes }
-  }
-  // 没有显式 `--step` / 活跃派发时（inferred）：触发集合本身是「做过的步骤」——全部 done，
-  // 不再把 phase 的第一步标 running（否则 2.2 审查做完了还显示「还没开始」）。
-  if (inferred) {
-    ids.forEach((id, index) => {
-      nodes[id] = { status: 'done', ...timesOf(index) }
-    })
-    return { status: 'running', nodes }
+    if (active !== null && ids.includes(active)) {
+      nodes[active] = { status: 'running', ...timesOf(ids.indexOf(active)) }
+    }
+    return { status: task.phase === 'finish' ? 'done' : 'running', nodes }
   }
   const current = step !== null && ids.includes(step) ? step : phaseStep(ids, task.phase)
   if (current === null) return null
@@ -216,13 +219,14 @@ export interface DerivedResult {
  * 不抢 owner 会话，P1-3）都走它——否则「工作流页 1 步、打开图 4 步」这类多路径不一致会一直出现。
  *
  * @param options.owner - 这个会话是不是实例的 owner（暂停 / 继续落在它上面）。viewer 不写。
+ * @param options.history - 多会话合成的任务事件流的读取键。单个 owner 的游标不能代表整份历史。
  * @returns 图名与图；任务不在扫描结果里回 `null`。
  */
 export async function ensureDerived(
   deps: DerivedDeps,
   task: TaskFact,
   session: string | undefined,
-  options: { owner?: boolean; write?: boolean } = {},
+  options: { owner?: boolean; write?: boolean; history?: string } = {},
 ): Promise<DerivedResult | null> {
   if (task.stale) return null
   const index = await deps.follow.index()
@@ -237,7 +241,9 @@ export async function ensureDerived(
   // 投影 + 游标（R1-2）：会话没有新事件时直接复用上次算好的 steps/document，不重跑
   // `readTriggeredSteps`（5500 事件的解析是最贵的一步）。
   const projection =
-    deps.dataDir === undefined ? null : await readProjection(deps.dataDir(), task.taskRef)
+    deps.dataDir === undefined
+      ? null
+      : await readProjection(deps.dataDir(), task, undefined, follow.identity)
   let cachedSteps: ShownStep[] | null = null
   let cachedDocument: WorkflowDocument | null = null
   // 版本不符的旧投影（`stale`）：`document` 与 `steps` 仍可用（图与步骤集合是完整的），
@@ -245,8 +251,8 @@ export async function ensureDerived(
   // （`projection.session`），不能用「打开图的那个会话」：跨会话打开归档任务会把别的任务的
   // 步骤串进来（R1-1）。
   const outdated = projection?.stale === true
-  const source = outdated ? (projection.session ?? session) : session
-  if (projection !== null && !outdated) {
+  const source = options.history ?? (outdated ? (projection.session ?? session) : session)
+  if (projection !== null && !outdated && options.history === undefined) {
     const cursor = await readSessionCursor(query, source, task.taskDir, ENSURE_CACHE_MS)
     if (
       cursor !== null &&
@@ -273,11 +279,13 @@ export async function ensureDerived(
     const document = withDerivedSettings(cachedDocument, settings)
     const currentDocument = deps.derived.documentOf(follow.name)
     if (
+      follow.identity !== undefined ||
       currentDocument === undefined ||
       JSON.stringify(currentDocument) !== JSON.stringify(document)
     ) {
       deps.derived.ensure({
         workflow: follow.name,
+        sourceKey: follow.identity?.key,
         document,
         ...(options.owner === true && session !== undefined ? { session } : {}),
         cwd: task.repoRoot,
@@ -299,6 +307,18 @@ export async function ensureDerived(
   const triggered = await readTriggeredSteps(query, source, task.taskDir, {
     maxAgeMs: ENSURE_CACHE_MS,
   })
+  // 受管会话只报告显式步骤。与画图共用 resolveSteps 的投影并集和定义排序，
+  // 但不把文件大小推断的展示卡当作执行记录，也不把它写进下次的执行证据。
+  const recorded =
+    options.history === undefined
+      ? undefined
+      : resolveEvidence({
+          defs: follow.steps,
+          phase: task.phase,
+          projection,
+          fresh: triggered.filter((event) => !event.inferred && !event.signal),
+          artifacts: [],
+        })
   const resolved = resolveSteps({
     defs: follow.steps,
     phase: task.phase,
@@ -325,12 +345,15 @@ export async function ensureDerived(
   const document = deriveDocument({ task, steps, settings })
   const currentDocument = deps.derived.documentOf(follow.name)
   if (
+    follow.identity !== undefined ||
     currentDocument === undefined ||
     JSON.stringify(currentDocument) !== JSON.stringify(document)
   ) {
     deps.derived.ensure({
       workflow: follow.name,
+      sourceKey: follow.identity?.key,
       document,
+      replaceSession: options.history !== undefined,
       ...(options.owner === true && session !== undefined ? { session } : {}),
       cwd: task.repoRoot,
     })
@@ -339,19 +362,30 @@ export async function ensureDerived(
   if (options.owner === true && session !== undefined) {
     deps.derived.claimSession(follow.name, session)
   }
-  const patch = followPatch({ ...follow, steps }, task, current, inferred)
+  const patch = recorded
+    ? followPatch({ steps: recorded, recorded: true }, task, ownStep?.id ?? null)
+    : followPatch({ ...follow, steps }, task, current, inferred)
   if (patch !== null) deps.derived.apply(follow.name, patch)
   // 投影缓存：这次算完的图 + 主会话游标，`graph/load` 打开历史图时直接读（不调 readSession，J）。
   // **只 owner 写**：viewer（`run/latest`/`graph/load`）用别的会话重算会覆盖 owner 的历史投影（R1-1）。
   if ((options.write ?? options.owner) === true && deps.dataDir !== undefined) {
-    const cursor = await readSessionCursor(query, session, task.taskDir, ENSURE_CACHE_MS)
+    const cursor = await readSessionCursor(
+      query,
+      options.history ?? session,
+      task.taskDir,
+      ENSURE_CACHE_MS,
+    )
     if (cursor !== null) {
+      // 合成历史的读取键没有控制权，投影只能记真实的 owner。
+      const owner = options.history === undefined ? source : session
       await saveProjection(deps.dataDir(), {
         task,
+        generation: follow.identity?.generation,
         cursor,
-        steps,
+        steps: recorded ?? steps,
+        ...(recorded && ownStep ? { currentStep: ownStep.id } : {}),
         document,
-        ...(source === undefined ? {} : { session: source }),
+        ...(owner === undefined ? {} : { session: owner }),
         savedAt: new Date().toISOString(),
       })
     }

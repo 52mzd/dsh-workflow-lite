@@ -1,0 +1,245 @@
+.dialog {
+  box-sizing: border-box;
+  width: min(492px, 94vw);
+  max-width: none;
+  max-height: 92vh;
+  padding: 0;
+  overflow: auto;
+  color: var(--ink);
+  font: inherit;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  box-shadow:
+    var(--shadow),
+    0 20px 78px #08163135;
+}
+.dialog::backdrop {
+  background: #0a152f4a;
+}
+.dialog form {
+  padding: 18px 22px 20px;
+}
+.dialog header,
+.dialog footer,
+.dialog .source,
+.dialog .status div,
+.dialog .status span,
+.dialog .git,
+.dialog button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dialog header {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.dialog h2 {
+  font-size: 17px;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.dialog fieldset {
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.dialog button,
+.dialog input {
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  padding: 7px 13px;
+  border: 0;
+  border-radius: 9px;
+}
+.dialog button {
+  justify-content: center;
+  white-space: nowrap;
+  background: var(--soft);
+  font-weight: 530;
+}
+.dialog header button {
+  border-radius: 50%;
+  padding: 6px;
+  color: var(--muted);
+}
+.dialog button:enabled:hover {
+  background: var(--edge);
+}
+.dialog :is(button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dialog button:disabled:not(.location) {
+  opacity: 0.54;
+}
+.dialog .source {
+  padding: 3px;
+  gap: 3px;
+  border-radius: 12px;
+  background: var(--wash);
+}
+.source button {
+  flex: 1;
+  background: transparent;
+  color: var(--muted);
+}
+.dialog .source button[aria-pressed='true'] {
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+.dialog .source button[aria-pressed='true'] svg {
+  color: var(--accent);
+}
+.dialog label {
+  display: grid;
+  gap: 6px;
+  font-weight: 540;
+}
+.dialog input {
+  min-width: 0;
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--edge);
+  background: var(--bg);
+  font-weight: 410;
+}
+.dialog input::placeholder {
+  color: var(--muted);
+}
+.dialog .location {
+  text-align: left;
+  padding: 12px 14px;
+  gap: 13px;
+  white-space: normal;
+  background: var(--wash);
+  border: 1px solid var(--hairline);
+  border-radius: 13px;
+  min-width: 0;
+}
+.dialog .location:enabled:hover {
+  background: var(--tint);
+}
+.location span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.location svg,
+.location b {
+  color: var(--accent);
+  font-weight: 520;
+}
+.location strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.location small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.status div {
+  flex-wrap: wrap;
+}
+.status span {
+  background: var(--soft);
+  border-radius: 16px;
+  color: var(--muted);
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.status span[data-ready='true'] {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 9%, transparent);
+}
+.dialog p {
+  font-size: 12px;
+  line-height: 1.65;
+  margin: 0;
+  color: var(--muted);
+}
+.status p {
+  margin-top: 8px;
+}
+.dialog .git {
+  justify-content: space-between;
+}
+.dialog .git button {
+  font-size: 12px;
+  color: var(--accent);
+}
+.dialog [role='alert'],
+.dialog pre {
+  max-height: 150px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 10px 12px;
+  background: var(--wash);
+  border-radius: 10px;
+  line-height: 1.55;
+  min-width: 0;
+  margin: 0;
+}
+.dialog [role='alert'] {
+  margin-top: 12px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+}
+.dialog footer {
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+.dialog footer button {
+  min-width: 72px;
+}
+.dialog .primary {
+  color: var(--panel);
+  background: var(--accent);
+  font-weight: 590;
+}
+.dialog .primary:enabled:hover {
+  background: color-mix(in srgb, var(--accent) 90%, var(--ink));
+}
+@media (max-width: 455px) {
+  .dialog form {
+    padding: 15px;
+  }
+  .source button {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .source svg {
+    display: none;
+  }
+}
+.intro {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 3px 0;
+}
+.intro > svg {
+  flex-shrink: 0;
+  padding: 10px;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 15px;
+}
+.intro strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.intro p {
+  margin-top: 3px;
+}

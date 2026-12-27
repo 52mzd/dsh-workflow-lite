@@ -1,0 +1,86 @@
+.portrait {
+  position: absolute;
+  bottom: 0;
+  right: clamp(2%, calc(14cqw - 82px), 7%);
+  width: clamp(min(36cqw, 236px), 28.4cqw, 340px);
+  aspect-ratio: 620 / 486;
+}
+
+/* The alpha channel supplies the silhouette. Only soften the lower cut
+   and the outer ends of the ribbons, in both color schemes. */
+.portrait > span {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+  mask-image:
+    linear-gradient(transparent, black 1.4%, black 77%, transparent 98%),
+    linear-gradient(to right, transparent 10.5%, black 16%, black 80%, transparent 90%);
+  mask-composite: intersect;
+}
+.portrait > [data-visible='true'] {
+  visibility: visible;
+}
+
+/* The two key poses share one sheet. Align their collars at the same
+   scale as the six in-betweens, which occupy a separate 2 × 3 sheet. */
+.thinking,
+.sparkle {
+  background: url('./artwork/xiaoyan.webp') no-repeat center top / 100% auto;
+}
+.sparkle {
+  background-position: 82% 96.3%;
+  background-size: 97% auto;
+}
+:is(.look, .smirk, .lowerHand, .squint, .smile, .laugh)::before {
+  content: '';
+  display: block;
+  width: 78.8%;
+  height: 97.8%;
+  margin-left: 12%;
+  background: url('./artwork/xiaoyan-motion.webp') no-repeat var(--column, left) var(--row, top) /
+    200% auto;
+}
+.smirk,
+.squint,
+.laugh {
+  --column: right;
+}
+.lowerHand,
+.squint {
+  --row: center;
+}
+.smile,
+.laugh {
+  --row: bottom;
+}
+/* Registration offsets are in the artwork, not the hover target. The
+   first row has more headroom and the smile gradually fills the crop. */
+.look::before,
+.smirk::before {
+  margin-top: -0.65%;
+}
+.look::before {
+  margin-left: 12.4%;
+}
+.smile::before {
+  width: 79.5%;
+  height: 98.7%;
+  margin-left: 11%;
+}
+.laugh::before {
+  width: 80.2%;
+  height: 99.5%;
+  margin-left: 10.2%;
+}
+@container (max-width: 600px) {
+  .portrait {
+    right: -1cqw;
+  }
+}
+@container (max-width: 495px) {
+  .portrait {
+    right: -2cqw;
+    bottom: 10%;
+  }
+}

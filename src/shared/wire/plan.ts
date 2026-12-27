@@ -10,6 +10,7 @@ import type { WireWarning } from './common.ts'
 /** `plan/build` —— 画布上的编译预览（两个 tab）。 */
 export interface PlanBuildRequest {
   name: string
+  sourceKey?: string
   /** true = 整卷版（内联正文）；缺省 = 派发版。 */
   full?: boolean
   goal?: string

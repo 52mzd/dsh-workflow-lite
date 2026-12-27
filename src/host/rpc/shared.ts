@@ -13,6 +13,7 @@ import type { ExecutorSupport } from '../../shared/wire/host.ts'
 import type { SessionQueryLike } from '../../sources/specrune/steps.ts'
 import type { SkillViewer } from '../hostFs.ts'
 import type { LiveValues, SettingsPort } from '../pluginConfig.ts'
+import type { FetchLike } from '../remote/download.ts'
 import type { RunService } from '../runs/service.ts'
 import type { GraphRegistry } from '../sources/registry.ts'
 import type { DocumentValidator } from '../store/repoCore.ts'
@@ -28,6 +29,8 @@ export interface RpcDeps {
   limits: () => { maxNodes: number; saveDebounceMs: number }
   /** 工作流实例（`run/*`）。 */
   runs: RunService
+  /** 宿主窗口限定「上次执行」和实例统计、清理的工作区。省略时按插件原有规则处理全部。 */
+  runWorkspace?: string
   /** 触发卡片（`trigger/*`）。 */
   triggers: TriggerService
   /** 图来源注册表：核心**只经它**取图、取实例、判只读。 */
@@ -51,6 +54,8 @@ export interface RpcDeps {
     validate?: DocumentValidator
     mcp?: () => McpCatalog
   }
+  /** 从链接导入、检查更新时取文件用的（缺省是宿主的 `fetch`；测试里换成假的）。 */
+  fetch?: FetchLike
 }
 
 export type RpcResult<T> = ConnectionRpcResult<T>

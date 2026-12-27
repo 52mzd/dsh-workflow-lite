@@ -581,10 +581,15 @@ export function PickThumb(props: {
   /** 上一次的 `layout`：只有它变了才放动画（组变宽变窄只重新摆）。 */
   const seen = useRef<string | null>(null)
   const [resized, setResized] = useState(0)
+  const measurePending = useRef(false)
   useLayoutEffect(() => {
     const group = ref.current?.parentElement
     if (group == null || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => setResized((n) => n + 1))
+    const observer = new ResizeObserver(() => {
+      // 首帧已有 afterLayout 量取，重复注册会触发 WebKit 的观察循环。
+      // 隐藏挂载时画后兜底可能先跑，恢复可见的第一次通知仍要处理。
+      if (!measurePending.current) setResized((n) => n + 1)
+    })
     observer.observe(group)
     return () => observer.disconnect()
   }, [])
@@ -622,7 +627,9 @@ export function PickThumb(props: {
     const changed = seen.current !== null && seen.current !== layout
     seen.current = layout
     let liveFrame = 0
+    measurePending.current = true
     const cancelMeasure = afterLayout(group, () => {
+      measurePending.current = false
       if (!thumb.isConnected || !group.isConnected) return
       const item = group.querySelector<HTMLElement>(match)
       const target =
@@ -635,7 +642,7 @@ export function PickThumb(props: {
       const shown = thumb.dataset.on === 'true'
       let from = at.current
       const was = running.current
-      // 只是被叫来重新量（比如刚挂上时 ResizeObserver 的第一次回调）、位置没变：别打断正在滑的这一下。
+      // 只是被叫来重新量、位置没变：别打断正在滑的这一下。
       if (
         !changed &&
         was !== null &&

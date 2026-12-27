@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { isMirrorSetting } from '../../shared/remoteLink.ts'
 import { isListenHost } from '../../shared/triggerHttp.ts'
 import {
   OUTPUT_LINES,
@@ -29,11 +30,14 @@ export interface ConfigDraft {
   /** 以 KB 计。 */
   maxResultBytes: string
   installSkill: boolean
+  sidebarEntry: boolean
   triggerPort: string
   triggerHost: string
   /** 程序的完整路径；空串 = 系统默认。 */
   triggerShell: string
   triggerOutputLines: string
+  /** 空 = 不用；`jsdelivr`；或地址前缀（自定义时是输入框里的原样）。 */
+  downloadMirror: string
 }
 
 export type ConfigErrors = Partial<Record<PluginConfigKey, string>>
@@ -54,6 +58,9 @@ export interface PluginConfigState {
   discard(): void
   save(): Promise<void>
 }
+
+/** 开关类的几项。 */
+export type BooleanKey = 'installSkill' | 'sidebarEntry'
 
 export type NumberKey =
   | 'maxNodes'
@@ -103,10 +110,12 @@ export function toDraft(values: PluginConfigValues): ConfigDraft {
     saveDebounceMs: String(values.saveDebounceMs),
     maxResultBytes: String(Math.round(values.maxResultBytes / 1024)),
     installSkill: values.installSkill,
+    sidebarEntry: values.sidebarEntry,
     triggerPort: String(values.triggerPort),
     triggerHost: values.triggerHost,
     triggerShell: values.triggerShell,
     triggerOutputLines: String(values.triggerOutputLines),
+    downloadMirror: values.downloadMirror,
   }
 }
 
@@ -124,6 +133,7 @@ export function fromDraft(
   const values: PluginConfigValues = {
     ...saved,
     installSkill: draft.installSkill,
+    sidebarEntry: draft.sidebarEntry,
     triggerShell: draft.triggerShell,
   }
   const dataDir = draft.dataDir.trim()
@@ -131,6 +141,9 @@ export function fromDraft(
   else values.dataDir = dataDir
   if (isListenHost(draft.triggerHost)) values.triggerHost = draft.triggerHost
   else errors.triggerHost = t('cfg.host.invalid')
+  const mirror = draft.downloadMirror.trim()
+  if (isMirrorSetting(mirror)) values.downloadMirror = mirror
+  else errors.downloadMirror = t('cfg.mirrorInvalid')
   for (const key of [
     'maxNodes',
     'saveDebounceMs',
@@ -295,4 +308,6 @@ export const LABEL = {
   triggerHost: 'cfg.triggerHost',
   triggerShell: 'cfg.triggerShell',
   triggerOutputLines: 'cfg.triggerOutputLines',
+  downloadMirror: 'cfg.downloadMirror',
+  sidebarEntry: 'cfg.sidebarEntry',
 } as const satisfies Record<PluginConfigKey, LocaleKey>

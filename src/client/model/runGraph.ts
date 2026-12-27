@@ -9,9 +9,21 @@
 
 import type { GraphChange } from '../../shared/graphDiff.ts'
 import { idKey } from '../../shared/model.ts'
-import type { RunState } from '../../shared/runState.ts'
+import type { InstanceSummary, RunState } from '../../shared/runState.ts'
 import { hasHistory } from '../../shared/runSync.ts'
-import type { WorkflowDocument, WorkflowEdge } from '../../shared/types.ts'
+import type { ValidationProblem, WorkflowDocument, WorkflowEdge } from '../../shared/types.ts'
+
+/** 只读来源在运行中只画已走过的步骤，回环的出口可能还没出现。仅调整展示，不改保存校验。 */
+export function visibleRunProblems(
+  problems: readonly ValidationProblem[],
+  summary: Pick<InstanceSummary, 'sourceKey' | 'status' | 'restored'> | undefined,
+  edited: boolean,
+): readonly ValidationProblem[] {
+  if (edited || !summary?.sourceKey || summary.restored || summary.status !== 'running') {
+    return problems
+  }
+  return problems.filter((p) => p.level !== 'warning' || p.code !== 'loop_without_exit')
+}
 
 const touches = (edge: WorkflowEdge, key: string): boolean =>
   idKey(edge.source) === key || idKey(edge.target) === key

@@ -58,15 +58,11 @@ export function useRunDraft({ t, current, graph, doc, shown, facts }: RunDraftIn
       return
     }
     const changed = graph.changes.length > 0 && graph.doc !== null && graph.basePlan !== null
-    void current
-      .save(
-        changed && graph.doc !== null && graph.basePlan !== null
-          ? { base: graph.basePlan, document: graph.doc }
-          : undefined,
-      )
-      .then((result) => {
-        if (result?.planId !== undefined) graph.commit(result.planId)
-      })
+    void current.save(
+      changed && graph.doc !== null && graph.basePlan !== null
+        ? { base: graph.basePlan, document: graph.doc }
+        : undefined,
+    )
   }
   return { graphLines, count, blocked, save }
 }

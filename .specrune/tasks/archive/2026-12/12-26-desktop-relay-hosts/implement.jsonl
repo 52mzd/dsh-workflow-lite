@@ -1,0 +1,5 @@
+{"file":".specrune/spec/backend/desktop-sessions.md","reason":"按绑定、授权和时间核实接力与观测"}
+{"file":".specrune/spec/frontend/index.md","reason":"两套界面与桌面监控交互约束"}
+{"file":".specrune/tasks/12-26-desktop-relay-hosts/research/relay-cli.md","reason":"已核对的接力协议、安装与会话边界"}
+{"file":".specrune/tasks/12-26-desktop-relay-hosts/research/relay-capabilities.md","reason":"适配范围和不应被扩大的权限"}
+{"file":".specrune/tasks/12-26-desktop-relay-hosts/research/existing-sessions.md","reason":"原会话身份、目录、原生忙碌验证"}

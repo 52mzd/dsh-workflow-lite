@@ -50,7 +50,7 @@ export type { FireDetail }
 
 /** 触发器在本机的记录。 */
 export class TriggerStore {
-  private readonly log: FireLog
+  protected readonly log: FireLog
   /** 检查命令、监听程序最近的输出（负责的进程写，哪个进程都能读、清空）。 */
   readonly outputs: OutputLog
   /** 每张卡片的运行记录、负责的进程写下的运行情况、全部暂停。 */
@@ -102,13 +102,13 @@ export class TriggerStore {
   }
 
   /** 一张卡片最近一次触发。 */
-  async last(workflow: string, node: string): Promise<FireRecord | undefined> {
+  last(workflow: string, node: string): FireRecord | undefined {
     const record = this.log.last(workflow, node)
     return record === undefined ? undefined : this.display(record)
   }
 
   /** 全部卡片各自最近一次触发（按原始工作流键标出，便于批量组装）。 */
-  async lastAll(): Promise<{ workflow: string; node: string; record: FireRecord }[]> {
+  lastAll(): { workflow: string; node: string; record: FireRecord }[] {
     return this.log.lastAll().map((raw) => ({
       workflow: raw.workflow,
       node: raw.node,
@@ -117,12 +117,12 @@ export class TriggerStore {
   }
 
   /** 一张卡片最近一次失败的时刻；没失败过是 `undefined`。 */
-  async lastFailure(workflow: string, node: string): Promise<number | undefined> {
+  lastFailure(workflow: string, node: string): number | undefined {
     return this.log.lastFailure(workflow, node)
   }
 
   /** 全部卡片各自最近一次失败的时刻。 */
-  async lastFailureAll(): Promise<FailureStamp[]> {
+  lastFailureAll(): FailureStamp[] {
     return this.log.lastFailureAll()
   }
 
@@ -137,7 +137,7 @@ export class TriggerStore {
   }
 
   /** 有排着的那些卡片、各几个。 */
-  async queuedCounts(): Promise<QueuedCount[]> {
+  queuedCounts(): QueuedCount[] {
     return this.log.queuedCounts()
   }
 

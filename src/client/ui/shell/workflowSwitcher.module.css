@@ -6,7 +6,8 @@
   display: inline-flex;
   gap: 6px;
   align-items: center;
-  max-width: 260px;
+  /* 给右侧的执行按钮留出空间，长图名优先截断。 */
+  max-width: clamp(112px, 100cqw - 780px, 260px);
   height: 32px;
   padding: 0 8px 0 10px;
   border: 0;
@@ -185,12 +186,6 @@
 
 .moreChev[data-opened="true"] {
   transform: rotate(180deg);
-}
-
-@container (max-width: 760px) {
-  .switch {
-    max-width: 150px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

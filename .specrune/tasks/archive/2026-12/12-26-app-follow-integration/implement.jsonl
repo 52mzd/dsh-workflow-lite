@@ -1,0 +1,6 @@
+{"file":".specrune/spec/backend/index.md","reason":"安装来源、资源完整性、原子替换与故障恢复"}
+{"file":".specrune/spec/backend/desktop-sessions.md","reason":"会话归属、临时预览权限、实际执行与回执判定"}
+{"file":".specrune/spec/frontend/index.md","reason":"经典与星环入口一致、桌面预览和固定行为"}
+{"file":".specrune/tasks/archive/2026-12/12-26-app-follow-integration/research/observations.md","reason":"复核原始行为和实测边界，区分隔离试验与正式验收"}
+{"file":".specrune/tasks/archive/2026-12/12-26-app-follow-integration/research/core-packages.md","reason":"核对上游提交、v1 工作流回执、Goal 前台与实际客户端、离线包的身份和实测边界"}
+{"file":".specrune/tasks/archive/2026-12/12-26-app-host-evidence/research/receipt-priority.md","reason":"自动跟随只消费 v1 真实回执，保持静态浏览与原有人工接力分离"}

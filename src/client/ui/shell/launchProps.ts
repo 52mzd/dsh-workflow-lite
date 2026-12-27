@@ -10,18 +10,7 @@
 import type { LaunchProps } from './Launch.tsx'
 
 /** `<Launch>` 里由 `launch` 这一组提供的那部分（`t` / `empty` / `onPreview` 由 TopBar 单独给）。 */
-export type LaunchControlProps = Pick<
-  LaunchProps,
-  | 'blocked'
-  | 'starting'
-  | 'session'
-  | 'rows'
-  | 'canCreate'
-  | 'newChoice'
-  | 'agents'
-  | 'onRun'
-  | 'follow'
->
+export type LaunchControlProps = Omit<LaunchProps, 't' | 'empty' | 'onPreview'>
 
 /**
  * 原样交出 `launch` 这一组：新增字段自动跟着走，不需要在 `TopBar` 再抄一遍。
