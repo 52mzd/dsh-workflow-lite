@@ -1,0 +1,30 @@
+{
+  "id": "studio-goal-status",
+  "name": "studio-goal-status",
+  "title": "在工作台展示任务依赖与 Goal 预览和恢复状态",
+  "description": "按明确会话与工作树展示任务依赖、校验、共享 Goal 预览、验收及恢复信息，并在启动前核对。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-28",
+  "completedAt": null,
+  "branch": "codex/specrune-cli-integration",
+  "base_branch": "codex/remove-tauri-desktop",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-28-studio-specrune-cli",
+  "depends_on": [
+    "12-28-studio-cli-binding"
+  ],
+  "decompose_reason": "当前阶段构成一个独立可验收的工作台行为，原生调用、界面与对应回归必须在同一阶段保持一致。",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
