@@ -1,0 +1,4 @@
+{"file":".specrune/spec/backend/index.md","reason":"保留宿主安装来源、版本核验、构建边界与资源完整性"}
+{"file":".specrune/spec/backend/desktop-sessions.md","reason":"维护 NSGo 四端会话、跟随授权和只读回执"}
+{"file":".specrune/spec/frontend/index.md","reason":"保留经典和星环、主窗口和浮窗视图的现有能力"}
+{"file":".specrune/tasks/archive/2026-12/12-28-remove-tauri-desktop/research/tauri-boundaries.md","reason":"定位退役入口与当前工作台共用的依赖，按 design.md 确认的范围清理"}
