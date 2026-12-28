@@ -6,23 +6,26 @@
  *   明确写着「添加到画布」的按钮）——单击加节点落点不明确，容易误加。
  * - **点**：在右侧面板里看它。内置步骤只读；我的步骤可以改、可以删。
  *
- * 「基础」「常用步骤」「任务流步骤」「我的步骤」四节都能收起，收起状态记在本机；标题右边的数字是这一节里有几项，收起后也看得出。
+ * 「基础」「specrune任务流步骤」「我的步骤」三节都能收起，收起状态记在本机；标题右边的数字是这一节里有几项，收起后也看得出。
  * 「基础」里的「记忆」拖出去后再选已有的 / 新建。
  *
  * @module @xiaoso/dsh-workflow-lite/client/ui/editor/Library
  */
 
-import { Fragment, useContext, useState } from 'react'
+import { useContext, useState } from 'react'
 import { appearanceOf, presetAppearance } from '../../../shared/appearance.ts'
 import type { TemplateEntry } from '../../../shared/types.ts'
 import { EmbeddedViewContext } from '../../app/embeddedView.ts'
 import type { T } from '../../i18n.ts'
 import {
+  BASIC_PRESETS,
   DND_MIME,
   encodeStepSource,
   type LibraryFocus,
-  librarySections,
+  presetSummary,
+  type StepPreset,
   type StepSource,
+  TASK_PRESETS,
 } from '../../model/library.ts'
 import { cx } from '../kit/cx.ts'
 import { Icon } from '../kit/Icon.tsx'
@@ -33,9 +36,8 @@ import { Presence } from '../motion/exits.tsx'
 import { FadeMark, FadeText } from '../motion/marks.tsx'
 import css from './library.module.css'
 
-type Section = 'basic' | 'builtin' | 'tasks' | 'custom'
-
-const SECTIONS: readonly Section[] = ['basic', 'builtin', 'tasks', 'custom']
+const SECTIONS = ['basic', 'tasks', 'custom'] as const
+type Section = (typeof SECTIONS)[number]
 
 const SECTIONS_KEY = 'workflow-lite.library.collapsed'
 
@@ -151,7 +153,7 @@ function SectionHead(props: {
   count: number
   open: boolean
   onToggle: () => void
-  testId: string
+  section: Section
   action?: React.ReactNode
 }): React.JSX.Element {
   return (
@@ -160,12 +162,12 @@ function SectionHead(props: {
         type="button"
         className={css.sectionToggle}
         aria-expanded={props.open}
-        data-testid={props.testId}
+        data-testid={`wl-lib-section-${props.section}`}
         onClick={props.onToggle}
       >
         <Icon name="chevronDown" size={13} />
-        <span>{props.label}</span>
-        <span className={css.sectionCount} data-testid={`${props.testId}-count`}>
+        <span className={props.section === 'tasks' ? css.taskTitle : undefined}>{props.label}</span>
+        <span className={css.sectionCount} data-testid={`wl-lib-section-${props.section}-count`}>
           {props.count}
         </span>
       </button>
@@ -200,7 +202,22 @@ export function Library(props: {
     })
   }
   const open = (section: Section): boolean => !collapsed.includes(section)
-  const sections = librarySections()
+  const renderPreset = (preset: StepPreset) => {
+    const summary = presetSummary(preset, t)
+    const source = { kind: 'preset', id: preset.id } as const
+    return (
+      <Item
+        key={preset.id}
+        source={source}
+        mark={<StepMark look={summary} />}
+        title={summary.label}
+        desc={summary.description}
+        active={focus?.kind === 'preset' && focus.id === preset.id}
+        testId={`wl-lib-preset-${preset.id}`}
+        onClick={() => props.onFocus(source)}
+      />
+    )
+  }
   // 分组收起 / 展开的动效在 `Presence` 里（高度连续地变，下面的分组跟着走）；这里不再叠 `useResizeFlip`——
   // 它按「各项上一次的位置」补位移，和每一帧都在变的布局叠在一起，分组标题会被甩到别的分组上面。
 
@@ -226,9 +243,9 @@ export function Library(props: {
       <div ref={scrollFade} className={cx(css.scroll, ui.scrollFade)}>
         <SectionHead
           label={t('lib.basic')}
-          count={5}
+          count={5 + BASIC_PRESETS.length}
           open={open('basic')}
-          testId="wl-lib-section-basic"
+          section="basic"
           onToggle={() => toggle('basic')}
         />
         <Presence show={open('basic')}>
@@ -315,49 +332,27 @@ export function Library(props: {
               testId="wl-lib-trigger"
               onClick={() => setHinting((value) => value + 1)}
             />
+
+            {BASIC_PRESETS.map(renderPreset)}
           </div>
         </Presence>
 
-        {sections.map((section) => {
-          const id: Section = section.id === 'common' ? 'builtin' : 'tasks'
-          return (
-            <Fragment key={section.id}>
-              <SectionHead
-                label={t(section.titleKey)}
-                count={section.count}
-                open={open(id)}
-                testId={`wl-lib-section-${id}`}
-                onToggle={() => toggle(id)}
-              />
-              <Presence show={open(id)}>
-                <div className={css.group}>
-                  {section.items.map((preset) => (
-                    <Item
-                      key={preset.id}
-                      source={{ kind: 'preset', id: preset.id }}
-                      mark={<StepMark look={presetAppearance(preset.id)} />}
-                      title={t(preset.labelKey)}
-                      desc={t(preset.descKey)}
-                      active={focus?.kind === 'preset' && focus.id === preset.id}
-                      testId={
-                        section.id === 'common'
-                          ? `wl-lib-preset-${preset.id}`
-                          : `wl-lib-preset-tasks-${preset.id}`
-                      }
-                      onClick={() => props.onFocus({ kind: 'preset', id: preset.id })}
-                    />
-                  ))}
-                </div>
-              </Presence>
-            </Fragment>
-          )
-        })}
+        <SectionHead
+          label={t('lib.tasks')}
+          count={TASK_PRESETS.length}
+          open={open('tasks')}
+          section="tasks"
+          onToggle={() => toggle('tasks')}
+        />
+        <Presence show={open('tasks')}>
+          <div className={cx(css.group, css.taskGroup)}>{TASK_PRESETS.map(renderPreset)}</div>
+        </Presence>
 
         <SectionHead
           label={t('lib.custom')}
           count={props.templates.length}
           open={open('custom')}
-          testId="wl-lib-section-custom"
+          section="custom"
           onToggle={() => toggle('custom')}
           action={
             <button

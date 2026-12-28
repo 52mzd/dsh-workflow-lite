@@ -11,8 +11,7 @@ export const zh = {
   // ── 步骤库 ──────────────────────────────────────────────────
   'lib.title': '步骤库',
   'lib.hint': '拖到画布上使用',
-  'lib.builtin': '常用步骤',
-  'lib.tasks': '任务流步骤',
+  'lib.tasks': 'specrune任务流步骤',
   'lib.custom': '我的步骤',
   'lib.newCustom': '新建我的步骤',
   'lib.customEmpty': '点上面的「＋」新建一个，或选中画布上的步骤，点「存为我的步骤」。',
@@ -99,6 +98,7 @@ export const zh = {
   'preset.report.desc': '写给人看的结论',
   'preset.report.prompt':
     '汇总本次的全部产出，给出人读的结论。\n产出：一段结论 + 关键证据；说清哪些已验、哪些未验、哪些是环境所限。',
+  // 以下旧预设文案仍用于精确识别任务流示例。
   'preset.create-task.label': '创建任务',
   'preset.create-task.desc': '建任务目录与 prd 骨架',
   'preset.create-task.prompt': '建任务目录与 prd 骨架，写清目标与范围。',
@@ -109,7 +109,6 @@ export const zh = {
   'preset.research.label': '调研',
   'preset.research.desc': '查资料，定取舍',
   'preset.research.prompt': '查清这个问题的事实与可选做法：读文档、看现成实现，把取舍写清楚。',
-  'preset.research.rule': '一份调研说明：问题、事实、可选做法与取舍，标明来源。',
   'preset.context.label': '配置上下文',
   'preset.context.desc': '挑规范与技能，定注入内容',
   'preset.context.prompt': '挑出这次要遵守的规范与要用的技能，写清哪些必须读、哪些不用。',
@@ -137,6 +136,92 @@ export const zh = {
   'lib.resourceDesc': '文件、文件夹、网址、Skill 或一段自定义提示词，连到步骤上',
 
   // ── 步骤库条目的详情 ────────────────────────────────────────
+  'step.taskArtifacts': 'SpecRune 任务产物',
+  'step.taskPaths':
+    '路径默认相对 .specrune/tasks/<MM-DD-slug>/，以 .specrune/ 开头的路径相对项目根目录。',
+  'step.onlineDocs': '在线任务的需求、设计和计划见关联 issue。',
+  'step.taskNote': '添加或复制时会保留以上说明，不会自动添加写入文件的资源卡。',
+  'taskPreset.create-task.label': '创建任务',
+  'taskPreset.create-task.desc': '建立任务目录和需求骨架',
+  'taskPreset.create-task.prompt':
+    '核对目标和范围，复用已有任务。确需新建时，确认标题、任务标识和交付内容，再通过 SpecRune 创建。不要手动改写任务元数据。',
+  'taskPreset.create-task.artifacts':
+    'CLI 新建 `task.json` 和本地 `prd.md` 骨架。有会话身份时可绑定任务。\n仅在检测到子代理平台目录时预建空的 `implement.jsonl` 和 `check.jsonl`。',
+  'taskPreset.explore.label': '需求探索',
+  'taskPreset.explore.desc': '明确范围和验收标准',
+  'taskPreset.explore.prompt':
+    '对照现有代码和任务材料澄清需求，逐项确认范围、限制和验收标准，保留已有结论。',
+  'taskPreset.explore.artifacts':
+    '更新 `prd.md`，写明需求和可验证的验收标准。\n有技术决策时编写 `design.md`，需要有序计划时编写 `implement.md`。',
+  'taskPreset.research.label': '调研',
+  'taskPreset.research.desc': '按主题核实事实和来源',
+  'taskPreset.research.prompt':
+    '根据尚未确认的问题决定是否调研。逐一核实来源，在证据卡中注明结论状态、来源位置和对应版本。用实际主题标识替换占位符。',
+  'taskPreset.research.artifacts':
+    '按需调研，可重复。每个主题一份 `research/<slug>.md`，以证据卡开头，供上下文清单引用。\n派发前由 CLI 生成 `.dispatch/<slug>.json` 底单，不手动改写。',
+  'taskPreset.context.label': '配置上下文',
+  'taskPreset.context.desc': '整理实现和检查清单',
+  'taskPreset.context.prompt':
+    '为实现和检查分别筛选相关规范与调研报告，用 SpecRune 补充上下文。保留有效条目，不加入源代码路径。',
+  'taskPreset.context.artifacts':
+    'CLI 创建或追加 `implement.jsonl` 和 `check.jsonl`，每行一条，写明文件路径和引用原因。',
+  'taskPreset.activate.label': '激活任务',
+  'taskPreset.activate.desc': '确认计划并激活任务',
+  'taskPreset.activate.prompt':
+    '先向用户展示任务标识、目标和验收标准。仅在用户明确确认后，通过 SpecRune 激活指定任务。不手动改写任务状态或会话指针。',
+  'taskPreset.activate.artifacts':
+    'CLI 更新 `task.json` 的状态和分支。\n有会话身份时，CLI 创建或更新 `.specrune/.runtime/sessions/<context-key>.json`。',
+  'taskPreset.criteria.label': '检查规划完成条件',
+  'taskPreset.criteria.desc': '核对计划、清单和状态',
+  'taskPreset.criteria.prompt': '只读核对规划是否完整。列出未满足的条件，缺项时返回规划阶段。',
+  'taskPreset.criteria.artifacts':
+    '无固定新文件。核对 `prd.md` 的验收标准、必要的 `design.md`、`implement.jsonl` 和 `check.jsonl` 的有效条目，以及任务激活状态。',
+  'taskPreset.implement.label': '实现',
+  'taskPreset.implement.desc': '按任务计划改代码并验证',
+  'taskPreset.implement.prompt':
+    '按任务约定的范围修改代码，运行相关检查，报告结果和剩余风险，不提交改动。',
+  'taskPreset.implement.artifacts':
+    '先读 `prd.md`、`implement.jsonl` 及已有的 `design.md` 和 `implement.md`。缺少上下文时由主会话通过 SpecRune 补充 `implement.jsonl`。无固定变更报告。',
+  'taskPreset.review.label': '独立复审',
+  'taskPreset.review.desc': '核实旧问题并独立检查',
+  'taskPreset.review.prompt':
+    '每轮独立复审。先核实旧问题，再按验收标准和规范检查改动，记录位置和证据，不修改代码。仅当旧问题已全部处理且无新增阻塞或重要问题时，才将本轮 Candidate 记为 green，否则记为 red。',
+  'taskPreset.review.artifacts':
+    '读取任务材料、`check.jsonl` 和已有记录。首轮新建 `review.md`，后续保留历史。\n复审者只追加本轮发现和 `Candidate: green|red`。主会话确认后写入最终 `Verdict: green|red`。',
+  'taskPreset.fix.label': '修复并复审',
+  'taskPreset.fix.desc': '修复问题并交回独立复审',
+  'taskPreset.fix.prompt':
+    '逐项修复未解决的问题，交回 2.2 独立核实，不自行关闭问题。连续三轮未通过时重新核对需求、规范和记录，调整方案后继续复审。',
+  'taskPreset.fix.artifacts':
+    '修改代码，在同一份 `review.md` 追加修复记录。改变运行行为的阻塞或重要问题需附验证证据。',
+  'taskPreset.rollback.label': '回退',
+  'taskPreset.rollback.desc': '确认回退范围并重新规划',
+  'taskPreset.rollback.prompt':
+    '方案有误时先说明原因和受影响范围。仅在用户明确要求并确认范围后撤回指定改动，保留其他工作，再重新规划。',
+  'taskPreset.rollback.artifacts': '按需回退，无固定文件。',
+  'taskPreset.retrospective.label': '调试复盘',
+  'taskPreset.retrospective.desc': '查明根因和预防措施',
+  'taskPreset.retrospective.prompt':
+    '调试耗时超出预期时，回顾问题、根因和可行的预防措施。无需复盘时跳过。',
+  'taskPreset.retrospective.artifacts': '无固定复盘文件。按需将结论落实到相关规范和回归测试中。',
+  'taskPreset.spec-update.label': '更新规范',
+  'taskPreset.spec-update.desc': '核对新增约定和失效条款',
+  'taskPreset.spec-update.prompt':
+    '先读目标规范，核实哪些约定可复用，哪些现有条款已失效，避免重复记录。',
+  'taskPreset.spec-update.artifacts':
+    '按需更新项目根目录下 `.specrune/spec/` 中的对应文档。没有新增约定或失效条款时，在会话记录中注明跳过原因。',
+  'taskPreset.commit.label': '提交并创建 PR',
+  'taskPreset.commit.desc': '核对改动和提交范围',
+  'taskPreset.commit.prompt':
+    '核对变更范围和验证结果，拟写提交与 PR 说明。仅在相应操作已获明确授权时才提交、推送任务分支或创建 PR。不得推送到基准分支，合并由用户决定。',
+  'taskPreset.commit.artifacts':
+    '代码与规范一起提交，无固定新文件。仅当有远端且采用 PR 流程时，才涉及推送任务分支和创建 PR。',
+  'taskPreset.archive.label': '记录与归档',
+  'taskPreset.archive.desc': '核对验收并归档任务',
+  'taskPreset.archive.prompt':
+    '逐项核对 prd.md 的验收标准和证据。仅在验收通过且获得明确授权后，通过 SpecRune 完成任务、记录会话并归档。不要手动改写内部记录、移动目录或擅自推送。',
+  'taskPreset.archive.artifacts':
+    'CLI 更新 `task.json`，写入 `.specrune/sessions/<id>.md`，清理相关会话指针，将整个任务目录移入 `.specrune/tasks/archive/<YYYY-MM>/`。\n采用 PR 流程时，合并前核对记录和归档提交是否已随任务分支推送。',
   'step.builtin': '内置',
   'step.mine': '我的步骤',
   'step.readonlyNote':
@@ -166,8 +251,7 @@ export const en: Record<keyof typeof zh, string> = {
   // ── 步骤库 ──────────────────────────────────────────────────
   'lib.title': 'Step library',
   'lib.hint': 'Drag onto the canvas to use',
-  'lib.builtin': 'Common steps',
-  'lib.tasks': 'Task-flow steps',
+  'lib.tasks': 'SpecRune workflow steps',
   'lib.custom': 'My steps',
   'lib.newCustom': 'New step of my own',
   'lib.customEmpty':
@@ -266,6 +350,7 @@ export const en: Record<keyof typeof zh, string> = {
   'preset.report.desc': 'Write the conclusion for a human',
   'preset.report.prompt':
     'Summarise all the output of this run for a human reader.\nOutput: one conclusion plus the key evidence; state plainly what was verified, what was not, and what the environment prevented.',
+  // 以下旧预设文案仍用于精确识别任务流示例。
   'preset.create-task.label': 'Create task',
   'preset.create-task.desc': 'Set up the task folder and PRD',
   'preset.create-task.prompt':
@@ -278,8 +363,6 @@ export const en: Record<keyof typeof zh, string> = {
   'preset.research.desc': 'Look things up, weigh the options',
   'preset.research.prompt':
     'Establish the facts and the available approaches: read docs and existing implementations, and write down the trade-offs.',
-  'preset.research.rule':
-    'A research note: the question, the facts, the options and the trade-offs, with sources.',
   'preset.context.label': 'Configure context',
   'preset.context.desc': 'Pick the specs and skills to inject',
   'preset.context.prompt':
@@ -312,6 +395,95 @@ export const en: Record<keyof typeof zh, string> = {
   'lib.resourceDesc': 'Files, folders, URLs, skills or custom text, linked to steps',
 
   // ── 步骤库条目的详情 ────────────────────────────────────────
+  'step.taskArtifacts': 'SpecRune task artifacts',
+  'step.taskPaths':
+    'Paths are relative to .specrune/tasks/<MM-DD-slug>/ unless they start with .specrune/ at the project root.',
+  'step.onlineDocs': 'Online tasks keep requirements, design and plan in the linked issue.',
+  'step.taskNote':
+    'Adding or copying this step keeps the guidance above without adding file output cards.',
+  'taskPreset.create-task.label': 'Create task',
+  'taskPreset.create-task.desc': 'Set up the task and PRD',
+  'taskPreset.create-task.prompt':
+    'Confirm the goal and scope. Reuse an existing task if available. For a new task, confirm the title, slug and deliverables before creating it through SpecRune. Do not edit task metadata by hand.',
+  'taskPreset.create-task.artifacts':
+    'The CLI creates `task.json` and a local `prd.md` outline. It can bind the task when a session identity is available.\nIt creates empty `implement.jsonl` and `check.jsonl` files only if it detects a subagent platform directory.',
+  'taskPreset.explore.label': 'Explore requirements',
+  'taskPreset.explore.desc': 'Define scope and acceptance criteria',
+  'taskPreset.explore.prompt':
+    'Check the request against the code and existing task materials. Clarify scope, constraints and acceptance criteria, preserving previous decisions.',
+  'taskPreset.explore.artifacts':
+    'Update `prd.md` with requirements and testable acceptance criteria.\nWrite `design.md` for technical decisions and `implement.md` when an ordered plan is needed.',
+  'taskPreset.research.label': 'Research',
+  'taskPreset.research.desc': 'Verify facts and sources by topic',
+  'taskPreset.research.prompt':
+    'Decide whether open questions need research. Verify each source. Include the status, source locations and revision in the evidence card. Replace each placeholder with the actual topic slug.',
+  'taskPreset.research.artifacts':
+    'Research is optional and repeatable. Each topic gets a `research/<slug>.md` report with an evidence card at the top for reference in the manifests.\nThe CLI generates `.dispatch/<slug>.json` before dispatch. Do not edit it by hand.',
+  'taskPreset.context.label': 'Configure context',
+  'taskPreset.context.desc': 'Curate both context manifests',
+  'taskPreset.context.prompt':
+    'Select relevant specs and research reports separately for implementation and review. Add them through SpecRune. Keep valid entries and exclude source code paths.',
+  'taskPreset.context.artifacts':
+    'The CLI creates or appends to `implement.jsonl` and `check.jsonl`. Each line contains one file path and the reason for including it.',
+  'taskPreset.activate.label': 'Activate task',
+  'taskPreset.activate.desc': 'Confirm the plan before activation',
+  'taskPreset.activate.prompt':
+    'Show the user the task slug, goal and acceptance criteria. Activate the specified task through SpecRune only after explicit confirmation. Do not edit task status or session pointers by hand.',
+  'taskPreset.activate.artifacts':
+    'The CLI updates the status and branch in `task.json`.\nWith a session identity, the CLI creates or updates `.specrune/.runtime/sessions/<context-key>.json`.',
+  'taskPreset.criteria.label': 'Check plan readiness',
+  'taskPreset.criteria.desc': 'Check the plan, manifests and status',
+  'taskPreset.criteria.prompt':
+    'Check readiness without making changes. List any gaps and return to planning if anything is missing.',
+  'taskPreset.criteria.artifacts':
+    'No fixed new file. Check acceptance criteria in `prd.md`, any required `design.md`, valid entries in `implement.jsonl` and `check.jsonl`, and task activation.',
+  'taskPreset.implement.label': 'Implement',
+  'taskPreset.implement.desc': 'Follow the plan and verify changes',
+  'taskPreset.implement.prompt':
+    'Change the code within the agreed scope, run relevant checks, and report results and remaining risks. Do not commit.',
+  'taskPreset.implement.artifacts':
+    'First read `prd.md`, `implement.jsonl` and any existing `design.md` and `implement.md`. The main session uses SpecRune to add missing context to `implement.jsonl` if needed. No fixed change report.',
+  'taskPreset.review.label': 'Independent review',
+  'taskPreset.review.desc': 'Recheck findings and review changes',
+  'taskPreset.review.prompt':
+    'Review independently each round. Verify prior findings, then check changes against acceptance criteria and specs. Record locations and evidence without editing code. Mark the Candidate green only if all prior findings are resolved and there are no new blockers or major issues. Otherwise mark it red.',
+  'taskPreset.review.artifacts':
+    'Read task materials, `check.jsonl` and prior findings. Create `review.md` in the first round and preserve its history.\nAs reviewer, append only this round’s findings and `Candidate: green|red`. The main session confirms the result and records the final `Verdict: green|red`.',
+  'taskPreset.fix.label': 'Fix and re-review',
+  'taskPreset.fix.desc': 'Fix findings and request verification',
+  'taskPreset.fix.prompt':
+    'Fix open findings and return to 2.2 for independent verification. Leave findings open for the reviewer. After three failed rounds, revisit the requirements, specs and review history, change approach and continue the review.',
+  'taskPreset.fix.artifacts':
+    'Change code and append fixes to the same `review.md`. Include verification evidence for blockers or major issues that change runtime behaviour.',
+  'taskPreset.rollback.label': 'Roll back',
+  'taskPreset.rollback.desc': 'Confirm scope and replan',
+  'taskPreset.rollback.prompt':
+    'If the approach is wrong, explain why and identify affected changes. Revert only the specified changes after the user explicitly requests it and confirms the scope. Preserve other work and replan.',
+  'taskPreset.rollback.artifacts': 'Roll back only when needed. No fixed file.',
+  'taskPreset.retrospective.label': 'Debug retrospective',
+  'taskPreset.retrospective.desc': 'Identify causes and prevention',
+  'taskPreset.retrospective.prompt':
+    'If debugging took longer than expected, identify the root cause and ways to prevent a recurrence. Otherwise, skip this step.',
+  'taskPreset.retrospective.artifacts':
+    'No fixed retrospective file. Update relevant specs and regression tests as needed.',
+  'taskPreset.spec-update.label': 'Update specs',
+  'taskPreset.spec-update.desc': 'Check new and outdated conventions',
+  'taskPreset.spec-update.prompt':
+    'Read the target specs first. Identify reusable conventions and stale rules. Avoid duplicate entries.',
+  'taskPreset.spec-update.artifacts':
+    'Update relevant documents under `.specrune/spec/` at the project root as needed. If no convention is new and no rule is stale, note why in the session record.',
+  'taskPreset.commit.label': 'Commit and open PR',
+  'taskPreset.commit.desc': 'Review the changes to include',
+  'taskPreset.commit.prompt':
+    'Check the scope and verification results. Draft the commit and PR descriptions. Commit, push the task branch or open a PR only with explicit authorisation for each action. Never push to the base branch. Leave merging to the user.',
+  'taskPreset.commit.artifacts':
+    'Code and specs belong in the same commit. No fixed new file. Pushing the task branch and opening a PR apply only with a remote and a PR workflow.',
+  'taskPreset.archive.label': 'Record and archive',
+  'taskPreset.archive.desc': 'Verify acceptance and archive the task',
+  'taskPreset.archive.prompt':
+    'Check the evidence for every acceptance criterion in prd.md. Only after acceptance and explicit authorisation, use SpecRune to finish the task, record the session and archive the task. Do not edit internal records or move directories by hand, or push without permission.',
+  'taskPreset.archive.artifacts':
+    'The CLI updates `task.json`, writes `.specrune/sessions/<id>.md`, clears matching session pointers and moves the entire task directory to `.specrune/tasks/archive/<YYYY-MM>/`.\nFor a PR, check before merging that the record and archive commits have been pushed on the task branch.',
   'step.builtin': 'Built-in',
   'step.mine': 'My step',
   'step.readonlyNote':

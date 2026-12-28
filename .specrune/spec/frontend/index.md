@@ -147,3 +147,11 @@ file that no row links is reported as an `index-orphan`.
 星环悬停只负责临时高亮。点击记录可能直接卸载该行，系统不会再通知鼠标离开。行卸载时也要释放它持有的高亮，避免把旧轮次的颜色留给下一条记录。渲染器中的位置只在当前场景内有效，打开对话仍须遵守 req:backend/desktop-sessions#monitor-visit。参见 `native/internal/launcher/observatory_replay_test.go` 和 `native/internal/launcher/orbit_scene_test.go`。
 
 来源：desktop-ring-hover（2026-12-24）。补充 req:frontend/index#monitor-hover，不取代现有约束。
+
+## 步骤库中的任务产物 {#step-library-artifacts}
+
+**Trigger** 从步骤库预览、添加或复制 SpecRune 任务步骤，或通过快捷菜单插入同一步骤。
+
+**Constraint** 在 `src/client/model/library.ts` 中将任务产物和生成条件随提示词传递，保留通用预设原有的文件设置。普通产出会由 `src/shared/resources.ts` 转成写入要求。若把按需生成的调研报告或 CLI 维护的会话记录直接配置为产出，执行器就可能强制创建占位文件或覆盖已有记录。只有用户显式配置文件输出时，才为这些任务步骤添加写入要求。验证见 `tests/client/library.spec.ts` 和 `tests/client/libraryRender.spec.ts`。
+
+来源：12-29-specrune-step-library（2026-12-29）。

@@ -842,14 +842,16 @@ async function run(session) {
     '整理后的坐标',
   )
   await sleep(600)
-  // 卡片按浏览器里真实画出来的大小比（资源卡高矮不一，标称尺寸不准）。
+  // 删除动画的临时副本没有 data-id。按落盘 ID 核对实际卡片，再用浏览器测量尺寸。
+  const liveCard = '.react-flow__node[data-id]'
   const boxes =
-    await session.evaluate(`[...document.querySelectorAll('.react-flow__node')].map((node) => {
+    await session.evaluate(`[...document.querySelectorAll('${liveCard}')].map((node) => {
     const r = node.getBoundingClientRect();
     return { id: node.dataset.id, x: r.left, y: r.top, w: r.width, h: r.height };
   })`)
   check(
-    boxes.length === tidied.nodes.length,
+    boxes.length === tidied.nodes.length &&
+      tidied.nodes.every(({ id }) => boxes.some((box) => box.id === id)),
     `每张卡都要画出来：${boxes.length}/${tidied.nodes.length}`,
   )
   for (const [index, a] of boxes.entries()) {
@@ -862,7 +864,7 @@ async function run(session) {
   const ends = Object.fromEntries(tidied.edges.map((edge) => [edge.id, [edge.source, edge.target]]))
   const crossings = await session.evaluate(`(() => {
     const ends = ${JSON.stringify(ends)};
-    const cards = [...document.querySelectorAll('.react-flow__node')].map((node) => {
+    const cards = [...document.querySelectorAll('${liveCard}')].map((node) => {
       const r = node.getBoundingClientRect();
       return { id: node.dataset.id, l: r.left + 3, r: r.right - 3, t: r.top + 3, b: r.bottom - 3 };
     });
@@ -939,14 +941,44 @@ async function run(session) {
   await waitFor(session, `document.querySelector('[data-testid="wl-plan"]') === null`)
   pass('预览计划：两个版本都对，默认预览、可切源码，Esc 关闭')
 
-  // 10a) 步骤库：三节都能收起展开。
+  // 10a) 通用预设随「基础」收起，SpecRune 步骤独立展开。
+  check(
+    await session.evaluate(
+      `document.querySelector('[data-testid="wl-lib-section-basic-count"]')?.textContent === '10'`,
+    ),
+    '基础应含原有条目和五个通用预设',
+  )
+  check(!(await session.evaluate(exists('wl-lib-section-builtin'))), '不应再有独立的常用组')
   await session.evaluate(clickTestId('wl-lib-section-basic'))
   await waitFor(session, `document.querySelector('[data-testid="wl-lib-blank"]') === null`)
+  check(!(await session.evaluate(exists('wl-lib-preset-scan'))), '侦察应随基础收起')
+  check(
+    await session.evaluate(`
+      document.querySelector('[data-testid="wl-lib-section-tasks"]')?.textContent.includes('specrune任务流步骤') &&
+      document.querySelectorAll('[data-testid^="wl-lib-preset-tasks-"]').length === 14
+    `),
+    '专组应显示 specrune任务流步骤和十四个条目',
+  )
+  await session.evaluate(clickTestId('wl-lib-section-tasks'))
+  await waitFor(
+    session,
+    `document.querySelector('[data-testid="wl-lib-preset-tasks-create-task"]') === null`,
+  )
+  await session.evaluate(clickTestId('wl-lib-section-tasks'))
+  await waitFor(session, exists('wl-lib-preset-tasks-create-task'))
+  await session.evaluate(clickTestId('wl-lib-preset-tasks-create-task'))
+  await waitFor(session, exists('wl-step-artifacts'))
+  const creation = await session.evaluate(
+    `document.querySelector('[data-testid="wl-step-artifacts"]').textContent`,
+  )
+  check(
+    creation.includes('task.json') &&
+      creation.includes('prd.md') &&
+      !creation.includes('不产出文件'),
+    '创建任务应列出实际的任务文件和需求骨架',
+  )
   await session.evaluate(clickTestId('wl-lib-section-basic'))
   await waitFor(session, exists('wl-lib-memory'))
-  await session.evaluate(clickTestId('wl-lib-section-builtin'))
-  await waitFor(session, `document.querySelector('[data-testid="wl-lib-preset-scan"]') === null`)
-  await session.evaluate(clickTestId('wl-lib-section-builtin'))
   await waitFor(session, exists('wl-lib-preset-scan'))
   await session.evaluate(clickTestId('wl-lib-section-custom'))
   await waitFor(
@@ -954,7 +986,7 @@ async function run(session) {
     `document.querySelector('[data-testid="wl-lib-section-custom"]').getAttribute('aria-expanded') === 'false'`,
   )
   await session.evaluate(clickTestId('wl-lib-section-custom'))
-  pass('「基础」「常用步骤」「我的步骤」都能收起、展开')
+  pass('「基础」「specrune任务流步骤」「我的步骤」分别折叠，创建任务展示实际产物')
 
   // 10b) 点内置步骤：右侧只读展示提示词，没有任何输入框，也没有"连接"。
   await session.evaluate(clickTestId('wl-lib-preset-review'))

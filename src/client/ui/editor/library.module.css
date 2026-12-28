@@ -146,6 +146,11 @@
   font-weight: 500;
 }
 
+.taskGroup .itemTitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .itemDesc {
   color: var(--wl-text-3);
   font-size: var(--wl-fs-micro);
@@ -201,8 +206,9 @@
   flex: 1 1 auto;
   gap: 4px;
   align-items: center;
-  height: 26px;
-  padding: 0 6px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 4px 6px;
   border: 0;
   border-radius: calc(6px * var(--wl-round, 1));
   background: transparent;
@@ -229,7 +235,15 @@
 }
 
 .sectionToggle svg {
+  flex: none;
   transition: transform 180ms var(--wl-ease);
+}
+
+.taskTitle {
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .sectionToggle[aria-expanded="false"] svg {
@@ -249,6 +263,7 @@
 
 /* 标题右边的数量：收起后也看得出这一节里有几项。 */
 .sectionCount {
+  flex: none;
   min-width: 18px;
   padding: 0 5px;
   border-radius: calc(9px * var(--wl-round, 1));

@@ -1207,11 +1207,21 @@ async function main(session) {
   await session.evaluate(clickAria(t('收起侧边栏', 'Collapse sidebar')))
   await sleep(600)
   await step('library', async () => {
+    // 展开完整的 SpecRune 步骤，保留另外两组的标题和数量。
+    const toggleOthers = async () => {
+      await session.evaluate(clickTestId('wl-lib-section-basic'))
+      await session.evaluate(clickTestId('wl-lib-section-custom'))
+    }
+    await metrics(session, 1280, LANG === 'en' ? 1220 : 1060)
+    await toggleOthers()
+    await sleep(500)
     await snap(
       session,
       'library',
       await session.evaluate(rectOf(`section[aria-label="${t('步骤库', 'Step library')}"]`, 8)),
     )
+    await toggleOthers()
+    await metrics(session, 1280, 780)
   })
   await session.evaluate(clickAria(t('收起步骤库', 'Collapse library')))
   await sleep(500)

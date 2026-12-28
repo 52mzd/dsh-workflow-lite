@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { addFromSource } from '../../src/client/app/addStep.ts'
 import type { LocaleKey } from '../../src/client/i18n.ts'
 import { en, zh } from '../../src/client/i18n.ts'
 import { boundsOf, cardRect } from '../../src/client/model/canvasGeometry.ts'
@@ -13,6 +14,7 @@ import {
   PRESETS,
   presetData,
   STARTERS,
+  type StepSource,
   starterGraph,
 } from '../../src/client/model/library.ts'
 import { SHOW_TYPES, showLayout } from '../../src/client/model/showLayout.ts'
@@ -74,8 +76,8 @@ describe('内置步骤与词典', () => {
       expect(checkLabel(en[preset.labelKey])).toBeNull()
       const data = presetData(preset, t)
       expect(data.prompt).not.toBe('')
-      if (preset.output === false) {
-        expect(data.output).toBe(false)
+      if (typeof preset.output !== 'string') {
+        expect(data.output).toBe(preset.output)
       } else {
         const specs = outputSpecs(data.output)
         expect(specs).toHaveLength(1)
@@ -88,6 +90,57 @@ describe('内置步骤与词典', () => {
 
   it('中英文词典键完全一致', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  })
+
+  it('拖入任务步骤与复用其副本均只添加步骤，基础预设和自定义模板照常展开文件', async () => {
+    let state = reduce(initialState, {
+      type: 'loaded',
+      name: 'g',
+      baseHash: 'h0',
+      problems: [],
+      doc: { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } },
+    })
+    const add = async (source: StepSource, from?: string) =>
+      addFromSource(
+        {
+          t,
+          doc: state.doc,
+          edit: (edit) => {
+            state = reduce(state, edit)
+          },
+          loadTemplate: async (name) =>
+            name === 'custom'
+              ? { prompt: 'custom', output: 'custom.md' }
+              : presetData(need(PRESETS.find((preset) => preset.id === name)), t),
+        },
+        need(decodeStepSource(encodeStepSource(source))),
+        { x: 0, y: 0 },
+        from,
+      )
+    const tasks = PRESETS.filter(({ id }) => id.startsWith('tasks-'))
+    expect(tasks).toHaveLength(14)
+    for (const preset of tasks) {
+      await add({ kind: 'preset', id: preset.id })
+      await add({ kind: 'template', name: preset.id }, preset.id)
+      const { output, ...expected } = presetData(preset, t)
+      expect(output).toBeUndefined()
+      expect(expected.icon).not.toBe('blank')
+      expect(
+        need(state.doc)
+          .nodes.slice(-2)
+          .map((node) => node.data),
+      ).toEqual([expected, expected])
+    }
+    expect(need(state.doc).nodes.filter(isResource)).toEqual([])
+    expect(need(state.doc).edges).toHaveLength(tasks.length)
+    for (const id of ['scan', 'implement', 'review', 'fix', 'report'])
+      await add({ kind: 'preset', id })
+    await add({ kind: 'template', name: 'custom' })
+    expect(
+      need(state.doc)
+        .nodes.filter(isResource)
+        .map((node) => node.data.items[0].value),
+    ).toEqual(['scan-notes.md', 'changes.md', 'review.md', 'fix-notes.md', 'custom.md'])
   })
 })
 

@@ -13,7 +13,7 @@ import { useLayoutEffect, useState } from 'react'
 import { appearanceOf, presetAppearance } from '../../../shared/appearance.ts'
 import type { TemplateEntry } from '../../../shared/types.ts'
 import type { T } from '../../i18n.ts'
-import { PRESETS, type StepSource } from '../../model/library.ts'
+import { PRESETS, presetSummary, type StepSource } from '../../model/library.ts'
 import { cx } from '../kit/cx.ts'
 import { Icon } from '../kit/Icon.tsx'
 import css from '../kit/overlay.module.css'
@@ -198,20 +198,25 @@ export function QuickAdd(props: {
           <span className={cx(ui.menuMeta, css.quickMeta)}>{t('quick.triggerDesc')}</span>
         </button>
       )}
-      {PRESETS.map((preset) => (
-        <button
-          key={preset.id}
-          type="button"
-          role="menuitem"
-          className={ui.menuItem}
-          data-testid={`wl-quick-${preset.id}`}
-          onClick={() => props.onPick({ kind: 'preset', id: preset.id })}
-        >
-          <StepMark look={presetAppearance(preset.id)} size={13} className={css.quickKind} />
-          <span className={cx(ui.menuLabel, css.quickLabel)}>{t(preset.labelKey)}</span>
-          <span className={cx(ui.menuMeta, css.quickMeta)}>{t(preset.descKey)}</span>
-        </button>
-      ))}
+      {PRESETS.map((preset) => {
+        const summary = presetSummary(preset, t)
+        return (
+          <button
+            key={preset.id}
+            type="button"
+            role="menuitem"
+            className={ui.menuItem}
+            data-testid={`wl-quick-${preset.id}`}
+            onClick={() => props.onPick({ kind: 'preset', id: preset.id })}
+          >
+            <StepMark look={summary} size={13} className={css.quickKind} />
+            <span className={cx(ui.menuLabel, css.quickLabel, preset.task && css.quickTask)}>
+              {summary.label}
+            </span>
+            <span className={cx(ui.menuMeta, css.quickMeta)}>{summary.description}</span>
+          </button>
+        )
+      })}
       {templates.length > 0 && <div className={ui.menuSep} />}
       {templates.map((entry) => (
         <button

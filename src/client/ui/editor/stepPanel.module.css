@@ -8,6 +8,19 @@
   font-size: var(--wl-fs-meta);
 }
 
+.presetTitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.artifacts {
+  overflow-wrap: anywhere;
+}
+
+.artifacts .artifactText {
+  font-size: var(--wl-fs-meta);
+}
+
 .saveState {
   color: var(--wl-warn);
   font-size: var(--wl-fs-micro);

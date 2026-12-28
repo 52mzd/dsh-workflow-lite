@@ -22,20 +22,29 @@ import { INPUT_TYPE, NODE_TYPE, RESOURCE_TYPE } from '../../shared/types.ts'
 import type { LocaleKey, T } from '../i18n.ts'
 import { COL_STEP, NODE_W } from './layout.ts'
 
-export interface StepPreset {
+export type StepPreset = {
   /** 建议的节点 id（撞名由 `uniqueNodeId` 加序号）。 */
   id: string
   labelKey: LocaleKey
   descKey: LocaleKey
   promptKey: LocaleKey
-  /** 产出契约；`false` = 显式声明不产出文件。 */
-  output?: string | false
-  /** 产出文件的生成规则（进计划的「产出要求」）。 */
-  ruleKey?: LocaleKey
-}
+} & (
+  | { task?: never; output: string | false; ruleKey?: LocaleKey }
+  // 原生任务产物仅作说明，不得展开成普通步骤的写入契约。
+  | {
+      task: {
+        number: string
+        appearance: string
+        artifactsKey: LocaleKey
+        paths: 'plan' | 'task' | 'none'
+      }
+      output?: never
+      ruleKey?: never
+    }
+)
 
 /** 呈现顺序 = 一条常见主线的顺序。 */
-export const PRESETS: readonly StepPreset[] = [
+export const BASIC_PRESETS: readonly StepPreset[] = [
   {
     id: 'scan',
     labelKey: 'preset.scan.label',
@@ -75,147 +84,40 @@ export const PRESETS: readonly StepPreset[] = [
     promptKey: 'preset.report.prompt',
     output: false,
   },
-  // 任务流（14 步）的步骤：派生图按步骤编号映射到它们（见适配器 `graph.ts` 的步骤预设），
-  // 也可以直接拖到自己的图里用。
-  {
-    id: 'create-task',
-    labelKey: 'preset.create-task.label',
-    descKey: 'preset.create-task.desc',
-    promptKey: 'preset.create-task.prompt',
-    output: false,
-  },
-  {
-    id: 'explore',
-    labelKey: 'preset.explore.label',
-    descKey: 'preset.explore.desc',
-    promptKey: 'preset.explore.prompt',
-    output: false,
-  },
-  {
-    id: 'research',
-    labelKey: 'preset.research.label',
-    descKey: 'preset.research.desc',
-    promptKey: 'preset.research.prompt',
-    ruleKey: 'preset.research.rule',
-    output: 'research-notes.md',
-  },
-  {
-    id: 'context',
-    labelKey: 'preset.context.label',
-    descKey: 'preset.context.desc',
-    promptKey: 'preset.context.prompt',
-    output: false,
-  },
-  {
-    id: 'activate',
-    labelKey: 'preset.activate.label',
-    descKey: 'preset.activate.desc',
-    promptKey: 'preset.activate.prompt',
-    output: false,
-  },
-  {
-    id: 'criteria',
-    labelKey: 'preset.criteria.label',
-    descKey: 'preset.criteria.desc',
-    promptKey: 'preset.criteria.prompt',
-    output: false,
-  },
-  {
-    id: 'rollback',
-    labelKey: 'preset.rollback.label',
-    descKey: 'preset.rollback.desc',
-    promptKey: 'preset.rollback.prompt',
-    output: false,
-  },
-  {
-    id: 'retrospective',
-    labelKey: 'preset.retrospective.label',
-    descKey: 'preset.retrospective.desc',
-    promptKey: 'preset.retrospective.prompt',
-    output: false,
-  },
-  {
-    id: 'spec-update',
-    labelKey: 'preset.spec-update.label',
-    descKey: 'preset.spec-update.desc',
-    promptKey: 'preset.spec-update.prompt',
-    output: false,
-  },
-  {
-    id: 'commit',
-    labelKey: 'preset.commit.label',
-    descKey: 'preset.commit.desc',
-    promptKey: 'preset.commit.prompt',
-    output: false,
-  },
 ]
 
-/** 步骤库的分组。 */
-export type PresetGroup = 'common' | 'tasks'
+/** 任务步骤和示例共用编号、顺序与外观。第三列决定路径说明，末两列覆盖可编辑示例的提示和说明。 */
+const TASK_STEPS = [
+  ['1.0', 'create-task', 'plan', 'starter.tasks.createPrompt', 'starter.tasks.createDesc'],
+  ['1.1', 'explore', 'plan', 'starter.tasks.explorePrompt'],
+  ['1.2', 'research', 'task', 'starter.tasks.researchPrompt'],
+  ['1.3', 'context', 'task'],
+  ['1.4', 'activate', 'task', 'starter.tasks.activatePrompt'],
+  ['1.5', 'criteria', 'plan'],
+  ['2.1', 'implement', 'plan'],
+  ['2.2', 'review', 'plan', 'starter.tasks.reviewPrompt'],
+  ['2.3', 'fix', 'task', 'starter.tasks.fixPrompt'],
+  ['2.4', 'rollback', 'none', 'starter.tasks.rollbackPrompt', 'starter.tasks.rollbackDesc'],
+  ['3.1', 'retrospective', 'none', 'starter.tasks.retroPrompt', 'starter.tasks.retroDesc'],
+  ['3.2', 'spec-update', 'none', 'starter.tasks.specPrompt'],
+  ['3.3', 'commit', 'none', 'starter.tasks.commitPrompt', 'starter.tasks.commitDesc'],
+  ['3.4', 'report', 'plan', 'starter.tasks.reportPrompt'],
+] as const
 
-/**
- * 步骤库的分组：只引用 `PRESETS` 的 id，同一个预设可以在多组出现——通用语境与任务流语境
- * 各看一次（复用 id，不重复定义文案与样式）。
- */
-export const PRESET_GROUPS: Readonly<Record<PresetGroup, readonly string[]>> = {
-  common: ['scan', 'implement', 'review', 'fix', 'report'],
-  tasks: [
-    'create-task',
-    'explore',
-    'research',
-    'context',
-    'activate',
-    'criteria',
-    'implement',
-    'review',
-    'fix',
-    'rollback',
-    'retrospective',
-    'spec-update',
-    'commit',
-    'report',
-  ],
-}
+export const TASK_PRESETS: readonly StepPreset[] = TASK_STEPS.map(([number, appearance, paths]) => {
+  // 3.4 沿用示例的汇总图标，语义是记录与归档。
+  const slug = appearance === 'report' ? 'archive' : appearance
+  return {
+    id: `tasks-${slug}`,
+    labelKey: `taskPreset.${slug}.label`,
+    descKey: `taskPreset.${slug}.desc`,
+    promptKey: `taskPreset.${slug}.prompt`,
+    task: { number, appearance, paths, artifactsKey: `taskPreset.${slug}.artifacts` },
+  }
+})
 
-/** 一组里的预设（按组内顺序）；组里引用了不存在的 id 时跳过。`groups` 可注入，测试用。 */
-export function presetsOf(
-  group: PresetGroup,
-  groups: Readonly<Record<PresetGroup, readonly string[]>> = PRESET_GROUPS,
-): StepPreset[] {
-  return groups[group]
-    .map((id) => PRESETS.find((preset) => preset.id === id))
-    .filter((preset): preset is StepPreset => preset !== undefined)
-}
-
-/** 步骤库预设节的顺序（渲染顺序）。 */
-const LIBRARY_GROUP_ORDER: readonly PresetGroup[] = ['common', 'tasks']
-
-/** 组 → 这一节的标题键。 */
-const GROUP_TITLES: Readonly<Record<PresetGroup, LocaleKey>> = {
-  common: 'lib.builtin',
-  tasks: 'lib.tasks',
-}
-
-/** 步骤库的一节：组、标题键、这一节渲染的预设与计数（渲染与测试共用，计数就是项数）。 */
-export interface LibrarySection {
-  id: PresetGroup
-  titleKey: LocaleKey
-  items: StepPreset[]
-  count: number
-}
-
-/**
- * 步骤库的预设节（顺序即渲染顺序）。「基础」与「我的步骤」不是预设组，不在这里。
- * `groups` 可注入，测试用它构造缺失 id 的组视图。
- */
-export function librarySections(
-  groups: Readonly<Record<PresetGroup, readonly string[]>> = PRESET_GROUPS,
-): LibrarySection[] {
-  return LIBRARY_GROUP_ORDER.map((id) => {
-    const items = presetsOf(id, groups)
-    return { id, titleKey: GROUP_TITLES[id], items, count: items.length }
-  })
-}
+/** 添加、拖放、复制和就地添加都用同一个预设标识。 */
+export const PRESETS: readonly StepPreset[] = [...BASIC_PRESETS, ...TASK_PRESETS]
 
 /** 默认示例只摆这条主线（新增的预设不进示例，免得示例跟着步骤库变）。 */
 const STARTER_STEPS: readonly string[] = ['scan', 'implement', 'review', 'fix', 'report']
@@ -279,23 +181,46 @@ export function inputData(t: T): InputData {
   return { question: t('input.seed.text') }
 }
 
-/** 内置步骤实例化成节点的 `data`。 */
-export function presetData(preset: StepPreset, t: T): NodeData {
-  const look = presetAppearance(preset.id)
+/** 预设在库、面板、就地添加和画布上的名称与外观保持一致。 */
+export function presetSummary(preset: StepPreset, t: T) {
+  const label = t(preset.labelKey)
   return {
-    label: t(preset.labelKey),
+    label: preset.task ? `${preset.task.number} ${label}` : label,
     description: t(preset.descKey),
-    icon: look.icon,
-    color: look.color,
-    prompt: t(preset.promptKey),
-    ...(preset.output === undefined
-      ? {}
-      : {
-          output:
-            typeof preset.output === 'string' && preset.ruleKey !== undefined
-              ? [{ path: preset.output, rule: t(preset.ruleKey) }]
-              : preset.output,
-        }),
+    ...presetAppearance(preset.task?.appearance ?? preset.id),
+  }
+}
+
+export function presetPathNote(preset: StepPreset, t: T): string {
+  const paths = preset.task?.paths
+  if (!paths || paths === 'none') return ''
+  return paths === 'plan'
+    ? [t('step.taskPaths'), t('step.onlineDocs')].join(' ')
+    : t('step.taskPaths')
+}
+
+/** 内置步骤实例化成节点的 `data`。 */
+export function presetData(
+  preset: StepPreset,
+  t: T,
+): ReturnType<typeof presetSummary> & { prompt: string; output?: NodeData['output'] } {
+  const prompt = t(preset.promptKey)
+  const summary = presetSummary(preset, t)
+  if (preset.task) {
+    return {
+      ...summary,
+      prompt: [prompt, t(preset.task.artifactsKey), presetPathNote(preset, t)]
+        .filter(Boolean)
+        .join('\n'),
+    }
+  }
+  return {
+    ...summary,
+    prompt,
+    output:
+      typeof preset.output === 'string' && preset.ruleKey !== undefined
+        ? [{ path: preset.output, rule: t(preset.ruleKey) }]
+        : preset.output,
   }
 }
 
@@ -380,7 +305,7 @@ export function starterGraph(t: T): StarterGraph {
     },
   ]
   const edges: StarterGraph['edges'] = []
-  for (const preset of PRESETS) {
+  for (const preset of BASIC_PRESETS) {
     if (!STARTER_STEPS.includes(preset.id)) continue
     const [px, py] = at[preset.id] ?? [0, 0]
     const { output: _template, ...data } = presetData(preset, t)
@@ -423,29 +348,6 @@ export function starterGraph(t: T): StarterGraph {
   return { settings: { runState: true }, nodes, edges }
 }
 
-/** 编号和预设与派生图一致。示例专用的提示和说明不影响单独拖入的步骤及旧版识别。 */
-const TASKS_STARTER_STEPS: readonly (readonly [
-  id: string,
-  preset: string,
-  prompt?: LocaleKey,
-  description?: LocaleKey,
-])[] = [
-  ['1.0', 'create-task', 'starter.tasks.createPrompt', 'starter.tasks.createDesc'],
-  ['1.1', 'explore', 'starter.tasks.explorePrompt'],
-  ['1.2', 'research', 'starter.tasks.researchPrompt'],
-  ['1.3', 'context'],
-  ['1.4', 'activate', 'starter.tasks.activatePrompt'],
-  ['1.5', 'criteria'],
-  ['2.1', 'implement'],
-  ['2.2', 'review', 'starter.tasks.reviewPrompt'],
-  ['2.3', 'fix', 'starter.tasks.fixPrompt'],
-  ['2.4', 'rollback', 'starter.tasks.rollbackPrompt', 'starter.tasks.rollbackDesc'],
-  ['3.1', 'retrospective', 'starter.tasks.retroPrompt', 'starter.tasks.retroDesc'],
-  ['3.2', 'spec-update', 'starter.tasks.specPrompt'],
-  ['3.3', 'commit', 'starter.tasks.commitPrompt', 'starter.tasks.commitDesc'],
-  ['3.4', 'report', 'starter.tasks.reportPrompt'],
-]
-
 /** 任务目录里的四份产物（相对路径占位，用户按自己的任务改）。 */
 const TASKS_STARTER_RESOURCES = [
   { id: 'task-prd', labelKey: 'starter.tasks.prd', file: 'prd.md' },
@@ -473,19 +375,18 @@ export function legacyTasksStarterGraph(t: T): StarterGraph {
 
 function buildTasksStarter(t: T, legacy: boolean): StarterGraph {
   const nodes: WorkflowNode[] = []
-  for (const [index, [id, presetId, prompt, description]] of TASKS_STARTER_STEPS.entries()) {
-    const preset = PRESETS.find((entry) => entry.id === presetId)
-    if (preset === undefined) continue
-    // 产出由资源卡承载，步骤自己不声明文件。
-    // label 带步骤编号（`1.1 需求探索`），与派生图一致：卡片上一眼对得上 `--step`。
-    const { output: _output, ...data } = presetData(preset, t)
-    if (!legacy && prompt !== undefined) data.prompt = t(prompt)
-    if (!legacy && description !== undefined) data.description = t(description)
+  // 示例的原始措辞参与旧图精确识别，独立于单独拖入的任务预设。
+  for (const [index, [id, kind, , prompt, description]] of TASK_STEPS.entries()) {
     nodes.push({
       id,
       type: NODE_TYPE,
       position: taskStepPosition(index, legacy),
-      data: { ...data, label: `${id} ${data.label}` },
+      data: {
+        label: `${id} ${t(`preset.${kind}.label`)}`,
+        description: t(!legacy && description ? description : `preset.${kind}.desc`),
+        ...presetAppearance(kind),
+        prompt: t(!legacy && prompt ? prompt : `preset.${kind}.prompt`),
+      },
     })
   }
   for (const [index, resource] of TASKS_STARTER_RESOURCES.entries()) {

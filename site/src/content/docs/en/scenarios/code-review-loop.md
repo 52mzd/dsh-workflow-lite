@@ -19,7 +19,7 @@ Implement → Review ──Pass──→ Summarise
 
 ## Build it
 
-1. From **Common steps** in the step library, drag out **Implement**, **Review**, **Fix** and **Summarise**. The built-in **Review** already asks for a pass or fail verdict.
+1. From **Basics** in the step library, drag out **Implement**, **Review**, **Fix** and **Summarise**. The built-in **Review** already asks for a pass or fail verdict.
 2. In each step's prompt, write what this task needs: the feature and constraints for Implement, the focus of the review, the format of the summary.
 3. Connect them:
    - Implement → Review, condition **Always**.
