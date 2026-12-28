@@ -120,6 +120,7 @@ const setup = async (run, { real = false } = {}) => {
   }
   for (const key of ['SystemRoot', 'COMSPEC', 'PATHEXT', 'WINDIR'])
     if (process.env[key]) env[key] = process.env[key]
+  if (real) env.SPECRUNE_NO_UPDATE = '1'
   const git = (where, ...args) =>
     execFileSync('git', args, { cwd: where, env, stdio: 'pipe' }).toString()
   const processHandle = spawn(process.execPath, [entry], { cwd, env, stdio: 'pipe' })
@@ -179,7 +180,7 @@ const setup = async (run, { real = false } = {}) => {
     }
   }
   try {
-    await run({ tmp, cwd, home, repo, dir, send, granted, unsafe, git, disconnect, executable })
+    await run({ env, cwd, home, repo, dir, send, granted, unsafe, git, disconnect, executable })
   } finally {
     if (processHandle.stdin.writable) processHandle.stdin.end()
     await exited
@@ -1094,16 +1095,35 @@ test('create, clone, refs and worktrees stay within disposable Git fixtures', ()
 if (realCli)
   test('opt in to the installed SpecRune CLI with WF_SPECRUNE', () =>
     setup(
-      async ({ repo, send }) => {
+      async ({ repo, send, executable, env }) => {
         await send('POST project/gitinit', { dir: repo })
         const init = await send('POST project/init', { dir: repo, developer: 'tester' })
         assert.ok(init.result.ok, JSON.stringify(init))
+        // A fresh project may have no bootstrap task.
+        const title = 'Panel verification'
+        const description = 'Read the initialized panel task.'
+        execFileSync(
+          executable,
+          [
+            'task',
+            'create',
+            title,
+            '--slug',
+            'panel-verification',
+            '--description',
+            description,
+            '--no-start',
+          ],
+          { cwd: repo, env, stdio: 'pipe' },
+        )
         const list = await send('GET tasks', { repo })
-        assert.ok(list.result.tasks?.length)
-        const detail = await send('GET task', { repo, ref: list.result.tasks[0].dir })
-        assert.ok(detail.result.docs.prd)
+        const task = list.result.tasks.find((row) => row.title === title)
+        assert.ok(task)
+        const detail = await send('GET task', { repo, ref: task.dir })
+        assert.equal(detail.result.dir, task.dir)
+        assert.ok(detail.result.docs.prd.content.includes(description))
         const check = await send('GET project/update-check', { repo })
-        assert.ok(check.result.status)
+        assert.equal(check.result.status, 'latest')
       },
       { real: true },
     ))
