@@ -50,7 +50,7 @@ func (w *Window) launch(raw json.RawMessage, respond answer) {
 		w.startPlan(canvasPlan(in), respond)
 		return
 	}
-	if w.openingProject || w.launching || w.job != nil || w.closing != nil {
+	if w.openingProject || w.launching || w.executing() || w.closing != nil {
 		respond(nil, errors.New("另一个操作正在进行。"))
 		return
 	}

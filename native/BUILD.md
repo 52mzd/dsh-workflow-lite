@@ -38,15 +38,17 @@ node desktop/scripts/go-hosts-prepare.mjs /path/to/SpecRune
 WL_TEST_ENHANCED_PANEL="$PWD/.studio/panel" go test -count=1 -run TestPackagedTaskBindingAndFollow ./internal/webstudio
 ```
 
-### 验证共享 Goal 的只读入口
+### 验证共享 Goal 查询与终端交接
 
 在 `native/` 中使用已构建的增强包运行下列检查。四个共享驱动从独立的本地缓存加载，同代 CLI 只用于本次操作，不替换任何客户端插件。Windows 保留任务依赖与手动流程。
 
 ```sh
-WL_TEST_ENHANCED_PANEL="$PWD/.studio/panel" go test -count=1 -p=1 ./internal/hostkit ./internal/sharedgoal ./internal/webstudio
+WL_TEST_ENHANCED_PANEL="$PWD/.studio/panel" go test -count=1 -p=1 ./internal/hostkit ./internal/sharedgoal ./internal/goalterm ./internal/webstudio
 ```
 
-集成用例创建临时 Git 项目和独立的会话目录，检查归档前后的依赖、绑定身份、预览与运行状态。非空检查点用协议样本覆盖。测试不会启动客户端、提交到真实项目或确认模型授权。
+集成用例创建临时 Git 项目和独立的会话目录，检查归档前后的依赖、绑定身份、预览与运行状态。实际驱动在没有终端时必须拒绝启动。非空检查点、恢复和停止使用受控响应验证。终端包在独立伪终端中验证一次性交接与断开，打开系统终端的调用由替身接收。测试不会启动图形应用、提交到真实项目或向模型授权。
+
+终端辅助入口与工作台使用同一可执行文件，打包时需要保留 `--studio-goal-terminal` 参数。它在初始化图形窗口前处理连接，只交接真实前台终端的标准流。共享驱动始终由工作台按照原工作区和已核实的客户端选择调用。启动与恢复不接受标准输入管道，无法自动确认。
 
 ## 交付桌面程序
 

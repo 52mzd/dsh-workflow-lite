@@ -134,7 +134,7 @@ func (ws *workspace) recentSessions(dir string) ([]runner.Run, error) {
 
 func (w *Window) startPlan(p executionPlan, respond answer) {
 	ws, cx := w.ws, w.cx
-	if w.job != nil || w.launching || w.openingProject || w.closing != nil {
+	if w.executing() || w.launching || w.openingProject || w.closing != nil {
 		respond(nil, errors.New("请先完成当前操作。"))
 		return
 	}

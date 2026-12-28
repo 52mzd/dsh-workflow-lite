@@ -37,6 +37,7 @@ interface Props {
   sessions?: (row: TaskRow) => void
   changed?: () => Promise<void>
   busy: boolean
+  running?: boolean
 }
 
 const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
@@ -61,6 +62,7 @@ function TaskInspector({
   task,
   fresh,
   busy,
+  running,
   linked,
   follow,
   relay,
@@ -69,7 +71,10 @@ function TaskInspector({
   read,
   archive,
   archiving,
-}: Pick<Props, 'root' | 'follow' | 'relay' | 'sessions' | 'link' | 'busy' | 'linked'> & {
+}: Pick<
+  Props,
+  'root' | 'follow' | 'relay' | 'sessions' | 'link' | 'busy' | 'running' | 'linked'
+> & {
   task: TaskRow
   fresh: boolean
   read(): void
@@ -125,6 +130,7 @@ function TaskInspector({
             key={JSON.stringify([root, task.id, task.ref, task.generation])}
             root={root}
             task={task}
+            running={running}
             disabled={!root || !task.generation || busy}
           />
         )}
@@ -175,6 +181,7 @@ export function Tasks({
   link,
   choose,
   busy: working,
+  running,
   relay,
   sessions,
   changed,
@@ -380,7 +387,7 @@ export function Tasks({
             </div>
             <TaskInspector
               task={selected}
-              {...{ root, linked, follow, relay, sessions, link, fresh }}
+              {...{ root, linked, follow, relay, sessions, link, fresh, running }}
               busy={busy || !!archiving}
               archiving={archiving === selected.generation}
               archive={() => archive(selected)}

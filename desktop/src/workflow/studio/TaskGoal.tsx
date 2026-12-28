@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ListChecks, RefreshCw, X } from 'lucide-react'
 import { clientName } from '../../clientHosts'
+import { GoalHandoff } from './GoalHandoff'
 import { GoalPlanForm } from './GoalPlanForm'
 import { createGoalQuery, type GoalQuery, type GoalView } from './GoalQuery'
 import { PreviewResult, StatusResult, TaskFacts } from './GoalResults'
@@ -16,16 +17,17 @@ const loading = {
   status: '正在查询共享运行…',
 }
 
-type Props = { task: TaskRow; disabled: boolean }
+type Props = { task: TaskRow; disabled: boolean; running?: boolean }
 
 export function GoalDialog({
   task,
   disabled,
+  running = false,
   view,
   query,
 }: Props & { view: GoalView; query: GoalQuery }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const { facts, session, pending, error, preview, status } = view
+  const { facts, session, pending, error, preview, status, sending, handoff, notice } = view
   const sessions = facts?.sessions ?? []
   const index = sessions.findIndex((s) => s.id === session)
   useLayoutEffect(() => {
@@ -34,11 +36,10 @@ export function GoalDialog({
     return () => node.close()
   }, [])
   useLayoutEffect(() => {
-    if (status || preview || error)
-      dialog.current
-        ?.querySelector('[role="alert"], [role="status"]')
-        ?.scrollIntoView({ block: 'nearest' })
-  }, [status, preview, error])
+    const selector = error || handoff || notice ? '.' + css.notice : '[role="status"]'
+    if (status || preview || error || handoff || notice)
+      dialog.current?.querySelector(selector)?.scrollIntoView({ block: 'nearest' })
+  }, [status, preview, error, handoff, notice])
   return (
     <dialog
       ref={dialog}
@@ -56,11 +57,11 @@ export function GoalDialog({
           aria-label="刷新依赖和会话"
           title="刷新依赖和会话"
           onClick={query.refresh}
-          disabled={disabled || pending === 'facts'}
+          disabled={disabled || pending === 'facts' || !!sending}
         >
           <RefreshCw size={15} />
         </button>
-        <button aria-label="关闭" title="关闭" onClick={query.close}>
+        <button aria-label="关闭" title="关闭" disabled={!!sending} onClick={query.close}>
           <X size={17} />
         </button>
       </header>
@@ -72,9 +73,12 @@ export function GoalDialog({
         {facts && (
           <>
             <TaskFacts task={task.id} facts={facts} />
-            <section className={css.section}>
+            <fieldset className={css.section} disabled={disabled || !!sending}>
               <h3>共享 Goal · 外部运行</h3>
               <p>共享 Goal 每步使用新会话。桌面托管可沿用原会话，两者的进度和授权分别管理。</p>
+              {!facts.unavailable && sessions.length > 0 && (
+                <p>刷新或重新查询会作废尚未使用的交接命令。</p>
+              )}
               {facts.unavailable ? (
                 <p className={css.warn}>{facts.unavailable}</p>
               ) : !sessions.length ? (
@@ -101,7 +105,6 @@ export function GoalDialog({
                   </button>
                 </div>
               )}
-              {status && <StatusResult result={status} />}
               {facts.block && <p className={css.warn}>暂不能预览 · {facts.block}</p>}
               {!facts.unavailable && !facts.block && index >= 0 && (
                 <details key={session} className={css.details}>
@@ -109,8 +112,18 @@ export function GoalDialog({
                   <GoalPlanForm query={query} pending={!!pending} />
                 </details>
               )}
-              {preview && <PreviewResult result={preview} />}
-            </section>
+              {status && <StatusResult result={status} />}
+              {preview && (
+                <PreviewResult result={preview} handedOff={!!handoff && !handoff.canCopy} />
+              )}
+              {index >= 0 && !facts.unavailable && !disabled && (
+                <GoalHandoff
+                  query={query}
+                  view={view}
+                  scope={{ running, taskStatus: task.status }}
+                />
+              )}
+            </fieldset>
           </>
         )}
         {pending && (
@@ -123,12 +136,17 @@ export function GoalDialog({
             {error}
           </p>
         )}
+        {notice && (
+          <p className={css.notice} role="status">
+            {notice}
+          </p>
+        )}
       </div>
     </dialog>
   )
 }
 
-export function TaskGoal({ root, task, disabled }: Props & { root: string }) {
+export function TaskGoal({ root, task, disabled, running }: Props & { root: string }) {
   const [view, publish] = useState<GoalView>()
   const [query] = useState(() =>
     createGoalQuery({ root, task: task.id, generation: task.generation }, publish),
@@ -153,7 +171,8 @@ export function TaskGoal({ root, task, disabled }: Props & { root: string }) {
         <ListChecks size={15} />
         依赖与 Goal
       </button>
-      {view && createPortal(<GoalDialog {...{ task, disabled, view, query }} />, document.body)}
+      {view &&
+        createPortal(<GoalDialog {...{ task, disabled, running, view, query }} />, document.body)}
     </>
   )
 }

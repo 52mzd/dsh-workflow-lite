@@ -85,7 +85,7 @@ func (w *Window) clientCommand(r web.Request, respond answer) bool {
 			return true
 		}
 		if a.Model != nil {
-			if w.job != nil || w.launching || w.closing != nil {
+			if w.executing() || w.launching || w.closing != nil {
 				respond(nil, errors.New("请在执行结束后再修改客户端设置。"))
 				return true
 			}
@@ -114,7 +114,7 @@ func (w *Window) clientCommand(r web.Request, respond answer) bool {
 		respond(nil, err)
 		return true
 	}
-	if w.launching || w.job != nil || w.closing != nil {
+	if w.launching || w.executing() || w.closing != nil {
 		respond(nil, errors.New("请在执行结束后再修改客户端设置。"))
 		return true
 	}
@@ -148,7 +148,7 @@ func (w *Window) clientCommand(r web.Request, respond answer) bool {
 				respond(w.clients(), nil)
 			case len(files) != 1 || files[0].Path == "":
 				respond(nil, errors.New("请选择一个本机可执行文件。"))
-			case w.launching || w.job != nil || w.closing != nil:
+			case w.launching || w.executing() || w.closing != nil:
 				respond(nil, errors.New("客户端正在执行，请稍后重试。"))
 			default:
 				path, err := runner.ResolveForWorkspace(a.Host, files[0].Path, w.ws.path)

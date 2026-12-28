@@ -1,6 +1,8 @@
+import { copyText } from '../../../../src/client/ui/kit/clipboard'
 import { isRelayHost, type RelayHost } from '../../clientHosts'
 import { diagnostic, readStatus } from '../../panel/HostActivity'
 import { invoke } from '../../shell'
+import { goalActions, type GoalOperation, type GoalScope, type ResumeDraft } from './GoalAction'
 
 type Child = { ref: string; title: string; status: string; waitingOn?: string[] }
 export type Family = { parent: string; ready: Child[]; blocked: Child[]; warnings: string[] }
@@ -26,6 +28,7 @@ export type GoalPlan = {
 }
 export type GoalPreview = {
   stamp: string
+  actionBlock?: string
   branch: string
   grants: string[]
   rounds: number
@@ -51,6 +54,8 @@ const recoveryHints = [
 ] as const
 export type GoalStatus = {
   stamp: string
+  actionBlock?: string
+  stopBlock?: string
   reason: 'idle' | 'active' | 'done' | 'changed' | 'revoked'
   next?: string
   step?: string
@@ -67,6 +72,7 @@ export type GoalStatus = {
   incompatible?: boolean
 }
 
+type ActionReply = { message: string; command?: string; canCopy?: boolean }
 export type GoalView = {
   facts?: GoalFacts
   session?: string
@@ -74,6 +80,10 @@ export type GoalView = {
   error?: string
   status?: GoalStatus
   preview?: GoalPreview
+  draft?: ResumeDraft
+  sending?: GoalOperation
+  handoff?: ActionReply & { op: 'open' | 'copy' }
+  notice?: string
 }
 
 const text = (v: unknown) => typeof v === 'string' && !!v.trim()
@@ -124,6 +134,7 @@ function validFacts(f: GoalFacts) {
 function validPreview(p: GoalPreview) {
   return (
     p &&
+    (p.actionBlock === undefined || text(p.actionBlock)) &&
     [p.stamp, p.branch, p.next, p.step, p.endpoint].every(text) &&
     [p.grants, p.writable, p.tests, p.context, p.materials].every(list) &&
     p.grants.includes(p.endpoint) &&
@@ -144,6 +155,8 @@ function validPreview(p: GoalPreview) {
 function validStatus(s: GoalStatus) {
   return (
     s &&
+    (s.actionBlock === undefined || text(s.actionBlock)) &&
+    (s.stopBlock === undefined || text(s.stopBlock)) &&
     text(s.stamp) &&
     ['idle', 'active', 'done', 'changed', 'revoked'].includes(s.reason) &&
     (s.reason === 'active'
@@ -172,8 +185,10 @@ export function createGoalQuery(target: Target, publish: (view?: GoalView) => vo
   let view: GoalView | undefined
   let version = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  let expiry: ReturnType<typeof setTimeout> | undefined
   function stop() {
     clearTimeout(timer)
+    clearTimeout(expiry)
     version++
   }
   function change(next?: GoalView) {
@@ -183,7 +198,7 @@ export function createGoalQuery(target: Target, publish: (view?: GoalView) => vo
     return version
   }
   function expire() {
-    if (view) change({ error: '任务或会话信息已过期，请刷新后重新选择。' })
+    if (view) change({ error: '任务或会话信息已过期，请刷新后重新选择。刷新将作废待用命令。' })
   }
   function observe() {
     function visibility() {
@@ -193,6 +208,7 @@ export function createGoalQuery(target: Target, publish: (view?: GoalView) => vo
     return () => {
       document.removeEventListener('visibilitychange', visibility)
       stop()
+      view = undefined
     }
   }
   function watch(ticket: number, session: string) {
@@ -212,7 +228,8 @@ export function createGoalQuery(target: Target, publish: (view?: GoalView) => vo
     return data
   }
   async function request(op: NonNullable<GoalView['pending']>, plan?: GoalPlan) {
-    if (document.hidden || !target.root || !target.task || !target.generation) return
+    if (view?.sending || document.hidden || !target.root || !target.task || !target.generation)
+      return
     const { facts, session } = view ?? {}
     if (
       op !== 'facts' &&
@@ -238,19 +255,108 @@ export function createGoalQuery(target: Target, publish: (view?: GoalView) => vo
       if (op !== 'facts' && session) watch(next, session)
     }
   }
+  // Editing invalidates the displayed snapshot immediately. Switching to
+  // Terminal, closing the dialog and late replies must not revoke a handoff.
+  function discard(next: GoalView) {
+    const session = view?.session
+    const stamp = (view?.preview ?? view?.status)?.stamp
+    const ticket = change(next)
+    if (!session || !stamp) return
+    void invoke<boolean>('studio_goal_release', { ...target, session, stamp })
+      .catch(() => false)
+      .then((released) => {
+        if (released !== true && ticket === version)
+          change({
+            ...next,
+            notice: undefined,
+            error: '无法核实旧命令是否已失效，请勿使用，并重新查询。',
+          })
+      })
+  }
+  async function act(from: GoalView, op: GoalOperation, scope: GoalScope) {
+    if (from !== view || document.hidden) return
+    const { session, facts, preview, status } = from
+    const stamp = (preview ?? status)?.stamp
+    const actions = goalActions(from, scope)
+    if (!session || !stamp || !actions[op]) return
+    const ticket = change({ ...from, sending: op, handoff: undefined })
+    try {
+      const reply = await invoke<ActionReply>('studio_goal_action', {
+        ...target,
+        session,
+        stamp,
+        op,
+        ...(op !== 'cancel' && status ? { resume: actions.resume } : {}),
+      })
+      if (ticket !== version || document.hidden) return
+      if (
+        !reply ||
+        !text(reply.message) ||
+        (op === 'copy'
+          ? !text(reply.command) || /[\r\n\0]/.test(reply.command!)
+          : reply.command !== undefined) ||
+        (reply.canCopy !== undefined && (op !== 'open' || reply.canCopy !== true))
+      )
+        throw Error('交接结果无法核实，请查询状态，勿重复操作。')
+      const message = diagnostic(reply.message)
+      if (op === 'cancel') {
+        change({ facts, session, notice: message })
+        return
+      }
+      const command = reply.command && !(await copyText(reply.command)) ? reply.command : undefined
+      if (ticket !== version || document.hidden) return
+      const next = change({ ...from, handoff: { op, message, command, canCopy: reply.canCopy } })
+      watch(next, session)
+      expiry = setTimeout(
+        () => {
+          if (next === version)
+            change({ facts, session, error: '交接已过期，请查询状态后再操作。' })
+        },
+        5 * 60 * 1000,
+      )
+    } catch (error) {
+      if (ticket !== version || document.hidden) return
+      change({
+        facts,
+        session,
+        error: diagnostic(error) || '交接结果未知，请查询状态，勿重复操作。',
+      })
+    }
+  }
   return {
     refresh: () => request('facts'),
     status: () => request('status'),
     preview: (plan: GoalPlan) => request('preview', plan),
     select(session?: string) {
       const facts = view?.facts
-      if (facts) change({ facts, session: facts.sessions.find((s) => s.id === session)?.id })
+      if (facts && !view?.sending)
+        discard({ facts, session: facts.sessions.find((s) => s.id === session)?.id })
     },
     edit() {
-      if (view?.session && (view.pending || view.status || view.preview || view.error))
-        change({ facts: view.facts, session: view.session })
+      if (
+        view?.session &&
+        !view.sending &&
+        (view.pending || view.status || view.preview || view.error || view.notice)
+      )
+        discard({ facts: view.facts, session: view.session })
     },
-    close: () => change(),
+    editResume(fields: ResumeDraft) {
+      if (!view?.status || view.sending) return
+      if (view.handoff && !view.handoff.canCopy) {
+        discard({
+          facts: view.facts,
+          session: view.session,
+          notice: '恢复参数已变更，请重新查询状态后填写。',
+        })
+        return
+      }
+      view = { ...view, draft: { ...view.draft, ...fields } }
+      publish(view)
+    },
+    act,
+    close() {
+      if (!view?.sending) change()
+    },
     expire,
     observe,
   }

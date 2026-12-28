@@ -22,11 +22,25 @@ var errGoalBusy = errors.New("会话正在使用或暂不可用，请先在原�
 // The page can refer to a single observation. The plan, guard scope,
 // execution identifiers and original command never come back from the page.
 type goalSnapshot struct {
-	stamp  string
-	owner  goalSession
-	digest [32]byte
-	plan   *sharedgoal.Plan
-	status *sharedgoal.Status
+	stamp, session    string
+	owner             goalSession
+	client            goalClient
+	digest, materials [32]byte
+	plan              *sharedgoal.Plan
+	status            *sharedgoal.Status
+}
+
+type goalPreviewView struct {
+	Stamp       string `json:"stamp"`
+	ActionBlock string `json:"actionBlock,omitempty"`
+	sharedgoal.Preview
+}
+
+type goalStatusView struct {
+	Stamp       string `json:"stamp"`
+	ActionBlock string `json:"actionBlock,omitempty"`
+	StopBlock   string `json:"stopBlock,omitempty"`
+	sharedgoal.Status
 }
 
 type goalDriver struct {
@@ -123,6 +137,9 @@ func (ws *workspace) readGoal(ctx context.Context, r goalRequest, s goalSession,
 		}
 	case "status":
 		args, err = s.target.StatusArgs()
+		if err == nil && r.run != "" {
+			args = append(args, "--run="+r.run)
+		}
 	default:
 		return goalReply{}, errGoalRequest
 	}
@@ -144,34 +161,33 @@ func (ws *workspace) readGoal(ctx context.Context, r goalRequest, s goalSession,
 	if err != nil {
 		return goalReply{}, err
 	}
-	if err := ws.checkGoalOwner(ctx, p, s, preview); err != nil {
+	owner, err := ws.verifiedGoalOwner(ctx, p, s, preview)
+	if err != nil {
 		return goalReply{}, err
 	}
 	if !s.current(ws, r) {
 		return goalReply{}, errBinding
 	}
-	snapshot := &goalSnapshot{stamp: rand.Text(), owner: s, digest: sha256.Sum256(raw)}
+	snapshot := &goalSnapshot{stamp: rand.Text(), session: r.Session, owner: owner, digest: sha256.Sum256(raw)}
 	result := goalReply{snapshot: snapshot}
 	if preview {
 		view, err := s.target.ParsePreview(raw, *r.Plan)
 		if err != nil {
 			return goalReply{}, err
 		}
+		snapshot.materials, err = goalMaterials(ctx, ws.path, s.target.Task, view.Materials)
+		if err != nil {
+			return goalReply{}, err
+		}
 		snapshot.plan = r.Plan
-		result.view = struct {
-			Stamp string `json:"stamp"`
-			sharedgoal.Preview
-		}{snapshot.stamp, view}
+		result.view = &goalPreviewView{Stamp: snapshot.stamp, Preview: view}
 	} else {
 		view, err := s.target.ParseStatus(raw)
 		if err != nil {
 			return goalReply{}, err
 		}
 		snapshot.status = &view
-		result.view = struct {
-			Stamp string `json:"stamp"`
-			sharedgoal.Status
-		}{snapshot.stamp, view}
+		result.view = &goalStatusView{Stamp: snapshot.stamp, Status: view}
 	}
 	return result, nil
 }

@@ -48,6 +48,7 @@ type Window struct {
 	data            string
 	closing         *closeAttempt
 	job             *runner.Job
+	goalLive        *goalHandoff
 	launching       bool
 	run             *output
 }
@@ -173,11 +174,18 @@ func (w *Window) mount(cx *core.Scope, p paths) (core.WebView, error) {
 func (w *Window) Close() {
 	w.monitor.stop()
 	w.stopRing()
+	if w.ws != nil {
+		w.ws.goals.reset()
+	}
 	if w.ws != nil && w.ws.stop != nil {
 		w.ws.stop()
 	}
 	if w.receipts != nil {
 		w.receipts.Close()
+	}
+	if h := w.goalLive; h != nil {
+		h.stop()
+		<-h.done
 	}
 	if w.job != nil {
 		w.job.Cancel()
@@ -231,6 +239,10 @@ func (w *Window) handle(r web.Request, respond answer) {
 		respond(true, nil)
 	case "studio_goal":
 		w.queryGoal(r.Args, respond)
+	case "studio_goal_action":
+		w.actGoal(r.Args, openGoalTicket, respond)
+	case "studio_goal_release":
+		respond(w.ws.releaseGoal(r.Args), nil)
 	case "studio_ring":
 		w.readRing(r.Args, respond)
 	case "studio_chrome":
@@ -288,7 +300,7 @@ func (w *Window) handle(r web.Request, respond answer) {
 			})
 		}()
 	case "set_host":
-		if w.job != nil || w.launching {
+		if w.executing() || w.launching {
 			respond(nil, errors.New("请在执行结束后切换客户端。"))
 			return
 		}

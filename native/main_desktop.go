@@ -3,8 +3,11 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"runtime"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/goalterm"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/webstudio"
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
@@ -21,6 +24,13 @@ func mainWindowMaterial(os string) core.WindowMaterial {
 }
 
 func main() {
+	if handled, err := goalterm.Handle(os.Args[1:]); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	app := webstudio.Window{}
 	defer app.Close()
 	options := []nsgo.Option{

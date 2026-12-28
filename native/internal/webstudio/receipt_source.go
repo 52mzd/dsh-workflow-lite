@@ -42,6 +42,9 @@ func (t *studioTools) receiptReader() *receipts.Reader {
 // Only the selected workspace observes receipts. Opening a folder to check
 // its identity, install clients or launch a managed job grants no access.
 func (w *Window) useWorkspace(next *workspace) {
+	if w.ws != nil {
+		w.ws.goals.reset()
+	}
 	next.tools = w.tools
 	var observer receiptObserver
 	if w.ws != nil && w.ws.stop != nil {

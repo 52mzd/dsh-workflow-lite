@@ -122,7 +122,7 @@ func (w *Window) panelProject(path string) (*workspace, error) {
 // A project write and a workflow launch share the same reservation, including
 // the time the native confirmation is visible. UI preferences do not take it.
 func (w *Window) reserveWrite(respond answer) (answer, bool) {
-	if w.launching || w.openingProject || w.closing != nil || w.job != nil {
+	if w.launching || w.openingProject || w.closing != nil || w.executing() {
 		respond(nil, errors.New("请等待当前操作结束后再试。"))
 		return nil, false
 	}

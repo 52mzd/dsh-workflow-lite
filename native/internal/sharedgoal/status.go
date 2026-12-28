@@ -28,7 +28,10 @@ type Status struct {
 	Run       string `json:"-"`
 	Revision  uint64 `json:"-"`
 	Operation string `json:"-"`
+	target    Target
 }
+
+const maxRounds = 50
 
 var (
 	runID       = regexp.MustCompile(`^[A-Za-z0-9_-]{10,80}$`)
@@ -50,6 +53,7 @@ func (t Target) ParseStatus(raw []byte) (Status, error) {
 		return Status{}, errStatus
 	}
 	s := r.Status
+	s.target = t
 	s.Run, s.Revision, s.Operation = r.Run, r.Revision, r.Operation
 	s.Incompatible = r.CompatibilityIssue != ""
 	if !s.valid() {
@@ -93,7 +97,7 @@ func (s Status) valid() bool {
 			s.Pending == "" && s.Operation == "" && s.Round == 0
 	}
 	if !runID.MatchString(s.Run) || s.Revision == 0 || s.Revision > (1<<53)-1 ||
-		s.Round < 0 || s.Round > 50 || s.Rounds < 0 || s.Rounds > 50 || (s.Rounds > 0 && s.Round > s.Rounds) {
+		s.Round < 0 || s.Round > maxRounds || s.Rounds < 0 || s.Rounds > maxRounds || (s.Rounds > 0 && s.Round > s.Rounds) {
 		return false
 	}
 	if (s.Pending == "") != (s.Operation == "") {
@@ -213,9 +217,9 @@ func (s Status) validRecovery() bool {
 	case "recheck":
 		return s.Rechecked != nil && !*s.Rechecked
 	case "extend-rounds":
-		return s.Next == "fix" && s.Round < 50 && s.Round == s.Rounds
+		return s.Next == "fix" && s.Round < maxRounds && s.Round == s.Rounds
 	case "resume":
-		return s.Next != "fix" || (s.Round < 50 && (s.Rounds == 0 || s.Round < s.Rounds))
+		return s.Next != "fix" || (s.Round < maxRounds && (s.Rounds == 0 || s.Round < s.Rounds))
 	}
 	return false
 }

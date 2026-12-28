@@ -157,7 +157,7 @@ func (w *Window) launcherAction(command, target string) {
 				return
 			}
 			if command != "open" && (p.Status != "active" || p.Ref == "" || p.Generation == "" ||
-				(command == "sessions") != p.SessionShortcut() || command == "manage" && w.job != nil) {
+				(command == "sessions") != p.SessionShortcut() || command == "manage" && w.executing()) {
 				return
 			}
 			l.main.Focus()

@@ -111,3 +111,13 @@ OpenCode 与 Pi 可以在新进程中恢复仍由另一端使用的会话。发�
 查询结果本身不带完整的工作树与会话身份。调用前后核实工作树、任务代次、真实客户端会话和当前绑定。同一个会话重新绑定同名任务也要丢弃旧结果。已完成但未归档的叶任务保留原绑定时允许查看状态，禁止发起新预览。页面只持有临时选项和可展示的事实，查看权限不能转为执行授权。验证见 `native/internal/webstudio/goal_integration_test.go`、`native/internal/webstudio/goal_test.go` 和 `desktop/src/workflow/studio/TaskGoal.spec.tsx`。
 
 来源为 12-28-studio-goal-status（2026-12-28）。
+
+## 共享 Goal 的终端交接 {#studio-goal-terminal}
+
+共享驱动为每个步骤建立新会话。原会话托管、跨客户端接力和 Codex 原生目标使用各自的授权。工作台只交接单个已绑定任务，不自行推进驱动步骤。启动与预览使用相同的材料、范围和预算。点击后和终端实际接入时都需重验工作树、绑定、材料、客户端、依赖和运行，并与现有写入及作业互斥。预览列出的同名文件仍可能换了内容，不能只比较路径。
+
+只有用户点击打开终端才可唤起窗口。备用命令只携带当前应用的短期一次性交接标识。服务端在真实终端上运行官方驱动，用户本人输入确认码。改选、重查和项目切换撤销尚未领用的命令，查看进度不打断已交接的运行。旧检查点缺少参数或轮次时禁止自动补默认值。停止在原生确认后按当前绑定、运行和修订复查，只请求一次撤权。状态不明时保留现场并提示重新查询。归档操作已经在途时，核心允许按原路径和会话标识查询已移走的任务，响应无法独立证明原绑定。此时只提示在原终端核实，禁止工作台恢复或停止。会话忙闲以本次查询末尾核实的结果为准，忙碌时仍可查看和单独核实停止资格。
+
+验证见 `native/internal/goalterm`、`native/internal/sharedgoal/actions_test.go`、`native/internal/webstudio/goal_action_integration_test.go`、`native/internal/webstudio/goal_window_test.go` 和 `desktop/src/workflow/studio/TaskGoal.spec.tsx`。
+
+来源为 12-28-studio-goal-hosts（2026-12-28）。

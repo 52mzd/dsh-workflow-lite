@@ -168,7 +168,7 @@ func (w *Window) scanProjects(store projects.Store, previous string, respond ans
 }
 
 func (w *Window) selectProject(store projects.Store, requested string, respond answer) {
-	if w.openingProject || w.job != nil || w.launching || w.closing != nil {
+	if w.openingProject || w.executing() || w.launching || w.closing != nil {
 		respond(nil, errors.New("请等待当前操作结束后再切换项目。"))
 		return
 	}
@@ -192,7 +192,7 @@ func (w *Window) selectProject(store projects.Store, requested string, respond a
 					respond(nil, err)
 					return
 				}
-				if current != w.ws || w.job != nil || w.launching || w.closing != nil {
+				if current != w.ws || w.executing() || w.launching || w.closing != nil {
 					respond(nil, errors.New("工作区状态已变化，请重新选择。"))
 					return
 				}

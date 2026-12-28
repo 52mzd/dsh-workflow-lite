@@ -18,6 +18,7 @@ type goalRequest struct {
 	Task       string           `json:"task"`
 	Generation string           `json:"generation"`
 	Op         string           `json:"op"`
+	run        string           // only a native recheck can name a specific run
 	Session    string           `json:"session,omitempty"`
 	Plan       *sharedgoal.Plan `json:"plan,omitempty"`
 }
@@ -55,6 +56,7 @@ type goalQueries struct {
 	cancel  context.CancelFunc
 	choices map[string]goalSession
 	last    *goalSnapshot
+	pending *goalHandoff
 }
 
 func (q *goalQueries) begin(r goalRequest, cancel context.CancelFunc) (uint64, goalSession) {
@@ -66,7 +68,7 @@ func (q *goalQueries) begin(r goalRequest, cancel context.CancelFunc) (uint64, g
 		}
 		q.cancel = cancel
 		q.seq++
-		q.last = nil
+		q.dropLocked()
 		if r.Op == "facts" {
 			q.choices = nil
 		}
@@ -83,7 +85,9 @@ func (q *goalQueries) publish(seq uint64, r goalRequest, reply goalReply) bool {
 	if r.Op == "current" {
 		if reply.view != true {
 			delete(q.choices, r.Session)
-			q.last = nil
+			if q.last != nil && q.last.session == r.Session {
+				q.dropLocked()
+			}
 		}
 		return true
 	}
@@ -108,6 +112,9 @@ func (w *Window) queryGoal(raw []byte, respond answer) {
 		result, err := ws.goalQuery(ctx, r, s)
 		cx.Post(func() {
 			defer cancel()
+			if result.snapshot != nil && w.ws == ws && ctx.Err() == nil {
+				w.qualifyGoal(result)
+			}
 			if w.ws != ws || ctx.Err() != nil || ws.check() != nil || !ws.goals.publish(n, r, result) {
 				respond(nil, errors.New("查询已过期，请重新选择项目和任务。"))
 				return

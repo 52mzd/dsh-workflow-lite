@@ -24,9 +24,11 @@
   white-space: pre-wrap;
 }
 .section {
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 14px 0 0;
+  border: 0;
   border-top: 1px solid var(--hairline);
-  margin-top: 14px;
-  padding-top: 14px;
 }
 .dialog [role='alert'] {
   color: var(--danger);
@@ -67,6 +69,12 @@
 }
 .controls {
   margin-block: 12px;
+}
+.handoff .plan {
+  margin-block: 12px;
+}
+.dialog button.stop {
+  color: var(--danger);
 }
 .controls :is(label, select, p) {
   flex: 1 1 190px;

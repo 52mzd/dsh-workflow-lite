@@ -40,11 +40,11 @@ export function GoalPlanForm({ query, pending }: { query: GoalQuery; pending: bo
   }
   return (
     <div className={css.plan}>
-      <p>每行填写一个项目相对路径。可写文件、测试文件、只读文件和验证配置不可重复。</p>
+      <p>实现与复审材料按任务清单读取。每行填写一个项目相对路径，各类文件和验证配置不可重复。</p>
       <div className={css.paths}>
         {(
           [
-            ['files', '可写文件（必填）', 'src/main.ts'],
+            ['files', '实现与回修可写文件（必填）', 'src/main.ts'],
             ['tests', '测试文件（仅 TDD）', 'tests/main.test.ts'],
             ['read', '只读文件', 'README.md'],
           ] as const
@@ -89,7 +89,7 @@ export function GoalPlanForm({ query, pending }: { query: GoalQuery; pending: bo
           <select value={draft.repairs} onChange={(e) => edit({ repairs: Number(e.target.value) })}>
             {[0, 1, 2].map((n) => (
               <option key={n} value={n}>
-                {n} 次
+                {n} 次（复审 {n + 1} 轮）
               </option>
             ))}
           </select>

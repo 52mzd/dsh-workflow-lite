@@ -84,22 +84,28 @@ func (ws *workspace) goalSessions(ctx context.Context, t goalTask, host, id stri
 	return out
 }
 
+func (ws *workspace) checkGoalOwner(ctx context.Context, p taskProgram, s goalSession, preview bool) error {
+	_, err := ws.verifiedGoalOwner(ctx, p, s, preview)
+	return err
+}
+
 // A visible choice cannot grant permission. Ask the CLI about that exact
 // owner before and after a driver call, without using the shell identity.
-func (ws *workspace) checkGoalOwner(ctx context.Context, p taskProgram, s goalSession, preview bool) error {
+func (ws *workspace) verifiedGoalOwner(ctx context.Context, p taskProgram, s goalSession, preview bool) (goalSession, error) {
 	if !p.bundled || ws.tools == nil || ws.tools.kit == nil || ctx.Err() != nil {
-		return errGoalRequest
+		return goalSession{}, errGoalRequest
 	}
 	owners := ws.goalSessions(ctx, s.task, s.target.Host, s.session)
 	if len(owners) != 1 || owners[0].target != s.target || owners[0].binding != s.binding {
-		return errBinding
+		return goalSession{}, errBinding
 	}
+	owner := owners[0]
 	if preview {
-		if owners[0].unavailable != "" {
-			return errGoalBusy
+		if owner.unavailable != "" {
+			return goalSession{}, errGoalBusy
 		}
-		if s.proof != nil && (owners[0].proof == nil || !s.proof.Matches(*owners[0].proof)) {
-			return errBinding
+		if s.proof != nil && (owner.proof == nil || !s.proof.Matches(*owner.proof)) {
+			return goalSession{}, errBinding
 		}
 	}
 	raw, _, err := ws.specOutput(ctx, p, "task", "current", "--json", "--repo", ".", "--context-key", s.target.Key)
@@ -112,7 +118,7 @@ func (ws *workspace) checkGoalOwner(ctx context.Context, p taskProgram, s goalSe
 	}
 	if err != nil || json.Unmarshal(raw, &reply) != nil || reply.Stale || reply.Ref != s.target.Task || reply.Key != s.target.Key ||
 		reply.Source != "session:"+s.target.Key || reply.Status != s.task.entry.Status {
-		return errBinding
+		return goalSession{}, errBinding
 	}
-	return nil
+	return owner, nil
 }

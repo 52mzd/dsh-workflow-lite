@@ -71,6 +71,11 @@ func (w *Window) finishQuit(saved bool, respond answer) {
 		respond(ok, nil)
 		done(ok)
 	}
+	if saved && w.goalLive != nil {
+		w.cx.ShowAlert(core.AlertConfig{Title: "共享 Goal 仍在终端中执行", Message: "请先在终端结束操作，或在任务详情停止并核实状态，再退出工作台。"}, nil)
+		finish(false)
+		return
+	}
 	if saved && w.job != nil {
 		w.cx.ShowAlert(core.AlertConfig{Title: "停止当前执行并退出？", Message: "已保存的工作流会保留。", Cancelable: true,
 			Actions: []core.AlertAction{{Label: "继续执行", Role: core.AlertCancel}, {Label: "停止并退出", Role: core.AlertDestructive}}}, func(i int) { finish(i == 1) })

@@ -875,6 +875,7 @@ function Workspace({
         {page === 'tasks' && (
           <Tasks
             root={root}
+            running={running}
             tasks={tasks}
             fresh={fresh}
             initialId={initialId}

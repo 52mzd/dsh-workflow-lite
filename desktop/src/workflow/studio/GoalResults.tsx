@@ -93,14 +93,20 @@ function Files({ names }: { names: string[] }) {
   )
 }
 
-export function PreviewResult({ result: p }: { result: GoalPreview }) {
+export function PreviewResult({
+  result: p,
+  handedOff,
+}: {
+  result: GoalPreview
+  handedOff?: boolean
+}) {
   const delivery = Object.entries(p.deliverables).sort(
     ([a], [b]) => Number(a.slice(2)) - Number(b.slice(2)),
   )
   const tests = new Set(p.tests)
   return (
     <section className={css.result} role="status">
-      <h3>验收预览 · 尚未授权</h3>
+      <h3>验收预览 · {handedOff ? '交接时的范围' : '尚未授权'}</h3>
       <dl>
         <dt>分支</dt>
         <dd>{p.branch}</dd>
@@ -171,15 +177,23 @@ const reasons = {
 }
 const recovery = {
   inspect: '结果或证据不足，请人工核查工作树、交付文件和评审记录。',
-  reconcile: '原操作有待确认。请先核对已有结果，不要重复执行。',
+  reconcile: '原操作有待确认。恢复时先核对已执行的操作，不要重复执行。',
   recheck: '请核实原验证环境。恢复时将先重新运行验证。',
   'retry-checks': '尚未派发复审。请核对验证环境和成功行，恢复后须连续验证通过两次。',
   'add-assertion': '首次验证失败。请核对原输出，补充预期失败标识后再恢复。',
   'extend-rounds': '已达复审上限。确需继续时，请明确提高轮次上限。',
-  resume: '请核对原文件、验证命令和权限，再到原客户端确认恢复。',
+  resume: '请核对原文件、验证命令和权限，再到终端确认恢复。',
 } satisfies Record<NonNullable<GoalStatus['recovery']>, string>
 
 export function StatusResult({ result: s }: { result: GoalStatus }) {
+  if (s.pending === 'archive')
+    return (
+      <section className={css.result} role="status">
+        <h3>{reasons[s.reason]}</h3>
+        <p className={css.warn}>待核查 · {s.step} 归档，请勿重复执行。</p>
+        <p>{s.stopBlock ?? '无法确认这次运行属于当前绑定。请回原终端核实归档结果。'}</p>
+      </section>
+    )
   return (
     <section className={css.result} role="status">
       <h3>{reasons[s.reason]}</h3>
@@ -211,9 +225,6 @@ export function StatusResult({ result: s }: { result: GoalStatus }) {
       )}
       {s.incompatible && <p className={css.warn}>当前 CLI 与原运行不兼容，请升级或手动处理。</p>}
       {s.recovery && <p>恢复建议 · {recovery[s.recovery]}</p>}
-      {s.recovery === 'resume' && !s.requiredFlags && (
-        <p>旧记录未提供所需参数，请用完整原参数核对恢复条件。</p>
-      )}
       {!!s.requiredFlags?.length && <p>需补充参数 · {s.requiredFlags.join('、')}</p>}
       {s.reason === 'active' && <p>查询只显示已记录的进度。客户端活动和继续授权需另行核实。</p>}
     </section>

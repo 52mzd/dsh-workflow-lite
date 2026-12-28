@@ -183,7 +183,7 @@ func (ws *workspace) taskFacts(ctx context.Context, t goalTask, p taskProgram) (
 	case t.entry.HasChildren:
 		f.Unavailable = "请选择要推进的子任务，父任务只展示依赖和材料。"
 	case t.meta.Status == "completed":
-		f.Block = "任务已完成，仅可查询共享 Goal 状态。"
+		f.Block = "任务已完成。可查询共享 Goal 状态，或核对尚未确认的收尾步骤。"
 	case t.meta.Status != "in_progress":
 		f.Unavailable = "仅可查询进行中或已完成的任务。请先在原客户端核实当前任务。"
 	case !f.Valid:

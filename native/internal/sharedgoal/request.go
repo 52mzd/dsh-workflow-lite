@@ -1,4 +1,4 @@
-// Package sharedgoal handles the read-only surface of the bundled Goal driver.
+// Package sharedgoal validates requests and replies for the bundled Goal driver.
 // The caller owns the trusted process, working directory and binding checks.
 package sharedgoal
 
@@ -88,6 +88,11 @@ func commandValid(args []string) bool {
 	return len(args) > 0
 }
 
+func verifyCommand(raw string) bool {
+	var args []string
+	return json.Unmarshal([]byte(raw), &args) == nil && commandValid(args)
+}
+
 func (p Plan) validate() error {
 	if p.Repairs == nil || *p.Repairs < 0 || *p.Repairs > 2 {
 		return errors.New("请明确选择 0 到 2 次回修")
@@ -105,8 +110,7 @@ func (p Plan) validate() error {
 	if profile, ok := strings.CutPrefix(p.Verify, "@"); ok {
 		paths = append(paths, []string{profile})
 	} else {
-		var args []string
-		if json.Unmarshal([]byte(p.Verify), &args) != nil || !commandValid(args) {
+		if !verifyCommand(p.Verify) {
 			return errors.New("请用非空 JSON 字符串数组或 @项目相对路径指定验证命令")
 		}
 		if len(p.Tests) != 0 && p.Assertion == "" {
@@ -127,7 +131,15 @@ func (p Plan) validate() error {
 }
 
 func (t Target) PreviewArgs(p Plan) ([]string, error) {
-	args, err := t.args("preview")
+	return t.planArgs("preview", p)
+}
+
+func (t Target) StartArgs(p Plan) ([]string, error) {
+	return t.planArgs("run", p)
+}
+
+func (t Target) planArgs(verb string, p Plan) ([]string, error) {
+	args, err := t.args(verb)
 	if err != nil {
 		return nil, err
 	}

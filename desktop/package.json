@@ -10,7 +10,7 @@
     "test": "vitest run",
     "format": "prettier --write src shared go.html monitor.html vite.config.ts scripts workflow-host tests",
     "package:go-studio": "node scripts/package-go-studio.mjs",
-    "check:go-studio": "npm run build && npm run typecheck:host && tsc --noEmit && npm test && cd ../native && go test -count=1 -tags=upstream ./internal/web ./internal/ring ./internal/webstudio ./internal/hostkit ./internal/panel ./internal/projects ./internal/upstream ./internal/follow ./internal/evidence ./internal/receipts ./internal/runner",
+    "check:go-studio": "npm run build && npm run typecheck:host && tsc --noEmit && npm test && cd ../native && go test -count=1 -tags=upstream ./internal/web ./internal/ring ./internal/webstudio ./internal/sharedgoal ./internal/goalterm ./internal/hostkit ./internal/panel ./internal/projects ./internal/upstream ./internal/follow ./internal/evidence ./internal/receipts ./internal/runner",
     "build:go-studio": "node scripts/build-go-studio.mjs",
     "upstream": "node scripts/upstream.mjs",
     "specrune": "node scripts/specrune.mjs",
