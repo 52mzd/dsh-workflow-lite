@@ -154,7 +154,9 @@ func (files fileList) extract(ctx context.Context, archive []byte, stage *os.Roo
 			return err
 		}
 	}
-	if _, ok := release.DSH[name]; ok {
+	// Only installed bridges need a CLI record. The private Goal driver
+	// shares the DSH package name but must retain its original contents.
+	if _, ok := release.DSH[name]; ok && cli != "" {
 		state, _ := json.Marshal(map[string]string{"cliPath": cli})
 		if err := files.add(stage, "specrune-install.json", bytes.NewReader(state), int64(len(state)), false); err != nil {
 			return err

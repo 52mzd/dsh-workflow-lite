@@ -1,0 +1,145 @@
+.dialog[open] {
+  width: min(710px, calc(100vw - 28px));
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  accent-color: var(--accent);
+}
+.dialog :is([tabindex], summary, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dialog strong {
+  font-size: 15px;
+}
+.dialog h3 {
+  margin: 0;
+  font-weight: 600;
+  font-size: 14px;
+}
+.dialog p {
+  margin-top: 4px;
+}
+.dialog .notice {
+  margin-top: 14px;
+  white-space: pre-wrap;
+}
+.section {
+  border-top: 1px solid var(--hairline);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.dialog [role='alert'] {
+  color: var(--danger);
+}
+.dialog .warn {
+  color: var(--amber);
+}
+.ok {
+  color: var(--success);
+}
+.dialog ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dependencies li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(46%);
+  gap: 12px;
+  padding: 8px 10px;
+}
+.dependencies [aria-current='true'] {
+  border-inline-start: 2px solid var(--accent);
+  background: var(--tint);
+}
+.dependencies span {
+  color: var(--success);
+  font-size: 12px;
+}
+.controls,
+.controls label,
+.options,
+.options label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.controls {
+  margin-block: 12px;
+}
+.controls :is(label, select, p) {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.dialog select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.dialog option {
+  background: var(--panel);
+  color: var(--ink);
+}
+.details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 550;
+  padding: 6px 0;
+}
+.plan {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.plan textarea {
+  min-height: 52px;
+  padding: 6px 9px;
+}
+.paths {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(174px, 100%), 1fr));
+  gap: 10px;
+}
+.plan input:not([type='checkbox']) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--edge);
+  border-radius: calc(10px * var(--round));
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+}
+.options {
+  gap: 8px 16px;
+}
+.options input {
+  margin: 0;
+}
+.result {
+  padding: 12px 14px;
+  margin-block: 12px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: calc(12px * var(--round));
+}
+.result dl {
+  display: grid;
+  grid-template-columns: minmax(5em, 24%) minmax(0, 1fr);
+  gap: 7px 15px;
+  margin-bottom: 0;
+}
+.result dt {
+  color: var(--muted);
+}
+.result dd {
+  margin: 0;
+}
+.result code {
+  font-size: 12px;
+}
+:global([data-look='swiss']) .result {
+  border-inline: 0;
+}

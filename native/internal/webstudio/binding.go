@@ -65,6 +65,17 @@ func (ws *workspace) checkedTask(id, generation string) (follow.Entry, int64, er
 // Archive and relay have the same identity requirements. Only a relay
 // needs a still-open task and a decomposition decision.
 func (ws *workspace) readCurrentTask(id, generation string, forRelay bool) (follow.Entry, int64, error) {
+	return ws.readTaskDetails(id, generation, forRelay, nil)
+}
+
+type taskMetadata struct {
+	Title, Status, Parent string
+	Children              []string
+	DependsOn             []string `json:"depends_on"`
+	Reason                string   `json:"decompose_reason"`
+}
+
+func (ws *workspace) readTaskDetails(id, generation string, forRelay bool, metaOut *taskMetadata) (follow.Entry, int64, error) {
 	if ws.path == "" || generation == "" || id == "" || strings.HasPrefix(id, ".") || strings.EqualFold(id, "archive") ||
 		!filepath.IsLocal(id) || strings.TrimSpace(id) != id || strings.ContainsAny(id, "/\\:") || strings.IndexFunc(id, unicode.IsControl) != -1 {
 		return follow.Entry{}, 0, errTaskGone
@@ -106,11 +117,7 @@ func (ws *workspace) readCurrentTask(id, generation string, forRelay bool) (foll
 	if err != nil || !os.SameFile(opened, info) {
 		return follow.Entry{}, 0, errTaskGone
 	}
-	var task *struct {
-		Title, Status string
-		Children      []string
-		Reason        string `json:"decompose_reason"`
-	}
+	var task *taskMetadata
 	raw, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
 	if err != nil || int64(len(raw)) != info.Size() || json.Unmarshal(raw, &task) != nil || task == nil || (forRelay && (task.Status == "completed" || task.Status == "canceled")) {
 		return follow.Entry{}, 0, errors.New("任务文件无效或任务已经结束，请重新选择任务。")
@@ -119,6 +126,9 @@ func (ws *workspace) readCurrentTask(id, generation string, forRelay bool) (foll
 	current, statErr := project.Lstat(ref)
 	if err != nil || statErr != nil || !os.SameFile(st, current) || ws.check() != nil {
 		return follow.Entry{}, 0, errTaskGone
+	}
+	if metaOut != nil {
+		*metaOut = *task
 	}
 	entry := follow.Entry{HasChildren: len(task.Children) > 0, ID: id, Ref: ref, Generation: key, Title: cmp.Or(strings.TrimSpace(task.Title), id), Status: task.Status, Updated: info.ModTime().UnixMilli()}
 	// Discovery may identify a task before it is ready to run. Keep the
@@ -173,12 +183,12 @@ func matchesTask(root string, t follow.Entry, ref string) bool {
 // A local run has its recorded generation. An external session has no such
 // record: require a current, unambiguous pointer and a real matching client
 // header. Re-run this check after the client returns its actual session ID.
-func (ws *workspace) external(candidate follow.Candidate, r *evidence.Reader) (boundSession, error) {
+func (ws *workspace) external(candidate follow.Candidate, r *evidence.Reader, forRelay bool) (boundSession, error) {
 	b, err := ws.pointer(candidate.Host, candidate.Session)
 	if err != nil {
 		return boundSession{}, err
 	}
-	t, birth, err := ws.checkedTask(candidate.Entry.ID, candidate.Entry.Generation)
+	t, birth, err := ws.readCurrentTask(candidate.Entry.ID, candidate.Entry.Generation, forRelay)
 	if err != nil && !errors.Is(err, errDecomposition) {
 		return boundSession{}, err
 	}
@@ -233,7 +243,7 @@ func (ws *workspace) boundSessions() ([]boundSession, error) {
 	}
 	reader := evidence.New()
 	for _, c := range candidates {
-		if row, err := ws.external(c, reader); err == nil {
+		if row, err := ws.external(c, reader, true); err == nil {
 			out = append(out, row)
 		}
 	}
@@ -255,7 +265,7 @@ func (ws *workspace) checkExternal(entry follow.Entry, host, session string) (*e
 	}
 	for _, c := range candidates {
 		if c.Host == host && c.Session == session && c.Entry.ID == entry.ID && c.Entry.Generation == entry.Generation {
-			row, err := ws.external(c, evidence.New())
+			row, err := ws.external(c, evidence.New(), true)
 			if err != nil {
 				return nil, err
 			}

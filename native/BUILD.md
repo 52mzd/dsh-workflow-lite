@@ -38,6 +38,16 @@ node desktop/scripts/go-hosts-prepare.mjs /path/to/SpecRune
 WL_TEST_ENHANCED_PANEL="$PWD/.studio/panel" go test -count=1 -run TestPackagedTaskBindingAndFollow ./internal/webstudio
 ```
 
+### 验证共享 Goal 的只读入口
+
+在 `native/` 中使用已构建的增强包运行下列检查。四个共享驱动从独立的本地缓存加载，同代 CLI 只用于本次操作，不替换任何客户端插件。Windows 保留任务依赖与手动流程。
+
+```sh
+WL_TEST_ENHANCED_PANEL="$PWD/.studio/panel" go test -count=1 -p=1 ./internal/hostkit ./internal/sharedgoal ./internal/webstudio
+```
+
+集成用例创建临时 Git 项目和独立的会话目录，检查归档前后的依赖、绑定身份、预览与运行状态。非空检查点用协议样本覆盖。测试不会启动客户端、提交到真实项目或确认模型授权。
+
 ## 交付桌面程序
 
 从 `native/` 运行。程序目录位于 `dist/studio/`。macOS 产物为 `SpecRune-<版本>-macos_<架构>/SpecRune.app`。首次打包会下载指定架构的 Node.js 24.24.0 官方发行包，按[固定的校验值](../desktop/scripts/go-node.mjs)验证后在本机缓存。打包脚本只从发行包提取运行时和许可证。

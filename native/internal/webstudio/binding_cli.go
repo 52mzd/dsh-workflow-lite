@@ -84,6 +84,10 @@ func (ws *workspace) cliTask(entry follow.Entry) (follow.Entry, error) {
 	if err != nil {
 		return follow.Entry{}, err
 	}
+	return ws.checkedCLIPaths(t)
+}
+
+func (ws *workspace) checkedCLIPaths(t follow.Entry) (follow.Entry, error) {
 	// Only ordinary files can be used as CLI inputs or existing outputs.
 	// Missing optional paths may be created by the CLI under the project.
 	project, err := os.OpenRoot(ws.path)
@@ -222,13 +226,55 @@ func (ws *workspace) runSpec(parent context.Context, out any, args ...string) er
 	if err != nil {
 		return err
 	}
-	cmd, err := runner.ClientCommand(ctx, program.exe, args...)
+	data, _, err := ws.specOutput(ctx, program, args...)
 	if err != nil {
 		return err
 	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return errors.New("SpecRune 未返回有效的 JSON，请检查 CLI 版本。")
+	}
+	return nil
+}
+
+// task validate returns useful JSON even with an exit status of one.
+// Only that query may interpret an unsuccessful reply.
+func (ws *workspace) specOutput(ctx context.Context, program taskProgram, args ...string) ([]byte, int, error) {
+	cmd, err := runner.ClientCommand(ctx, program.exe, args...)
+	if err != nil {
+		return nil, -1, err
+	}
 	cmd.Dir = ws.path
+	specEnv(cmd, program.path)
+	data, diagnostic, code, err := boundedOutput(ctx, cmd, 1<<20)
+	if err != nil && diagnostic != "" {
+		return data, code, fmt.Errorf("SpecRune 执行失败：%s", diagnostic)
+	}
+	if err != nil {
+		return data, code, fmt.Errorf("SpecRune 执行失败：%w", err)
+	}
+	return data, code, nil
+}
+
+func boundedOutput(ctx context.Context, cmd *exec.Cmd, limit int) ([]byte, string, int, error) {
 	cmd.WaitDelay = 2 * time.Second
 	runner.PrepareCommand(cmd)
+	stdout, stderr := &specBuffer{limit: limit}, &specBuffer{limit: 4096}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, "", -1, ctx.Err()
+	}
+	if stdout.overflow {
+		return nil, "", -1, errors.New("SpecRune 输出过长，请缩小范围。")
+	}
+	exit := -1
+	if cmd.ProcessState != nil {
+		exit = cmd.ProcessState.ExitCode()
+	}
+	return stdout.data, strings.TrimSpace(string(stderr.data)), exit, err
+}
+
+func specEnv(cmd *exec.Cmd, path string) {
 	env := cmd.Environ()
 	cmd.Env = nil
 	for _, pair := range env {
@@ -240,23 +286,5 @@ func (ws *workspace) runSpec(parent context.Context, out any, args ...string) er
 		}
 		cmd.Env = append(cmd.Env, pair)
 	}
-	cmd.Env = append(cmd.Env, "PATH="+program.path, "SPECRUNE_AUTO_UPDATE=0", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0")
-	stdout, stderr := &specBuffer{limit: 1 << 20}, &specBuffer{limit: 4096}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if msg := strings.TrimSpace(string(stderr.data)); msg != "" {
-			return fmt.Errorf("SpecRune 执行失败：%s", msg)
-		}
-		return fmt.Errorf("SpecRune 执行失败：%w", err)
-	}
-	if stdout.overflow {
-		return errors.New("SpecRune 输出超过 1 MiB。")
-	}
-	if err := json.Unmarshal(stdout.data, out); err != nil {
-		return errors.New("SpecRune 未返回有效的 JSON，请检查 CLI 版本。")
-	}
-	return nil
+	cmd.Env = append(cmd.Env, "PATH="+path, "SPECRUNE_AUTO_UPDATE=0", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0")
 }

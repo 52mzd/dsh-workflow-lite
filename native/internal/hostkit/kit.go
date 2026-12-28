@@ -86,7 +86,7 @@ type archives struct {
 	lock          *packageLock
 	bundle, cache string
 	client        *http.Client
-	files         sync.Map // fixed package names -> immutable fileList
+	files         sync.Map // fixed installation paths -> immutable fileList
 }
 
 func New(panelDir, data string) *Store {
@@ -184,31 +184,50 @@ func (s *archives) install(ctx context.Context, source, name, cli string) (strin
 	} else if name == "pnpm" {
 		dest += "-" + release.PnpmVersion
 	}
-	var known fileList
-	if value, ok := s.files.Load(name); ok {
-		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
-			known = value.(fileList)
-		}
-	}
-	archive, err := s.read(ctx, source, name, want, known != nil)
+	pkg := s.destination(dest)
+	archive, err := s.read(ctx, source, name, want, pkg.known != nil)
 	if err != nil {
 		if source == "online" {
 			return "", fmt.Errorf("无法在线获取 %s，可切换到「本地安装」重试。%w", name, err)
 		}
 		return "", fmt.Errorf("无法验证内置 %s，请检查应用资源。%w", name, err)
 	}
-	if known != nil {
-		err = known.verify(ctx, dest)
-	} else {
-		known, err = materialize(ctx, archive, dest, name, cli)
-		if err == nil {
-			s.files.Store(name, known)
-		}
-	}
-	if err != nil {
+	pkg.archive = archive
+	if err := s.publish(ctx, pkg, name, cli); err != nil {
 		return "", fmt.Errorf("无法验证 %s 的安装文件，请检查应用的宿主缓存。%w", name, err)
 	}
 	return dest, nil
+}
+
+// Keep the bytes only for a cold destination. A release can verify all its
+// archives in one pass before publishing any of the requested packages.
+type installation struct {
+	dir     string
+	known   fileList
+	archive []byte
+}
+
+func (s *archives) destination(dir string) *installation {
+	pkg := &installation{dir: dir}
+	if value, ok := s.files.Load(dir); ok {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			pkg.known = value.(fileList)
+		}
+	}
+	return pkg
+}
+
+func (s *archives) publish(ctx context.Context, pkg *installation, name, cli string) error {
+	if pkg.known != nil {
+		return pkg.known.verify(ctx, pkg.dir)
+	}
+	files, err := materialize(ctx, pkg.archive, pkg.dir, name, cli)
+	if err != nil {
+		return err
+	}
+	pkg.known = files
+	s.files.Store(pkg.dir, files)
+	return nil
 }
 
 var (

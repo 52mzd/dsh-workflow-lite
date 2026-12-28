@@ -229,6 +229,8 @@ func (w *Window) handle(r web.Request, respond answer) {
 	case "studio_search":
 		w.showSearch()
 		respond(true, nil)
+	case "studio_goal":
+		w.queryGoal(r.Args, respond)
 	case "studio_ring":
 		w.readRing(r.Args, respond)
 	case "studio_chrome":

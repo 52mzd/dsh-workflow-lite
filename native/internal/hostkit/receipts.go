@@ -34,6 +34,10 @@ func (s *Store) hasReceipts() (bool, error) {
 // TaskCLI returns an empty path only for builds without the optional release.
 // A selected release must verify in full before any executable is prepared.
 func (s *Store) TaskCLI(ctx context.Context) (string, error) {
+	return s.taskCLI(ctx, nil)
+}
+
+func (s *Store) taskCLI(ctx context.Context, drivers map[string]*installation) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -47,7 +51,8 @@ func (s *Store) TaskCLI(ctx context.Context) (string, error) {
 	if s.receipts.lock.Packages[platform] == "" {
 		return "", errors.New("内置工作流回执包不支持当前平台，请检查应用版本")
 	}
-	// Match receiptNames in go-hosts.mjs. Only the platform CLI is extracted.
+	// Match receiptNames in go-hosts.mjs. Goal queries retain just the
+	// archives they need to extract after this whole release has verified.
 	names := []string{"specrune-pi", "specrune-opencode"}
 	if runtime.GOOS != "windows" {
 		names = append(names, "specrune", "specrune-codex", "specrune-dsh-host")
@@ -56,8 +61,13 @@ func (s *Store) TaskCLI(ctx context.Context) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if _, err := s.receipts.read(ctx, "local", name, s.receipts.lock.Packages[name], true); err != nil {
+		pkg := drivers[name]
+		body, err := s.receipts.read(ctx, "local", name, s.receipts.lock.Packages[name], pkg == nil || pkg.known != nil)
+		if err != nil {
 			return "", receiptError(name, err)
+		}
+		if pkg != nil {
+			pkg.archive = body
 		}
 	}
 	dir, err := s.installReceipt(ctx, platform, "")

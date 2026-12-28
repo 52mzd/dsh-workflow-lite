@@ -103,6 +103,15 @@ func fixtureSpec(args []string) int {
 	}
 	const dir = ".specrune/tasks/demo"
 	switch {
+	case slices.Equal(args, []string{"task", "validate", dir, "--json", "--repo", "."}):
+		if value := os.Getenv("TEST_VALIDATION"); value != "" {
+			fmt.Println(value)
+			if os.Getenv("TEST_INVALID") == "yes" {
+				return 1
+			}
+		} else {
+			fmt.Println(`{"ok":true,"problems":null}`)
+		}
 	case slices.Equal(args, []string{"task", "start", "--repo", ".", "--json", "--context-key", "dsh_local", dir}):
 		const sessions = ".specrune/.runtime/sessions"
 		if os.MkdirAll(sessions, 0700) != nil || os.WriteFile(sessions+"/dsh_local.json", []byte(`{"current_task":".specrune/tasks/demo"}`), 0600) != nil {

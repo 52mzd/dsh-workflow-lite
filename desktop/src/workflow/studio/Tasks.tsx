@@ -20,6 +20,7 @@ import { invoke } from '../../shell'
 import { clientName } from '../../model'
 import { LibraryArt } from './StudioArtwork'
 import { TaskDocuments } from './TaskDocuments'
+import { TaskGoal } from './TaskGoal'
 import { autoTask, canLink, isAutoTask, receiptText, taskStatus, type TaskRow } from './model'
 import css from './Library.module.css'
 
@@ -56,6 +57,7 @@ function StatusIcon({ task }: { task: TaskRow }) {
 }
 
 function TaskInspector({
+  root,
   task,
   fresh,
   busy,
@@ -67,7 +69,7 @@ function TaskInspector({
   read,
   archive,
   archiving,
-}: Pick<Props, 'follow' | 'relay' | 'sessions' | 'link' | 'busy' | 'linked'> & {
+}: Pick<Props, 'root' | 'follow' | 'relay' | 'sessions' | 'link' | 'busy' | 'linked'> & {
   task: TaskRow
   fresh: boolean
   read(): void
@@ -118,6 +120,14 @@ function TaskInspector({
           <BookOpen className={css.documentIcon} size={15} />
           任务文档
         </button>
+        {!task.archived && (
+          <TaskGoal
+            key={JSON.stringify([root, task.id, task.ref, task.generation])}
+            root={root}
+            task={task}
+            disabled={!root || !task.generation || busy}
+          />
+        )}
         {canLink(task) && (
           <>
             {sessions && (
@@ -370,7 +380,7 @@ export function Tasks({
             </div>
             <TaskInspector
               task={selected}
-              {...{ linked, follow, relay, sessions, link, fresh }}
+              {...{ root, linked, follow, relay, sessions, link, fresh }}
               busy={busy || !!archiving}
               archiving={archiving === selected.generation}
               archive={() => archive(selected)}

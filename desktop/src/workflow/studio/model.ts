@@ -207,7 +207,7 @@ export function currentLink(tasks: TaskRow[], selected: TaskRow | undefined) {
     (t) => t.id === selected?.id && t.generation === selected.generation && canLink(t),
   )
 }
-export function taskStatus(task: TaskRow) {
+export function taskStatus(task: Pick<TaskRow, 'status' | 'archived'>) {
   if (task.archived) return '已归档'
   const statuses: Record<string, string> = {
     planning: '规划中',

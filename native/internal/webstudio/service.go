@@ -27,6 +27,7 @@ type rpcRequest struct {
 }
 
 type workspace struct {
+	goals    goalQueries
 	tools    *studioTools
 	program  *taskProgram // guarded by mu, scoped to this workspace selection
 	path     string

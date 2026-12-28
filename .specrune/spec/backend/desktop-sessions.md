@@ -103,3 +103,11 @@ OpenCode 与 Pi 可以在新进程中恢复仍由另一端使用的会话。发�
 传输失败或活动列表未列出某任务都不能证明权限已撤销。最后一次回执查询返回后也要核对历史权限。标识失效、权限撤销或请求交付前范围改变返回 `missing`，不得用同名新任务接续。见 `TestTaskRefreshRetainsOnlyAuthorizedIdentity`、`TestRingTaskRefreshRejectsInFlightScopeChange`、`TestRingTaskRefreshDuringProjection`、`TestTaskRefreshRechecksIdentityDuringProjection` 和 `TestRingTaskRefreshRevokedDuringFinalReceipt`。
 
 来源为 12-26-app-follow-integration（2026-12-27），重试和遮罩见 req:frontend/index#studio-mode-parity。
+
+## 共享 Goal 的查询边界 {#studio-shared-goal}
+
+材料检查通过时，前置任务仍可能未完成。依赖按同代 CLI 对父任务的查询展示，归档的前置任务由核心判断。验收预览可能保存本地材料快照，只在用户请求时生成。运行状态由同版本的共享驱动解释，和会话心跳、桌面托管分别呈现。
+
+查询结果本身不带完整的工作树与会话身份。调用前后核实工作树、任务代次、真实客户端会话和当前绑定。同一个会话重新绑定同名任务也要丢弃旧结果。已完成但未归档的叶任务保留原绑定时允许查看状态，禁止发起新预览。页面只持有临时选项和可展示的事实，查看权限不能转为执行授权。验证见 `native/internal/webstudio/goal_integration_test.go`、`native/internal/webstudio/goal_test.go` 和 `desktop/src/workflow/studio/TaskGoal.spec.tsx`。
+
+来源为 12-28-studio-goal-status（2026-12-28）。
