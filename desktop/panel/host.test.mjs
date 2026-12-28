@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import {
+  copyFileSync,
   readFileSync,
   writeFileSync,
   mkdirSync,
@@ -177,7 +179,7 @@ const setup = async (run, { real = false } = {}) => {
     }
   }
   try {
-    await run({ tmp, cwd, home, repo, dir, send, granted, unsafe, git, disconnect })
+    await run({ tmp, cwd, home, repo, dir, send, granted, unsafe, git, disconnect, executable })
   } finally {
     if (processHandle.stdin.writable) processHandle.stdin.end()
     await exited
@@ -316,6 +318,128 @@ test('installer diagnostics are bounded and do not reveal registry credentials o
   assert.doesNotMatch(message, /private|secret|other|more|part|\.invalid|0123456789abcdef|\x1b/i)
   assert.ok(message.length <= 1600)
 })
+
+// Exercise both real installers when their offline archives are available.
+// The CLI stub handles only shared Skills. A previous CLI is never needed
+// once the old adapter has written its own manifest and files.
+const previousKit = {
+  version: '0.18.1-local.16',
+  packages: {
+    'specrune-pi':
+      'sha512-pEIWQH5PHjmhiGb6st5FSDROFfE+S4xVKa+huCuH6b037/mDI2yREJhpVUvzPrPzCJH5xXeUBoOfqfpkgQ+iUQ==',
+    'specrune-opencode':
+      'sha512-x+iAGMOmPKfFyy72EQrAqKJ00LXpLPbICMlDqcVsPimRH1QKAMOsutdLvfLusDM3GISDBOvjsGA/AJtzJ7uPVw==',
+  },
+}
+const { receipts } = JSON.parse(
+  readFileSync(new URL('../../native/internal/hostkit/packages.json', import.meta.url), 'utf8'),
+)
+const archives = fileURLToPath(new URL('../../native/.nsgo/hosts/', import.meta.url))
+for (const host of ['pi', 'opencode']) {
+  for (const scope of ['global', 'project']) {
+    const name = 'specrune-' + host
+    const archive = ({ version }) => join(archives, version, name + '-' + version + '.tgz')
+    const skip = !existsSync(archive(previousKit)) || !existsSync(archive(receipts))
+    test(
+      `${host} ${scope} validates local.16 before upgrade or removal`,
+      { skip, timeout: 20000 },
+      () =>
+        setup(async ({ repo, dir, home, send, executable }) => {
+          const published = { version: '0.18.0', cli: join(home, 'published-cli') }
+          function tools(lock, cli) {
+            const input = readFileSync(archive(lock))
+            const digest = 'sha512-' + createHash('sha512').update(input).digest('base64')
+            assert.equal(digest, lock.packages[name])
+            const cwd = dir(lock.version)
+            execFileSync('tar', ['-xzf', '-'], { input, cwd })
+            const packages = { [host]: join(cwd, 'package') }
+            return { source: 'local', version: lock.version, cli, published, packages }
+          }
+          const previous = tools(
+            previousKit,
+            join(home, process.platform === 'win32' ? 'private-cli.cmd' : 'private-cli'),
+          )
+          copyFileSync(executable, previous.cli)
+          const current = tools(receipts, executable)
+          current.previousReceipt = { version: previous.version, cli: previous.cli }
+          const project = scope === 'project'
+          const query = project ? { host, dir: repo, pscope: 1 } : { host }
+          writeFileSync(join(dir('repo/.specrune'), 'workflow.md'), 'workflow')
+          const root = project
+            ? join(repo, '.' + host)
+            : join(home, host === 'pi' ? '.pi/agent' : '.config/opencode')
+          const path = project
+            ? join(repo, '.specrune/.state/plugins', host + '.json')
+            : join(root, 'specrune-install.json')
+          const goal = join(root, 'skills/specrune-goal/SKILL.md')
+          const status = async () =>
+            (await send('GET hosts', query, { kit: current })).result.hosts[0]
+          const change = async (kit, verb, options = {}, ok = true) => {
+            const args = {
+              ...query,
+              verb,
+              skills: verb === 'install' ? 'global' : 'none',
+              ...options,
+            }
+            const { result } = await send('POST host', args, { kit })
+            assert.doesNotMatch(JSON.stringify(result), /private-cli/)
+            assert.equal(result.ok, ok, result.err || result.error)
+            return result.status
+          }
+          await change(previous, 'install')
+          const row = await status()
+          assert.equal(row.installedVersion, previous.version, row.error)
+          assert.equal(row.receiptInstalled, false)
+          assert.equal(row.previousReceiptInstalled, true)
+          await change({ ...current, previousReceipt: undefined }, 'install', { dry: 1 }, false)
+          await change(current, 'uninstall', { dry: 1 })
+          const removed = await change(current, 'uninstall')
+          assert.equal(removed.previousReceiptInstalled, undefined)
+          assert.ok(!existsSync(path) && !existsSync(goal))
+          await change(previous, 'install')
+          rmSync(previous.cli)
+          const original = readFileSync(path, 'utf8')
+          const contents = readFileSync(goal, 'utf8')
+          const state = JSON.parse(original)
+          const entry = join(root, state.files[0].path)
+          const source = readFileSync(entry, 'utf8')
+          assert.equal(source.includes(JSON.stringify(previous.cli)), !project)
+          await change(current, 'install', { dry: 1 })
+          assert.equal(readFileSync(path, 'utf8'), original)
+          writeFileSync(goal, 'user changes')
+          assert.equal((await status()).previousReceiptInstalled, false)
+          await change(current, 'install', {}, false)
+          assert.equal(readFileSync(goal, 'utf8'), 'user changes')
+          const edited = structuredClone(state)
+          edited.files.find((file) => file.path.endsWith('/SKILL.md')).sha256 = createHash('sha256')
+            .update('user changes')
+            .digest('hex')
+          for (const invalid of [
+            edited,
+            { ...state, cliPath: current.cli },
+            { ...state, version: '0.18.1-local.17' },
+          ]) {
+            writeFileSync(path, JSON.stringify(invalid))
+            assert.ok((await status()).error)
+            await change(current, 'install', { dry: 1 }, false)
+            await change(current, 'uninstall', { force: 1 }, false)
+            assert.equal(readFileSync(entry, 'utf8'), source)
+            assert.equal(readFileSync(goal, 'utf8'), 'user changes')
+          }
+          writeFileSync(path, original)
+          writeFileSync(goal, contents)
+          const upgraded = await change(current, 'install')
+          assert.equal(upgraded.installedVersion, current.version)
+          assert.equal(upgraded.receiptInstalled, true)
+          assert.equal(upgraded.previousReceiptInstalled, undefined)
+          assert.equal(JSON.parse(readFileSync(path)).cliPath, current.cli)
+          assert.equal(readFileSync(entry, 'utf8').includes(JSON.stringify(current.cli)), !project)
+          assert.notEqual(readFileSync(goal, 'utf8'), contents)
+          await change(current, 'uninstall')
+        }),
+    )
+  }
+}
 
 test(
   'one local adapter can time out and retry without delaying another host',

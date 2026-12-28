@@ -261,7 +261,7 @@ it.each(['opencode', 'pi'] as const)(
   async (host) => {
     const kit = {
       host,
-      localVersion: '0.18.1-local.16',
+      localVersion: '0.18.1-local.18',
       onlineVersion: '0.18.0',
       receiptKit: true,
       manageable: true,
@@ -298,6 +298,23 @@ it.each(['opencode', 'pi'] as const)(
     expect(removal(global)).toContain('specrune-goal 技能随宿主卸载')
     expect(removal(global)).toContain('保留现有共享 Skills')
     expect(removal(old)).not.toContain('specrune-goal')
+    const prior = {
+      ...global,
+      installedVersion: '0.18.1-local.16',
+      receiptInstalled: false,
+      previousReceiptInstalled: true,
+    }
+    expect(removal(prior)).toContain('specrune-goal 技能随宿主卸载')
+    const edited = { ...prior, previousReceiptInstalled: false }
+    expect(removal(edited)).toContain('specrune-goal 技能随宿主卸载')
+    expect(render([edited])).toContain('上一版安装文件有变化')
+    expect(render([edited])).not.toContain('已核实上一版安装文件')
+    for (const html of [render([prior]), render([project, prior], 'project')]) {
+      expect(html).toContain('已核实上一版安装文件')
+      expect(html).toContain('任务绑定与回执共用内置 CLI')
+      expect(html).toContain(kit.localVersion)
+      expect(html).not.toMatch(/跟随中|已加载|已信任|已装回执组件匹配/)
+    }
     expect(render([project, old], 'project')).toContain('已装旧版 · 仅静态查看')
     expect(render([{ ...global, receiptInstalled: false }])).toContain('已装回执组件未核实')
     const blocked = render([global])

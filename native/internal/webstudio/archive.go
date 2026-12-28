@@ -75,6 +75,9 @@ func (w *Window) confirmArchive(raw json.RawMessage, respond answer) {
 	cx, ctx := w.cx, w.cx.Context()
 	go func() {
 		task, _, err := ws.readCurrentTask(id, input.Generation, false)
+		if err == nil {
+			_, err = ws.taskProgram(ctx)
+		}
 		cx.Post(func() {
 			if err != nil {
 				respond(nil, err)

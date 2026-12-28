@@ -33,6 +33,7 @@ type continuation struct {
 }
 
 type executionPlan struct {
+	program taskProgram
 	managed *managementRequest
 	planInput
 	canvas                     *launch
@@ -273,6 +274,9 @@ func (p *executionPlan) build(ws *workspace, dir string, svc service, clients ma
 	for i, s := range p.Stages {
 		client := clients[s.Host]
 		t := runner.Turn{Workspace: ws.path, Engine: s.Host, Model: client.Model, Provider: client.Provider, Executable: client.Path, Prompt: s.Prompt, Resume: p.session}
+		if p.program.bundled && p.Task != "" && (s.Host == "pi" || s.Host == "opencode") {
+			t.SpecRuneCLI = p.program.exe
+		}
 		if p.resumeProof != nil {
 			t.SessionFile = p.resumeProof.File
 		}

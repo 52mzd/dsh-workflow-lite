@@ -41,6 +41,7 @@ type Window struct {
 	view            core.Ref
 	actions         *web.Actions
 	host            service
+	tools           *studioTools
 	receipts        receiptObserver
 	ws              *workspace
 	engine          string
@@ -145,7 +146,8 @@ func (w *Window) mount(cx *core.Scope, p paths) (core.WebView, error) {
 	}
 	w.host, w.data, w.cx, w.actions = h, p.data, cx, web.NewActions(cx)
 	w.panel = panel.New(p.node, filepath.Join(filepath.Dir(p.ui), "panel", "host.mjs"), p.data)
-	w.receipts = localReceipts(p)
+	w.tools = newStudioTools(p)
+	w.receipts = w.tools.receiptReader()
 	w.ws = &workspace{}
 	if path := w.lastProject(); path != "" {
 		if ws, err := openWorkspace(path); err == nil && ws.path == path {

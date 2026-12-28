@@ -27,6 +27,8 @@ type rpcRequest struct {
 }
 
 type workspace struct {
+	tools    *studioTools
+	program  *taskProgram // guarded by mu, scoped to this workspace selection
 	path     string
 	identity os.FileInfo
 	feed     taskFeed

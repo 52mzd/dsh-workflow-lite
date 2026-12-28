@@ -251,6 +251,7 @@ function prepare(scope, { argv, cwd }) {
         plan.cli = installerTools(scope.kit, host).cli
         if (host !== 'codex') {
           plan.published = scope.kit.published
+          plan.previousReceipt = scope.kit.previousReceipt
           env.SPECRUNE_AUTO_UPDATE = '0'
         }
         plan.root =
@@ -523,6 +524,10 @@ async function inspectHost(scope, host, pkg, dir = '') {
       ...(row.receiptKit !== undefined && {
         receiptInstalled: row.receiptKit && status.receiptInstalled === true,
       }),
+      ...(row.receiptKit &&
+        typeof status.previousReceiptInstalled === 'boolean' && {
+          previousReceiptInstalled: status.previousReceiptInstalled,
+        }),
       ...(status.installed &&
         isHostVersion(status.version) && { installedVersion: status.version }),
       ...(host === 'codex' &&

@@ -95,7 +95,10 @@ func subprocessTurn(ctx context.Context, t Turn, h Hooks, args []string) (err er
 		return err
 	}
 	cmd.Dir = t.Workspace
-	cmd.Env = interactiveEnv(cmd, t.Executable)
+	cmd.Env, err = interactiveEnv(cmd, t)
+	if err != nil {
+		return err
+	}
 	prepare(cmd)
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -155,19 +158,38 @@ func (r *turnRPC) finish(err error) error {
 	return err
 }
 
-func interactiveEnv(cmd *exec.Cmd, exe string) []string {
+func interactiveEnv(cmd *exec.Cmd, turn Turn) ([]string, error) {
+	pinned := turn.SpecRuneCLI != "" && (turn.Engine == "pi" || turn.Engine == "opencode")
 	// Never let an inherited shell context direct work to an unrelated task.
 	var env []string
 	for _, entry := range cmd.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(key) {
+		case "SPECRUNE_BIN", "SPECRUNE_REPO", "SPECRUNE_AUTO_UPDATE":
+			if pinned {
+				continue
+			}
 		case "PATH", "DSH_SESSION_ID", "CODEX_THREAD_ID", "SPECRUNE_CONTEXT_ID",
 			"PI_SESSION_ID", "PI_SESSION_FILE", "OPENCODE_SESSION_ID":
 			continue
 		}
 		env = append(env, entry)
 	}
-	return append(env, "PATH="+ClientSearchPath(exe, cmd.Dir))
+	if !pinned {
+		return append(env, "PATH="+ClientSearchPath(turn.Executable, cmd.Dir)), nil
+	}
+	// Task instructions invoke bare specrune. Keep the client and its
+	// interpreters behind the verified CLI, using ClientSearchPath's filters.
+	search := newClientSearch(cmd.Dir)
+	search.paths = append([]string{filepath.Dir(turn.Executable)}, search.paths...)
+	dirs := search.dirs(turn.SpecRuneCLI)
+	dir := filepath.Dir(turn.SpecRuneCLI)
+	cli, err := exec.LookPath(filepath.Join(dir, "specrune"))
+	if len(dirs) == 0 || dirs[0] != dir || err != nil || cli != turn.SpecRuneCLI {
+		return nil, errors.New("无法在客户端中使用内置 SpecRune CLI，请检查应用资源和宿主缓存。")
+	}
+	env = append(env, "SPECRUNE_BIN="+turn.SpecRuneCLI, "SPECRUNE_AUTO_UPDATE=0")
+	return append(env, "PATH="+strings.Join(dirs, string(os.PathListSeparator))), nil
 }
 
 var clientSessionID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$")

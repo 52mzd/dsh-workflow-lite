@@ -102,3 +102,7 @@ DSH 解析组合包时可能先找到全局同名包。即使配置里的链接�
 Pi 和 OpenCode 的回执版尚未发布。构建时仅从指定的离线归档或版本缓存选择。安装器与工作流读取器核验同一套插件及平台 CLI，单独保留旧版安装资源。缺件、损坏或确认期间版本变化时停止，不能换用在线包或降级。升级前核实原安装来源。全局插件可注入稳定 CLI 路径，项目模板只能在本机安装记录中引用它。插件仍优先解析客户端的环境变量和 PATH，安装清单及模板匹配都不能证明实际加载、信任或活动。验证见 `native/internal/hostkit/receipts_test.go` 和 `native/internal/panel/hosts_integration_test.go`。
 
 来源为 app-follow-integration（2026-12-27）。补充 req:backend/desktop-sessions#receipt-source。
+
+旧 CLI 能成功输出阶段指南，却可能漏记步骤。工作台带有增强包时，任务绑定、关联操作和回执读取要使用同一套已校验的程序。关联任务的 Pi、OpenCode 子进程中，插件和直接输入的命令都要找到该程序。单独启动的客户端保留用户设置。只有未携带增强包的构建可沿用外部 CLI。确认期间程序更换或校验失败时停止操作。验证见 `native/internal/webstudio/task_program_test.go` 与 `native/internal/runner/interactive_env_test.go`。
+
+来源为 12-28-studio-cli-binding（2026-12-28）。

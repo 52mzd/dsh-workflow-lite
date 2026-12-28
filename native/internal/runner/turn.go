@@ -9,6 +9,9 @@ type Turn struct {
 	// Resolved by the host from verified local Pi metadata. Passing a
 	// prefix to --session could otherwise match an unrelated session.
 	SessionFile string
+	// For task-linked receipt hosts only. Never copied into the user's
+	// settings, execution history or the parent process environment.
+	SpecRuneCLI string `json:"-"`
 }
 
 // Protocol adapters call hooks serially. A request context ends when the

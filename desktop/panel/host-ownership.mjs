@@ -40,6 +40,24 @@ function legacyHashes(targets, core) {
   return new Map()
 }
 
+// The local.16 and local.18 installers ship identical host templates except
+// for this private skill. Re-render the global entry with the original CLI
+// path, without importing an old adapter or executing the recorded binary.
+const goalSkill = 'skills/specrune-goal/SKILL.md'
+const local16GoalHash = {
+  pi: 'dd49e93a88b8b87c34ea052e81be28dc53cc089099930c42bff6ec35a177e72a',
+  opencode: 'bf6692ea86907ebb70ca2c5d7668c46a6a7470119001afc839c53f1430778c4e',
+}
+
+function previousReceipt(adapter, state, request) {
+  return (
+    request.published &&
+    adapter.version === '0.18.1-local.18' &&
+    state?.version === '0.18.1-local.16' &&
+    request.previousReceipt?.version === state.version
+  )
+}
+
 // The core accepts byte-identical files even without a manifest, both for
 // adoption and for removal. Require independent evidence before either path.
 function checkFiles(targets, state, { adapter, plugin, core }, verb, request) {
@@ -47,25 +65,35 @@ function checkFiles(targets, state, { adapter, plugin, core }, verb, request) {
   const manifest = basename(targets.statePath)
   const invalid = () => Error(`宿主安装清单无效，请核对 ${manifest} 后重新检测。`)
   const client = adapter.name === 'pi' || adapter.name === 'opencode'
-  const previous = client && request.published && state?.version === request.published.version
-  const expectedCLI = previous ? request.published.cli : request.cli
+  const published = client && request.published && state?.version === request.published.version
+  const previous = client && previousReceipt(adapter, state, request)
+  const expectedCLI = published
+    ? request.published.cli
+    : previous
+      ? request.previousReceipt.cli
+      : request.cli
   if (
     client &&
     state &&
-    ((!previous && state.version !== adapter.version) ||
+    ((!published && !previous && state.version !== adapter.version) ||
       state.cli !== 'global' ||
+      typeof expectedCLI !== 'string' ||
+      !isAbsolute(expectedCLI) ||
       state.cliPath !== expectedCLI)
   )
     throw Error('已安装的版本或 CLI 来自其他来源，请先核对原安装，不能覆盖或降级。')
-  const files = client ? adapter.templateFiles(request.cli, { targets }) : adapter.templateFiles('')
+  const files = client ? adapter.templateFiles(expectedCLI, { targets }) : adapter.templateFiles('')
   const templates = new Set(files.map((file) => file.rel))
   const expected = new Map()
   if (client) {
     for (const { rel, content } of files) {
       // The published Pi installer adds specrune- to prompt names at
       // install time. Both releases register the same paths except Goal.
-      if (previous && rel === 'skills/specrune-goal/SKILL.md') continue
-      expected.set(rel, previous ? null : core.contentHash(content))
+      if (published && rel === goalSkill) continue
+      expected.set(
+        rel,
+        previous && rel === goalSkill ? local16GoalHash[adapter.name] : core.contentHash(content),
+      )
     }
   }
   const registered = new Map()
@@ -82,7 +110,7 @@ function checkFiles(targets, state, { adapter, plugin, core }, verb, request) {
         typeof file.path !== 'string' ||
         registered.has(file.path) ||
         (client
-          ? !expected.has(file.path) || (!previous && file.sha256 !== expected.get(file.path))
+          ? !expected.has(file.path) || (!published && file.sha256 !== expected.get(file.path))
           : !templates.has(file.path) && file.path !== plugin.bundledRel?.()) ||
         typeof file.sha256 !== 'string' ||
         !/^[a-f0-9]{64}$/.test(file.sha256)
@@ -245,11 +273,11 @@ export function guardHostOwnership(adapter, kit, verb, request) {
       // A valid manifest remains removable even if every file went missing.
       result.installed = Boolean(state)
       if (state && !completeFiles) result.incomplete = true
-      if (request.published)
-        result.receiptInstalled =
-          state?.version === adapter.version &&
-          completeFiles &&
-          result.files.every((file) => file.state === 'ok')
+      if (request.published) {
+        const intact = completeFiles && result.files.every((file) => file.state === 'ok')
+        result.receiptInstalled = state?.version === adapter.version && intact
+        if (previousReceipt(adapter, state, request)) result.previousReceiptInstalled = intact
+      }
       if (codex) result.hooks.hook = completeHook
       return result
     },

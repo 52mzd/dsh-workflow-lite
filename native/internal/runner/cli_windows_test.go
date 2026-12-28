@@ -61,7 +61,10 @@ func TestWindowsNpmLauncherWithMinimalPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd.Dir = workspace
-		cmd.Env = interactiveEnv(cmd, exe)
+		cmd.Env, err = interactiveEnv(cmd, Turn{Executable: exe})
+		if err != nil {
+			t.Fatal(err)
+		}
 		prepare(cmd)
 		if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != want {
 			t.Fatal(string(out), err)

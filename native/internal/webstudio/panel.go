@@ -112,6 +112,7 @@ func (w *Window) panelProject(path string) (*workspace, error) {
 	}
 	if slices.Contains(w.recentProjects(), path) {
 		if ws, err := openWorkspace(path); err == nil && ws.path == path {
+			ws.tools = w.tools
 			return ws, nil
 		}
 	}

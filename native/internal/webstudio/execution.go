@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/hostkit"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/web"
 	"github.com/nsgo-dev/nsgo/core"
@@ -161,6 +162,9 @@ func (w *Window) startPlan(p executionPlan, respond answer) {
 	ctx, override := cx.Context(), w.sdkOverride()
 	go func() {
 		err := p.resolve(ws, dir)
+		if err == nil && p.Task != "" {
+			p.program, err = ws.taskProgram(ctx)
+		}
 		var clients map[string]clientInfo
 		var alert core.AlertConfig
 		if err == nil {
@@ -259,6 +263,14 @@ func planClients(ctx context.Context, p *executionPlan, available map[string]cli
 	}
 	if p.Task != "" {
 		summary += "\n关联任务 · " + p.task.Title
+		if p.program.bundled {
+			summary += "\n任务操作使用内置 SpecRune CLI " + hostkit.ReceiptVersion() + "。"
+			if clients["pi"].Path != "" || clients["opencode"].Path != "" {
+				summary += "本次启动的 Pi 或 OpenCode 也将使用此 CLI。"
+			}
+		} else {
+			summary += "\n任务操作使用全局 SpecRune CLI。没有内置回执组件时，Pi 和 OpenCode 只显示静态任务图。"
+		}
 	}
 	if _, ok := clients["opencode"]; ok {
 		summary += "\nOpenCode 沿用原客户端的权限设置，已授权的工具可直接运行。"
@@ -286,7 +298,13 @@ func (w *Window) confirmPlan(ws *workspace, p *executionPlan, dir string, client
 			return
 		}
 		go func() {
-			err := p.load(ctx, ws, svc)
+			var err error
+			if p.Task != "" {
+				_, err = ws.taskProgram(ctx)
+			}
+			if err == nil {
+				err = p.load(ctx, ws, svc)
+			}
 			cx.Post(func() {
 				if err != nil {
 					lock.Close()

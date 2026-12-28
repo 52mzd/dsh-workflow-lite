@@ -71,7 +71,10 @@ export function ChangeSummary({ change }: Pick<Plan, 'change'>) {
   const globalCodex = codex && !host.dir
   const removal = isRemoval(change)
   const removeHostGoal =
-    removal && host?.receiptKit && host.localVersion && host.installedVersion === host.localVersion
+    removal &&
+    host?.receiptKit &&
+    (host.previousReceiptInstalled !== undefined ||
+      (host.localVersion && host.installedVersion === host.localVersion))
   const legacy = globalCodex && host.hookPlugin === 'legacy'
   const plugin = globalCodex && !(removal && legacy)
   const goal = codex && host.goal

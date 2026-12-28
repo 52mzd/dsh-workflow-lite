@@ -17,7 +17,7 @@ const hosts = Object.keys(titles) as Host[]
 
 export interface HostRow extends Pick<
   HostStatus,
-  'onlineVersion' | 'receiptKit' | 'receiptInstalled'
+  'onlineVersion' | 'receiptKit' | 'receiptInstalled' | 'previousReceiptInstalled'
 > {
   host: Host
   dir: string
@@ -184,6 +184,7 @@ export function hostRows(scope: Scope, root: string, snapshot?: HostStatus[]): H
           onlineVersion: other.onlineVersion,
           receiptKit: status.receiptKit,
           receiptInstalled: other.receiptInstalled,
+          previousReceiptInstalled: other.previousReceiptInstalled,
           installedVersion: other.installedVersion,
           pluginVersion: other.pluginVersion,
           goal: other.goal,
@@ -213,6 +214,7 @@ export function hostRows(scope: Scope, root: string, snapshot?: HostStatus[]): H
       onlineVersion: status.onlineVersion,
       receiptKit: status.receiptKit,
       receiptInstalled: status.receiptInstalled,
+      previousReceiptInstalled: status.previousReceiptInstalled,
       installedVersion: status.installedVersion,
       pluginVersion: status.pluginVersion,
       goal: status.goal,

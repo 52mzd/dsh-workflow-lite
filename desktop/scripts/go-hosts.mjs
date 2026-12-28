@@ -36,6 +36,14 @@ export function hostArchives(target) {
   return names
 }
 
+function receiptNames(target) {
+  const names = ['specrune-pi', 'specrune-opencode', cliName(target)]
+  // The shared Goal drivers ship separately from the published installers
+  // and the two DSH bridge packages. Windows keeps its manual workflow.
+  if (!target.startsWith('windows_')) names.push('specrune', 'specrune-codex', 'specrune-dsh-host')
+  return names
+}
+
 // This release is local only. The absence of an optional cache selects the
 // published release. An explicit source or a partial cache must never do so.
 export function receiptArchives(target, source = process.env.WL_SPECRUNE_RECEIPT_PACKAGES) {
@@ -44,7 +52,7 @@ export function receiptArchives(target, source = process.env.WL_SPECRUNE_RECEIPT
   if (!info && source === undefined) return
   if (!info || !info.isDirectory()) throw Error('找不到指定的 SpecRune 回执包目录')
   const archives = new Map()
-  for (const name of ['specrune-pi', 'specrune-opencode', cliName(target)]) {
+  for (const name of receiptNames(target)) {
     const file = join(dir, name + '-' + receipts.version + '.tgz')
     const stat = lstatSync(file, { throwIfNoEntry: false })
     if (!stat?.isFile() || stat.size > 8 << 20) throw Error('缺少有效的离线回执包 ' + name)

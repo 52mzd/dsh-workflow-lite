@@ -14,15 +14,24 @@ import (
 
 type receiptObserver = receipts.Observer
 
-// Resolve lazily. Projects without receipt activity require neither an
-// installer nor a working CLI, and the user's PATH is never a fallback.
+// A window shares one verified kit across task commands and observation.
+// Neither an installer nor a CLI is needed just to open a project.
+type studioTools struct {
+	kit  *hostkit.Store
+	node string
+}
+
+func newStudioTools(p paths) *studioTools {
+	return &studioTools{kit: hostkit.New(filepath.Join(filepath.Dir(p.ui), "panel"), p.data), node: p.node}
+}
+
 func localReceipts(p paths) *receipts.Reader {
-	kit := hostkit.New(filepath.Join(filepath.Dir(p.ui), "panel"), p.data)
+	return newStudioTools(p).receiptReader()
+}
+
+func (t *studioTools) receiptReader() *receipts.Reader {
 	return receipts.New(func(ctx context.Context) (string, error) {
-		if !filepath.IsAbs(p.ui) || !filepath.IsAbs(p.data) {
-			return "", receipts.ErrUnavailable
-		}
-		cli, err := kit.ReceiptCLI(ctx)
+		cli, err := t.kit.ReceiptCLI(ctx)
 		if err != nil || !filepath.IsAbs(cli) {
 			return "", receipts.ErrUnavailable
 		}
@@ -33,6 +42,7 @@ func localReceipts(p paths) *receipts.Reader {
 // Only the selected workspace observes receipts. Opening a folder to check
 // its identity, install clients or launch a managed job grants no access.
 func (w *Window) useWorkspace(next *workspace) {
+	next.tools = w.tools
 	var observer receiptObserver
 	if w.ws != nil && w.ws.stop != nil {
 		w.ws.stop()

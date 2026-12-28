@@ -20,17 +20,23 @@ make run
 
 ### 为 Pi 与 OpenCode 准备回执包
 
-自动跟随使用 SpecRune 提交 `14f3c975` 的本地版 `0.18.1-local.16`，尚未发布。完整提交号和八个归档的 SHA-512 在[资源锁](internal/hostkit/packages.json)的 `receipts` 中。普通构建不会尝试联网获取这组包。构建前可选择以下一种来源。
+工作台可选用 SpecRune 提交 `f495d2f2` 的本地版 `0.18.1-local.18`。完整提交号和 11 个归档的 SHA-512 在[资源锁](internal/hostkit/packages.json)的 `receipts` 中。此版尚未发布，构建不会联网获取它。
 
-1. 已有核验过的离线包时，指定 `WL_SPECRUNE_RECEIPT_PACKAGES` 为它们所在的目录。每个目标需要原名的 `specrune-pi-0.18.1-local.16.tgz`、`specrune-opencode-0.18.1-local.16.tgz` 和对应平台的归档，例如 `specrune-darwin-arm64-0.18.1-local.16.tgz`。跨平台打包还需要构建机目标的归档。
-2. 未指定变量时，构建脚本查找 `native/.nsgo/hosts/0.18.1-local.16/`。可以在 macOS 上从 Workflow Lite 仓库根目录运行下列命令准备该目录。本地 SpecRune 仓库需已有指定提交，Go 1.27.3 工具链及模块依赖需预先安装或缓存。准备脚本指定 `GOTOOLCHAIN=go1.27.3` 和 `GOPROXY=off`，缺少工具链时无法离线编译。核对过的打包工具为 Node.js 24.24.0 和 npm 11.20.0。脚本串行交叉编译六个平台，调用上游打包脚本生成归档，全部通过校验才移入缓存。要保留已有缓存，可把新的输出目录作为第二个参数，再按第一种方式使用。
+1. 已有离线包时，将 `WL_SPECRUNE_RECEIPT_PACKAGES` 指向原名归档所在的目录。每个目标需有 Pi、OpenCode 和对应平台的包，如 `specrune-darwin-arm64-0.18.1-local.18.tgz`。macOS 和 Linux 还需同版的 `specrune`、`specrune-codex`、`specrune-dsh-host`。跨平台打包需同时准备构建机和目标平台的归档。共享 Goal 资源与已发布的宿主安装器分开保存。
+2. 未指定变量时，构建脚本查找 `native/.nsgo/hosts/0.18.1-local.18/`。可在 macOS 从仓库根目录运行以下命令。本地 SpecRune 仓库需有上述提交和父提交 `f3a68a43`。脚本在临时克隆中还原发行时的版本信息，使用 Go 1.27.3 编译六个平台 CLI，Go 1.27.1 构建 Codex Goal 资源。工具链和依赖应已缓存，脚本设置 `GOPROXY=off`。实测 Node.js 24.22.0、npm 11.19.1。用第二个参数指定不存在的新目录可保留旧缓存。
 
 ```sh
 node desktop/scripts/go-hosts-prepare.mjs /path/to/SpecRune
 (cd desktop && npm run build:go-studio)
 ```
 
-显式目录优先。目录缺件、摘要不符或指定目录不可用时构建失败。未指定目录且没有本地版缓存时，仍可构建原版 `0.18.0`，Pi 和 OpenCode 只保留静态任务图和原有手动接力。打包后请检查 `panel/hostkit/receipt-version` 和 `panel/hostkit/receipts/`。应用会再次验证归档和解包后的文件。其他宿主仍用原有包。明确选择在线安装 Pi 或 OpenCode 取得的是已发布的 `0.18.0`，不支持回执，也不能覆盖新版安装。
+显式目录优先。目录缺件、摘要不符或指定目录不可用时构建失败。未指定目录且没有本地版缓存时，仍可构建原版 `0.18.0`，Pi 和 OpenCode 只保留静态任务图和原有手动接力。打包后请检查 `panel/hostkit/receipt-version` 和 `panel/hostkit/receipts/`。应用会再次验证归档和解包后的文件。Codex 原生集成和两套 DSH 桥仍用原有安装包。明确选择在线安装 Pi 或 OpenCode 取得的是已发布的 `0.18.0`，不支持回执，也不能覆盖新版安装。
+
+在 `native/` 中运行以下命令可验证工作台从写入任务绑定到接收活动回执的路径。测试仅使用临时用户目录和合成的活动事件。
+
+```sh
+WL_TEST_ENHANCED_PANEL="$PWD/.studio/panel" go test -count=1 -run TestPackagedTaskBindingAndFollow ./internal/webstudio
+```
 
 ## 交付桌面程序
 

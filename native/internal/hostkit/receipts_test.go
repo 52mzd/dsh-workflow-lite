@@ -3,6 +3,8 @@ package hostkit
 import (
 	"archive/tar"
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -51,15 +53,22 @@ func TestReceiptKitSelection(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(adapter))}, nil
 	})
 	old, err := s.Prepare(ctx, "local", "pi")
-	if err != nil || old.CLI != CLIPath(data) || old.Version != Version() || old.Published != nil {
+	if err != nil || old.CLI != CLIPath(data) || old.Version != Version() || old.Published != nil || old.PreviousReceipt != nil {
 		t.Fatalf("published-only bundle: %v %v", old, err)
+	}
+	if task, err := s.TaskCLI(ctx); err != nil || task != "" {
+		t.Fatal("published-only bundle should keep external task CLI", task, err)
 	}
 	if _, err := s.ReceiptCLI(ctx); err == nil {
 		t.Fatal("used published CLI for workflow.read")
 	}
-	write(filepath.Join(s.bundle, "receipt-version"), []byte(ReceiptVersion()))
-	reject := func() {
+	marker := filepath.Join(s.bundle, "receipt-version")
+	write(marker, []byte(ReceiptVersion()))
+	reject := func(reason string) {
 		t.Helper()
+		if task, err := s.TaskCLI(ctx); task != "" || err == nil || !strings.Contains(err.Error(), reason) || strings.Contains(err.Error(), s.bundle) {
+			t.Fatalf("expected safe %q diagnostic, got %q %v", reason, task, err)
+		}
 		if _, err := s.Prepare(ctx, "local", "pi"); err == nil {
 			t.Fatal("invalid receipt bundle fell back to published adapter")
 		}
@@ -67,15 +76,64 @@ func TestReceiptKitSelection(t *testing.T) {
 			t.Fatal("invalid receipt bundle yielded a reader")
 		}
 	}
-	reject()
-	for name, entry := range map[string]string{"specrune-pi": "src/extension.ts", "specrune-opencode": "src/plugin.ts", cli: bin} {
+	reject("缺失")
+	entries := map[string]string{"specrune-pi": "src/extension.ts", "specrune-opencode": "src/plugin.ts", cli: bin}
+	if runtime.GOOS != "windows" {
+		entries["specrune"] = "lib/goal-runner.mjs"
+		entries["specrune-codex"] = "bin/specrune-codex-goal.mjs"
+		entries["specrune-dsh-host"] = "bin/specrune-dsh-goal.mjs"
+	}
+	for name, entry := range entries {
 		payload := fixture(t, entry, tar.TypeReg)
 		release.Receipts.Packages[name] = integrity(payload)
 		write(filepath.Join(s.receipts.bundle, name+".tgz"), payload)
 	}
+	write(marker, []byte("0.18.1-local.16"))
+	reject("版本不匹配")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	reject("缺失")
+	write(marker, []byte(ReceiptVersion()))
+	pin := release.Receipts.Packages[cli]
+	delete(release.Receipts.Packages, cli)
+	reject("不支持当前平台")
+	release.Receipts.Packages[cli] = pin
+	for name, entry := range entries {
+		file := filepath.Join(s.receipts.bundle, name+".tgz")
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		reject("缺失")
+		write(file, []byte("wrong release or platform"))
+		reject("校验失败")
+		write(file, fixture(t, entry, tar.TypeReg))
+	}
+	if _, err := os.Stat(s.receipts.cache); !os.IsNotExist(err) {
+		t.Fatal("prepared an incomplete release", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.TaskCLI(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatal("selected task CLI after cancellation", err)
+	}
+	task, err := s.TaskCLI(ctx)
+	if err != nil || task != cliPath(filepath.Join(s.receipts.cache, cli)) {
+		t.Fatal("wrong task CLI", task, err)
+	}
+	if cached, err := os.ReadDir(s.receipts.cache); err != nil || len(cached) != 1 || cached[0].Name() != cli {
+		t.Fatal("task CLI selection installed unrelated tools", cached, err)
+	}
 	kit, err := s.Prepare(ctx, "local", StandaloneHosts()...)
-	if err != nil || kit.Version != ReceiptVersion() || kit.CLI == old.CLI || kit.Published == nil || kit.Published.CLI != old.CLI || kit.Published.Version != old.Version {
+	if err != nil || kit.Version != ReceiptVersion() || kit.CLI == old.CLI || kit.CLI != task || kit.Published == nil || kit.Published.CLI != old.CLI || kit.Published.Version != old.Version {
 		t.Fatalf("combined bundle: %v %v", kit, err)
+	}
+	prev := filepath.Join(data, "hosts", "0.18.1-local.16-"+target(), cli)
+	if kit.PreviousReceipt == nil || kit.PreviousReceipt.Version != "0.18.1-local.16" || kit.PreviousReceipt.CLI != cliPath(prev) {
+		t.Fatalf("wrong previous installation identity: %v", kit.PreviousReceipt)
+	}
+	if _, err := os.Stat(prev); !os.IsNotExist(err) {
+		t.Fatal("materialized a previous release", err)
 	}
 	for _, host := range StandaloneHosts() {
 		dir := s.receipts.cache
@@ -94,15 +152,15 @@ func TestReceiptKitSelection(t *testing.T) {
 	}
 	file := filepath.Join(s.receipts.bundle, "specrune-opencode.tgz")
 	write(file, []byte("broken"))
-	reject()
+	reject("校验失败")
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	reject()
-	if codex, err := s.Prepare(ctx, "local", "codex"); err != nil || codex.CLI != old.CLI || requests != 0 {
+	reject("缺失")
+	if codex, err := s.Prepare(ctx, "local", "codex"); err != nil || codex.CLI != old.CLI || codex.PreviousReceipt != nil || requests != 0 {
 		t.Fatal("unrelated kit affected or implicit download", err)
 	}
-	if online, err := s.Prepare(ctx, "online", "pi"); err != nil || online.CLI != old.CLI || requests != 1 {
+	if online, err := s.Prepare(ctx, "online", "pi"); err != nil || online.CLI != old.CLI || online.PreviousReceipt != nil || requests != 1 {
 		t.Fatal("explicit online must use the published version only", err)
 	}
 	write(file, fixture(t, "src/plugin.ts", tar.TypeReg))
@@ -116,6 +174,7 @@ func TestReceiptKitSelection(t *testing.T) {
 		t.Fatal("unsafe cache diagnostic", err)
 	}
 	write(kit.CLI, []byte("bad"))
+	reject("缓存")
 	if _, err := s.ReceiptCLI(ctx); err == nil || !strings.Contains(err.Error(), "缓存") {
 		t.Fatal("accepted modified private CLI", err)
 	}

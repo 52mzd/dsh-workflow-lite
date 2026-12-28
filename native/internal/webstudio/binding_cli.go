@@ -119,9 +119,49 @@ func (ws *workspace) cliTask(entry follow.Entry) (follow.Entry, error) {
 	return t, nil
 }
 
+type taskProgram struct {
+	exe, path string
+	bundled   bool
+	file      os.FileInfo
+}
+
+// Revalidate the kit on every invocation. A missing bundle allows the
+// legacy CLI only if the workspace has not already selected another source.
+func (ws *workspace) taskProgram(ctx context.Context) (taskProgram, error) {
+	if err := ws.check(); err != nil {
+		return taskProgram{}, err
+	}
+	var cli string
+	if ws.tools != nil {
+		var err error
+		cli, err = ws.tools.kit.TaskCLI(ctx)
+		if err != nil {
+			return taskProgram{}, err
+		}
+	}
+	p, err := specProgram(ws.path, cli)
+	if err != nil {
+		return taskProgram{}, err
+	}
+	if err := ws.check(); err != nil {
+		return taskProgram{}, err
+	}
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if old := ws.program; old != nil {
+		if old.bundled != p.bundled || old.exe != p.exe || !os.SameFile(old.file, p.file) ||
+			old.file.Size() != p.file.Size() || !old.file.ModTime().Equal(p.file.ModTime()) {
+			return taskProgram{}, errors.New("SpecRune CLI 已变化，请重新打开项目并核对后重试。")
+		}
+	} else {
+		ws.program = &p
+	}
+	return p, nil
+}
+
 // Desktop launchers can inherit a minimal PATH. Search only absolute
 // directories outside the project, including for npm's node interpreter.
-func specProgram(root string) (string, string, error) {
+func specProgram(root, bundled string) (taskProgram, error) {
 	paths := filepath.SplitList(panel.SearchPath())
 	outside := func(path string) bool {
 		if !filepath.IsAbs(path) {
@@ -134,7 +174,10 @@ func specProgram(root string) (string, string, error) {
 		rel, err := filepath.Rel(root, real)
 		return err != nil || !filepath.IsLocal(rel)
 	}
-	var program string
+	program := bundled
+	if program != "" && !outside(program) {
+		return taskProgram{}, errors.New("内置 SpecRune CLI 位置无效。")
+	}
 	var dirs []string
 	for _, dir := range paths {
 		if !outside(dir) {
@@ -149,9 +192,13 @@ func specProgram(root string) (string, string, error) {
 		}
 	}
 	if program == "" {
-		return "", "", errors.New("未找到全局 SpecRune CLI，请先安装 specrune。")
+		return taskProgram{}, errors.New("未找到全局 SpecRune CLI，请先安装 specrune。")
 	}
-	return program, strings.Join(dirs, string(os.PathListSeparator)), nil
+	info, err := os.Stat(program)
+	if err != nil || !info.Mode().IsRegular() {
+		return taskProgram{}, errors.New("无法核实 SpecRune CLI，请检查安装。")
+	}
+	return taskProgram{exe: program, path: strings.Join(dirs, string(os.PathListSeparator)), bundled: bundled != "", file: info}, nil
 }
 
 // Retain bounded output while draining both pipes, including verbose hooks.
@@ -169,13 +216,13 @@ func (b *specBuffer) Write(p []byte) (int, error) {
 }
 
 func (ws *workspace) runSpec(parent context.Context, out any, args ...string) error {
-	exe, path, err := specProgram(ws.path)
+	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
+	defer cancel()
+	program, err := ws.taskProgram(ctx)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
-	defer cancel()
-	cmd, err := runner.ClientCommand(ctx, exe, args...)
+	cmd, err := runner.ClientCommand(ctx, program.exe, args...)
 	if err != nil {
 		return err
 	}
@@ -187,13 +234,13 @@ func (ws *workspace) runSpec(parent context.Context, out any, args ...string) er
 	for _, pair := range env {
 		name, _, _ := strings.Cut(pair, "=")
 		key := strings.ToUpper(name)
-		if key == "PATH" || key == "CODEX_THREAD_ID" || key == "SPECRUNE_CONTEXT_ID" || key == "CURSOR_CONVERSATION_ID" || key == "CURSOR_CONVERSATIONID" || key == "COPILOT_SESSIONID" ||
+		if key == "PATH" || key == "CODEX_THREAD_ID" || strings.HasPrefix(key, "SPECRUNE_") || key == "NODE_OPTIONS" || key == "NODE_PATH" || key == "CURSOR_CONVERSATION_ID" || key == "CURSOR_CONVERSATIONID" || key == "COPILOT_SESSIONID" ||
 			strings.HasSuffix(key, "_SESSION_ID") || strings.HasSuffix(key, "_TRANSCRIPT_PATH") {
 			continue
 		}
 		cmd.Env = append(cmd.Env, pair)
 	}
-	cmd.Env = append(cmd.Env, "PATH="+path, "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(cmd.Env, "PATH="+program.path, "SPECRUNE_AUTO_UPDATE=0", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0")
 	stdout, stderr := &specBuffer{limit: 1 << 20}, &specBuffer{limit: 4096}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {

@@ -10,9 +10,9 @@ NSGo 在全局安装时允许选择本地或在线来源。原生服务按[资�
 
 ### Pi 与 OpenCode
 
-带[离线回执包](../../native/BUILD.md#为-pi-与-opencode-准备回执包)的构建使用 `0.18.1-local.16` 安装这两个宿主，并用同一版 CLI 读取工作流回执。这个版本尚未发布。选择在线安装只会取得已发布的 `0.18.0`。仅带旧包的构建继续使用 `0.18.0`，可查看静态任务图并单独使用手动接力。缺件、校验失败或已有其他来源时，请核对原安装，不会自动切换来源或覆盖新版。
+带[离线回执包](../../native/BUILD.md#为-pi-与-opencode-准备回执包)的构建使用 `0.18.1-local.18` 安装这两个宿主，并用同一版 CLI 读取工作流回执。这个版本尚未发布。选择在线安装只会取得已发布的 `0.18.0`。仅带旧包的构建继续使用 `0.18.0`，可查看静态任务图并单独使用手动接力。缺件、校验失败或已有其他来源时，请核对原安装，不会自动切换来源或覆盖新版。
 
-NSGo 在宿主行用 `localVersion`、`onlineVersion` 和 `installedVersion` 分别标识本地、在线和已登记的版本。安装预览和确认传入同一 `version`。`receiptKit` 表示已校验随包回执组件，`receiptInstalled` 表示已安装的文件、清单和备用 CLI 与本地回执组件匹配。卸载保留共享 Skills，移除受管的宿主专用 Goal。实际加载、客户端信任和当前任务的有效活动需[另行核实](../../native/README.md#在-pi-和-opencode-核对自动跟随)。
+NSGo 在宿主行用 `localVersion`、`onlineVersion` 和 `installedVersion` 分别标识本地、在线和已登记的版本。安装预览和确认传入同一 `version`。`receiptKit` 表示已校验随包回执组件，`receiptInstalled` 表示已安装的文件、清单和备用 CLI 与本地回执组件匹配。对本应用管理的旧版 `0.18.1-local.16`，先按原 CLI 路径与旧模板核实清单，再用 `previousReceiptInstalled` 区分安装文件完整或有变动。其他来源及版本不返回此字段。卸载保留共享 Skills，移除受管的宿主专用 Goal。实际加载、客户端信任和当前任务的有效活动需[另行核实](../../native/README.md#在-pi-和-opencode-核对自动跟随)。
 
 ### Codex 本地安装
 

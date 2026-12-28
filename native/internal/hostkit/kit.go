@@ -119,6 +119,8 @@ type Kit struct {
 	// A mixed host query still needs Codex's published tools. For Pi and
 	// OpenCode these identify an existing desktop installation during upgrade.
 	Published *Published `json:"published,omitempty"`
+	// Identity only, for matching the previous local Pi/OpenCode installation.
+	PreviousReceipt *Published `json:"previousReceipt,omitempty"`
 }
 
 type Published struct {
@@ -209,6 +211,11 @@ func (s *archives) install(ctx context.Context, source, name, cli string) (strin
 	return dest, nil
 }
 
+var (
+	errArchiveMissing   = errors.New("安装资源缺失或类型异常")
+	errArchiveIntegrity = errors.New("安装包完整性校验失败")
+)
+
 func (s *archives) read(ctx context.Context, source, name, want string, verifyOnly bool) ([]byte, error) {
 	var body io.ReadCloser
 	var size int64
@@ -242,7 +249,7 @@ func (s *archives) read(ctx context.Context, source, name, want string, verifyOn
 	} else {
 		path := filepath.Join(s.bundle, name+".tgz")
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-			return nil, errors.New("安装资源缺失或类型异常")
+			return nil, errArchiveMissing
 		}
 		file, err := os.Open(path)
 		if err != nil {
@@ -288,7 +295,7 @@ func (s *archives) read(ctx context.Context, source, name, want string, verifyOn
 		return nil, err
 	}
 	if n > maxArchive || "sha512-"+base64.StdEncoding.EncodeToString(digest.Sum(nil)) != want {
-		return nil, errors.New("安装包完整性校验失败")
+		return nil, errArchiveIntegrity
 	}
 	return archive.Bytes(), nil
 }

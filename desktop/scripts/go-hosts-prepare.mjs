@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { receiptArchives } from './go-hosts.mjs'
 
 const { receipts } = JSON.parse(
@@ -24,6 +24,10 @@ const outDir = join(temp, 'npm')
 const archives = join(temp, 'archives')
 const env = {
   ...process.env,
+  GIT_DIR: undefined,
+  GIT_WORK_TREE: undefined,
+  GIT_INDEX_FILE: undefined,
+  GIT_COMMON_DIR: undefined,
   GIT_NO_LAZY_FETCH: '1',
   GIT_ALLOW_PROTOCOL: 'file',
   GOPROXY: 'off',
@@ -33,24 +37,37 @@ const env = {
   GOMAXPROCS: '1',
 }
 try {
-  for (const dir of [source, artifactsDir, archives]) mkdirSync(dir)
-  const tar = join(temp, 'source.tar')
+  for (const dir of [artifactsDir, archives]) mkdirSync(dir)
+  // The delivered CLIs include Go's VCS stamp from just before the pinned
+  // changes were committed. Recreate that state only in a disposable clone.
   execFileSync(
     'git',
     [
-      'archive',
-      '--format=tar',
-      '--output=' + tar,
-      receipts.commit,
+      'clone',
+      '--local',
+      '--shared',
+      '--no-tags',
+      '--no-checkout',
+      '--quiet',
       '--',
-      'core',
-      'LICENSE',
-      'npm',
-      'plugins',
+      resolve(repo),
+      source,
     ],
-    { cwd: resolve(repo), env },
+    { env },
   )
-  execFileSync('tar', ['-xf', tar, '-C', source], { env })
+  const git = (...args) => execFileSync('git', args, { cwd: source, env })
+  git('update-ref', '--no-deref', 'HEAD', receipts.commit + '^')
+  git(
+    'restore',
+    '--source=' + receipts.commit,
+    '--staged',
+    '--worktree',
+    '--',
+    'core',
+    'LICENSE',
+    'npm',
+    'plugins',
+  )
   const targets = []
   for (const name of Object.keys(receipts.packages)) {
     const match = /^specrune-(linux|darwin|windows)-(x64|arm64)$/.exec(name)
@@ -64,7 +81,7 @@ try {
         'build',
         '-p=1',
         '-mod=readonly',
-        '-buildvcs=false',
+        '-buildvcs=true',
         '-trimpath',
         '-ldflags',
         '-w -s -X main.version=' + tag,
@@ -76,14 +93,12 @@ try {
     )
     targets.push((os === 'darwin' ? 'macos' : os) + '_' + arch)
   }
-  const { stage } = await import(pathToFileURL(join(source, 'npm/stage.mjs')))
-  const { readPluginManifests } = await import(
-    pathToFileURL(join(source, 'npm/plugin-packages.mjs'))
+  // Upstream stage builds the Codex Goal executables with a separate Go module.
+  execFileSync(
+    process.execPath,
+    ['npm/stage.mjs', '--tag', tag, '--artifacts', artifactsDir, '--out', outDir],
+    { cwd: source, env: { ...env, GOTOOLCHAIN: 'go1.27.1' } },
   )
-  const pluginManifests = readPluginManifests(source).filter(({ source }) =>
-    ['pi', 'opencode'].includes(source),
-  )
-  stage({ tag, artifactsDir, outDir, pluginManifests })
   for (const name of Object.keys(receipts.packages)) {
     execFileSync(
       'npm',

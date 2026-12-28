@@ -121,7 +121,12 @@ export function ProjectHostList({
               )}
               {hasPlugin && <span>原生插件 {versionText(row.pluginVersion)}</span>}
               {row.receiptKit !== undefined && (
-                <span>{row.receiptKit ? '内置回执组件已校验' : '旧版组件 · 仅静态查看'}</span>
+                <span>
+                  {row.receiptKit
+                    ? '内置回执组件已校验 · 任务绑定与回执共用内置 CLI ' +
+                      versionText(row.localVersion)
+                    : '未附回执组件 · 任务绑定使用全局 CLI · 仅静态查看'}
+                </span>
               )}
               {global && source === 'online' && row.onlineVersion && (
                 <span>在线版 {versionText(row.onlineVersion)} · 仅静态查看</span>
@@ -130,9 +135,13 @@ export function ProjectHostList({
                 <span>
                   {row.receiptInstalled
                     ? '已装回执组件匹配 · 加载待核实'
-                    : row.installedVersion && row.installedVersion === row.onlineVersion
-                      ? '已装旧版 · 仅静态查看'
-                      : '已装回执组件未核实'}
+                    : row.previousReceiptInstalled !== undefined
+                      ? row.previousReceiptInstalled
+                        ? '已核实上一版安装文件 · 加载待核实'
+                        : '上一版安装文件有变化 · 请先检查'
+                      : row.installedVersion && row.installedVersion === row.onlineVersion
+                        ? '已装旧版 · 仅静态查看'
+                        : '已装回执组件未核实'}
                 </span>
               )}
               {goal && <span>{goal}</span>}

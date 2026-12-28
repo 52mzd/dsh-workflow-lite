@@ -17,6 +17,7 @@ export type HostStatus = {
   onlineVersion?: string
   receiptKit?: boolean
   receiptInstalled?: boolean
+  previousReceiptInstalled?: boolean
   installedVersion?: string
   pluginVersion?: string
   goal?: {
