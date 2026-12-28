@@ -41,7 +41,9 @@ beforeEach(() => {
   git('remote', 'add', 'upstream', '.')
   put('package.json', JSON.stringify({ version: '1', dependencies: { pathe: '1' } }))
   put('desktop/package.json', JSON.stringify({ dependencies: { pathe: '1' } }))
-  put('desktop/src/main.tsx', "import './workflow'")
+  put('desktop/src/workflow/GoStudio.tsx', "import './index'")
+  put('desktop/src/workflow/ring/monitor.js', "import './view.html?raw'")
+  put('desktop/src/workflow/ring/view.html', '<main></main>')
   put(
     'desktop/src/workflow/index.ts',
     "export * from '../../../src/shared/doc.ts'; import '../../../src/client/ui/look.css'",
@@ -92,10 +94,17 @@ it('reports conflicts without touching refs, index, worktree or object store', a
   expect(snapshot()).toEqual(before)
 })
 
-it('rejects entrypoint shortcuts and Node imports through a transitive dependency', async () => {
+it('checks the monitor and rejects shortcuts outside the workflow adapter', async () => {
+  put('desktop/src/workflow/ring/monitor.js', "import('./scene.js')")
+  put('desktop/src/workflow/ring/scene.js', "import 'node:path'")
+  await expect(report()).rejects.toThrow('node:path')
+  put('desktop/src/workflow/ring/scene.js', "import './missing.html?raw'")
+  await expect(report()).rejects.toThrow('missing.html')
+  put('desktop/src/workflow/ring/scene.js', "import './view.html?raw'")
   put('src/shared/type.ts', "import('node:fs')")
   await expect(report()).rejects.toThrow('node:fs')
-  put('desktop/src/main.tsx', "import '../../src/shared/doc.ts'")
+  put('desktop/src/workflow/GoStudio.tsx', "import '../shell'")
+  put('desktop/src/shell.ts', "import '../../src/shared/doc.ts'")
   await expect(report()).rejects.toThrow('越界')
 })
 
@@ -112,4 +121,13 @@ it('permits only erased upstream declarations, never a runtime DSH edge', async 
   await expect(report()).rejects.toThrow(connection)
   put('src/client/i18n.ts', `const load = () => import('${slots}')`)
   await expect(report()).rejects.toThrow(slots)
+})
+
+it('allows the shared guide labels but keeps unrelated desktop modules out of plugin code', async () => {
+  put('desktop/src/workflow/GoStudio.tsx', "import '../../shared/specRuneSteps'")
+  put('desktop/shared/specRuneSteps.ts', "import '../../src/shared/doc.ts'")
+  await report()
+  put('desktop/shared/specRuneSteps.ts', "import '../../src/host/service.ts'")
+  put('src/host/service.ts', 'export {}')
+  await expect(report()).rejects.toThrow('越界')
 })

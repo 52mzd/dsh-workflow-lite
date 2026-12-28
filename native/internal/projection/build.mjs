@@ -7,8 +7,7 @@ import { join } from 'node:path'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-// Resolve the locked esbuild that Vite uses in a root pnpm install. This
-// keeps regeneration independent of the optional desktop/ Tauri package.
+// Use the root pnpm install to resolve Vite's pinned esbuild without desktop dependencies.
 const require = createRequire(import.meta.url)
 const fromVitest = createRequire(require.resolve('vitest/package.json'))
 const { build } = createRequire(fromVitest.resolve('vite/package.json'))('esbuild')

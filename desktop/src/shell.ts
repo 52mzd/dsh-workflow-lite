@@ -1,6 +1,3 @@
-import { invoke as tauriInvoke, isTauri } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
-import type { Host, Page } from './model'
 import { uid } from './uid'
 import { attachWebActions } from './nsgoWeb'
 
@@ -69,7 +66,9 @@ function connect(bridge: NSGo) {
     },
     onClose(handle: CloseListener) {
       listeners.add(handle)
-      return () => listeners.delete(handle)
+      return () => {
+        listeners.delete(handle)
+      }
     },
   }
 }
@@ -79,26 +78,20 @@ const bridge =
     ? (window as Window & { nsgo?: NSGo }).nsgo
     : undefined
 const nsgo = bridge && connect(bridge)
-type Entry = { Page: Page; Workflow: string; Host: Host }
-export const workflowEntry = nsgo
-  ? (window as Window & { workflowEntry?: Entry }).workflowEntry
-  : undefined
 
-export function rememberLocation(workflow: string, host: Host) {
-  return nsgo?.invoke('editor_location', { workflow, host })
+export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (!nsgo) return Promise.reject(Error('请在 SpecRune 桌面应用中执行此操作。'))
+  return nsgo.invoke<T>(cmd, args)
 }
 
-export const invoke = nsgo?.invoke ?? tauriInvoke
-export const isNative = () => !!nsgo || isTauri()
-export const hasOverlayTitleBar = () => isTauri() && /Mac/.test(navigator.platform)
+export const isNative = () => !!nsgo
 
 export function attachShellActions(notify: (message: string) => void) {
   if (nsgo) return attachWebActions(nsgo.invoke, notify)
 }
 
-export async function onCloseRequest(handle: CloseListener) {
-  if (nsgo) return nsgo.onClose(handle)
-  return listen<string>('workflow-close', ({ payload }) => handle(payload))
+export function onCloseRequest(handle: CloseListener) {
+  return nsgo?.onClose(handle)
 }
 
 export function onStudioAction(handle: StudioAction) {

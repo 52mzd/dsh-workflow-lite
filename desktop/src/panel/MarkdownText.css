@@ -1,0 +1,42 @@
+.srp-markdown {
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
+}
+.srp-markdown a {
+  color: var(--link);
+  text-underline-offset: 2px;
+}
+.srp-markdown > :first-child {
+  margin-top: 0;
+}
+.srp-markdown > :last-child {
+  margin-bottom: 0;
+}
+.srp-code {
+  position: relative;
+}
+.srp-code pre {
+  white-space: pre;
+  overflow: auto;
+}
+.srp-code button {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  padding: 3px 8px;
+  font-size: 12px;
+  background: var(--raised);
+  color: var(--muted);
+  box-shadow: var(--shadow);
+}
+.srp-code button:not(:disabled):hover {
+  background: var(--selected);
+  color: var(--link);
+}
+.srp-code pre code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding-right: 55px;
+}

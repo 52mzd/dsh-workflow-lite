@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/web"
 )
 
 // Exercise the real commands, native confirmation and stdio protocols. The
@@ -43,7 +43,7 @@ func executionHarnessWithClient(t *testing.T, fixture func(string) string) execu
 	ws, _ := bindingProject(t)
 	bin := t.TempDir()
 	t.Setenv("PATH", strings.Join([]string{bin, filepath.Dir(node), "/usr/bin", "/bin"}, ":"))
-	cli, err := os.ReadFile("../../../desktop/src-tauri/src/engine/fixtures/client.cjs")
+	cli, err := os.ReadFile(filepath.Join("..", "testdata", "client.cjs"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,6 @@ import {
   buildWorkflow,
   parsePackage,
   parseWorkflow,
-  projectTask,
   serializeWorkflow,
   workflowPrompt,
 } from './index'
@@ -145,65 +144,5 @@ describe('desktop templates', () => {
     await expect(
       parsePackage(zipSync({ ...bundle, '../bad.txt': strToU8('ignore') })),
     ).rejects.toThrow('路径')
-  })
-})
-
-const task = {
-  id: '01-01-check',
-  title: '检查',
-  status: 'in_progress',
-  archived: false,
-  raw: {},
-  files: [],
-  prd: '',
-}
-
-describe('SpecRune task projections', () => {
-  it('shows the phase representative without inventing history', () => {
-    expect(projectTask(task)).toMatchObject([{ id: '2.1', done: false }])
-    expect(projectTask({ ...task, status: 'custom' })).toMatchObject([{ id: '1.1', done: false }])
-    expect(projectTask({ ...task, status: 'completed' })).toMatchObject([
-      { id: '3.4', done: false },
-    ])
-    expect(projectTask({ ...task, stale: true })).toEqual([])
-  })
-
-  it('uses plugin artifact thresholds and independent evidence of command invocation', () => {
-    const fileSizes = { 'prd.md': 800, 'design.md': 801, 'review.md': 0, 'check.jsonl': 1 }
-    expect(projectTask({ ...task, fileSizes })).toMatchObject([
-      { id: '1.1', done: true },
-      { id: '1.3', done: true },
-      { id: '2.1', done: false },
-    ])
-    expect(projectTask({ ...task, prd: 'a'.repeat(800), files: ['review.md'] })).toMatchObject([
-      { id: '2.1' },
-    ])
-    const evidence = [
-      '1.0',
-      'echo "specrune context --mode phase --step 1.2"',
-      'cat <<EOF\nspecrune context --mode phase --step 2.4\nEOF',
-      'cd work && specrune context --mode phase --step 2.1',
-      '2.2',
-      '2.1',
-    ]
-    expect(projectTask(task, evidence)).toMatchObject([
-      { id: '1.0', done: true },
-      { id: '2.1', done: false },
-      { id: '2.2', done: false },
-    ])
-  })
-
-  it('respects project workflow definitions and preserves observed progress through archival', () => {
-    const workflow = '#### 2.7 定制步骤 [required]\n#### 2.1 处理\n'
-    expect(
-      projectTask({ ...task, workflow, archived: true, status: 'completed' }, [
-        '1.0',
-        '2.1',
-        '2.7',
-      ]),
-    ).toMatchObject([
-      { id: '2.7', title: '定制步骤', done: true },
-      { id: '2.1', done: true },
-    ])
   })
 })

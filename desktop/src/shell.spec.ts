@@ -5,11 +5,12 @@ async function page(href = 'workflow://localhost/index.html') {
   const postMessage = vi.fn<(message: string) => void>()
   const target = Object.assign(new EventTarget(), { location: { href }, nsgo: { postMessage } })
   vi.stubGlobal('window', target)
-  vi.stubGlobal('navigator', { platform: 'MacIntel' })
   const shell = await import('./shell')
   const request = (index = 0) => JSON.parse(postMessage.mock.calls[index][0])
-  const receive = (message: object, origin = '') =>
-    target.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message), origin }))
+  const receive = (message: object, origin = '', source: MessagePort | null = null) =>
+    target.dispatchEvent(
+      new MessageEvent('message', { data: JSON.stringify(message), origin, source }),
+    )
   return { ...shell, request, receive, postMessage }
 }
 
@@ -19,32 +20,42 @@ afterEach(() => {
 })
 
 describe('Desktop shell', () => {
-  it('uses native chrome only for the bundled NSGo page and keeps Tauri overlays', async () => {
-    const browser = await page('http://127.0.0.1:1420/')
+  it.each([
+    'http://127.0.0.1:1420/',
+    'workflow://other/index.html',
+    'workflow://localhost/monitor.html',
+    'workflow://localhost/index.html?preview=1',
+  ])('refuses native actions from %s even when a bridge exists', async (href) => {
+    const browser = await page(href)
     expect(browser.isNative()).toBe(false)
-    vi.stubGlobal('isTauri', true)
-    expect(browser.isNative()).toBe(true)
-    expect(browser.hasOverlayTitleBar()).toBe(true)
-    vi.stubGlobal('isTauri', false)
-    const app = await page()
-    expect(app.isNative()).toBe(true)
-    expect(app.hasOverlayTitleBar()).toBe(false)
+    await expect(browser.invoke('studio_state')).rejects.toThrow('桌面应用')
+    expect(browser.postMessage).not.toHaveBeenCalled()
+    expect(browser.onCloseRequest(vi.fn())).toBeUndefined()
+    expect(browser.onStudioAction(vi.fn())).toBeUndefined()
+  })
+
+  it('reports a missing NSGo bridge on the bundled page', async () => {
+    vi.stubGlobal('window', { location: { href: 'workflow://localhost/index.html' } })
+    const browser = await import('./shell')
+    expect(browser.isNative()).toBe(false)
+    await expect(browser.invoke('studio_state')).rejects.toThrow('桌面应用')
   })
 
   it('routes out-of-order replies and ignores messages from other pages', async () => {
     const app = await page()
-    const first = app.invoke('preferences')
+    expect(app.isNative()).toBe(true)
+    const first = app.invoke('recent_projects')
     const second = app.invoke('open_project', { root: '/项目' })
     const { id } = app.request()
     const next = app.request(1)
-    expect(app.request()).toEqual({ id, cmd: 'preferences', args: {} })
+    expect(app.request()).toEqual({ id, cmd: 'recent_projects', args: {} })
     expect(next.args).toEqual({ root: '/项目' })
     expect(next.id).not.toBe(id)
     app.receive({ id, result: 'foreign' }, 'https://example.org')
     app.receive({ id: next.id, error: '找不到文件夹' })
     await expect(second).rejects.toBe('找不到文件夹')
-    app.receive({ id, result: { recent: [] } })
-    await expect(first).resolves.toEqual({ recent: [] })
+    app.receive({ id, result: [] })
+    await expect(first).resolves.toEqual([])
 
     const reload = await page()
     const request = reload.invoke('choose_project')
@@ -61,7 +72,7 @@ describe('Desktop shell', () => {
     const flush = vi.fn(async () => true)
     const handler = closeHandler({ current: { flush } }, vi.fn())
     let finished: Promise<void> | undefined
-    const remove = await app.onCloseRequest((id) => {
+    const remove = app.onCloseRequest((id) => {
       finished = handler(id)
     })
     app.receive({ event: 'workflow-close', payload: 'close-1' })
@@ -76,20 +87,23 @@ describe('Desktop shell', () => {
     app.receive({ id: app.request().id, result: false })
     await finished
     expect(document.body.inert).toBe(false)
-    remove()
+    remove?.()
     app.receive({ event: 'workflow-close', payload: 'close-2' })
     expect(flush).toHaveBeenCalledOnce()
   })
 
   it('rejects all outstanding requests when the host exits and handles send errors', async () => {
     const app = await page()
-    const responses = Promise.allSettled([app.invoke('live_runs'), app.invoke('preferences')])
+    const responses = Promise.allSettled([
+      app.invoke('studio_state'),
+      app.invoke('recent_projects'),
+    ])
     app.receive({ event: 'host-error', payload: '本机服务已退出' })
     expect(await responses).toEqual(Array(2).fill({ status: 'rejected', reason: '本机服务已退出' }))
     app.postMessage.mockImplementationOnce(() => {
       throw Error('closed')
     })
-    await expect(app.invoke('preferences')).rejects.toThrow('closed')
+    await expect(app.invoke('studio_state')).rejects.toThrow('closed')
   })
 
   it('generates valid UUIDs when WebKit omits randomUUID', async () => {
@@ -178,6 +192,10 @@ it('accepts navigation only from NSGo and releases subscribers on workspace chan
   const receive = vi.fn()
   const unlisten = app.onStudioAction(receive)
   const command = { event: 'studio-action', action: 'task', value: '.specrune/tasks/a' }
+  const { port1, port2 } = new MessageChannel()
+  app.receive(command, '', port1)
+  port1.close()
+  port2.close()
   app.receive(command, 'https://example.org')
   app.receive({ ...command, value: 123 })
   expect(receive).not.toHaveBeenCalled()

@@ -4,47 +4,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { CDP_PORT } from '../../tests/lib/cdp-endpoint.mjs'
 import { waitFor } from '../../tests/lib/cdp-session.mjs'
 
-const url = 'http://127.0.0.1:1420/'
 const port = Number(process.argv[2] || CDP_PORT)
-
-// The real shell asks the editor to flush before it destroys the WebView.
-// Keep this stub inside each isolated test page, including after reloads.
-export function installEvents() {
-  const bridge = window.__TAURI_INTERNALS__
-  if (!bridge) return
-  let id = 0
-  const handlers = new Map()
-  const listeners = new Map()
-  const request = bridge.invoke
-  bridge.transformCallback = (fn) => {
-    handlers.set(++id, fn)
-    return id
-  }
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
-    unregisterListener: (event, handler) => {
-      handlers.delete(handler)
-      listeners.delete(event)
-    },
-  }
-  window.testNativeEvent = (event, payload) =>
-    handlers.get(listeners.get(event))?.({ event, payload })
-  bridge.invoke = async (command, args) => {
-    if (command === 'plugin:event|listen') {
-      listeners.set(args.event, args.handler)
-      return args.handler
-    }
-    if (command === 'plugin:event|unlisten') return
-    if (command === 'workflow_close_result') {
-      window.testCloseResult = args
-      return false
-    }
-    return request(command, args)
-  }
-}
 
 // openPage() defaults to the first page in the browser. Attach by target ID here
 // so that another concurrent desktop smoke test keeps its own page and fixture.
-export async function newTab(prefix, onBinding) {
+export async function newTab(prefix) {
   const version = await fetch('http://127.0.0.1:' + port + '/json/version').then((r) => r.json())
   const ws = new WebSocket(version.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
@@ -69,8 +33,6 @@ export async function newTab(prefix, onBinding) {
   ws.onmessage = ({ data }) => {
     const message = JSON.parse(data)
     pending.get(message.id)?.(message)
-    if (message.method === 'Runtime.bindingCalled' && onBinding)
-      onBinding(message.params).catch((err) => errors.push(err.message))
     if (message.method === 'Runtime.exceptionThrown') {
       const d = message.params.exceptionDetails
       errors.push(d.exception?.description || d.text)
@@ -157,27 +119,5 @@ function controls(page, prefix) {
     writeFileSync(join(dir, prefix + '-' + name + '.png'), Buffer.from(data, 'base64'))
   }
 
-  async function visit(fixture, params = null) {
-    await send('Page.addScriptToEvaluateOnNewDocument', {
-      source:
-        '(' +
-        fixture.toString() +
-        ')(' +
-        JSON.stringify(params) +
-        ');(' +
-        installEvents.toString() +
-        ')()',
-    })
-    await send('Emulation.setDeviceMetricsOverride', {
-      width: 1320,
-      height: 840,
-      deviceScaleFactor: 1,
-      mobile: false,
-    })
-    await send('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-color-scheme', value: 'light' }],
-    })
-    await send('Page.navigate', { url })
-  }
-  return { ...page, click, until, find, shot, visit }
+  return { ...page, click, until, shot }
 }

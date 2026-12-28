@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/receipts"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/web"
 )
 
 // Exercise the serialized response. The visible header belongs to a second

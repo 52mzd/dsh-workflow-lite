@@ -1,6 +1,6 @@
 # SpecRune 桌面版
 
-实验分支的桌面入口直接加载仓库里的原版 Workflow Lite。macOS、Windows、Linux 用 NSGo 创建窗口，系统 WebView 只访问应用内的前端文件。工作流界面、画布和运行视图随仓库源码一起构建。流程服务由随应用分发的 Node.js 运行，Go 负责窗口、工作区授权、会话读取、文件选择和本地客户端调度。无需启动 Tauri、Rust 或网页服务器。
+SpecRune 桌面工作台直接加载仓库里的原版 Workflow Lite。macOS、Windows、Linux 用 NSGo 创建窗口，系统 WebView 只访问应用内的前端文件。工作流界面、画布和运行视图随仓库源码一起构建。流程服务由随应用分发的 Node.js 运行，Go 负责窗口、工作区授权、会话读取、文件选择和本地客户端调度。无需启动网页服务器。安装与迁移见[桌面使用说明](../desktop/README.md)，从源码构建见[构建指南](BUILD.md)。
 
 ## 使用
 

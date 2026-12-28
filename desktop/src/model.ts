@@ -1,10 +1,10 @@
-import type { WorkflowStep } from '../../src/sources/specrune/stepDefinitions'
 import {
   buildWorkflow,
   workflowPrompt,
   parseWorkflow,
   serializeWorkflow,
   type Workflow,
+  type WorkflowStep,
 } from './workflow'
 import { uid } from './uid'
 import { clientNames, type Host, type RelayHost } from './clientHosts'
@@ -20,35 +20,6 @@ export {
 } from './clientHosts'
 
 export type Role = 'research' | 'implement' | 'check'
-export type Tool = Host | 'specrune' | 'node'
-export type Settings = { recent: string[]; tools: Partial<Record<Tool, string>> }
-export type Profile = {
-  dsh: string
-  provider: string
-  codex: string
-  theme: 'auto' | 'light' | 'dark'
-}
-export type Binding = { host: string; session: string; taskRef: string; lastSeen: string }
-export type Task = {
-  id: string
-  title: string
-  description: string
-  status: string
-  phase: string
-  archived: boolean
-  stale: boolean
-  updated: string
-  priority: string
-  parent: string | null
-  children: string[]
-  dependsOn: string[]
-  raw: Record<string, unknown>
-  files: string[]
-  fileSizes: Record<string, number>
-  workflow: string
-  prd: string
-  bindings: Binding[]
-}
 export type Stage<H extends RelayHost = Host> = {
   title: string
   role: Role
@@ -107,19 +78,9 @@ export type Flow<H extends RelayHost = Host> = {
   nodes: Node<H>[]
   source?: string
 }
-export type Page = 'studio' | 'flow' | 'tasks' | 'runs' | 'clients' | 'panel'
-export const defaults: Profile = { dsh: '', provider: '', codex: '', theme: 'auto' }
 export const roleNames = { research: '调研', implement: '实现', check: '审查' }
-export const names: Record<string, string> = {
-  ...clientNames,
-  specrune: 'SpecRune',
-  node: 'Node.js',
-}
+export const names: Record<string, string> = clientNames
 export const labels: Record<string, string> = {
-  in_progress: '进行中',
-  planning: '规划中',
-  completed: '已完成',
-  stale: '绑定失效',
   running: '运行中',
   waiting: '等待确认',
   finished: '执行结束',
@@ -137,7 +98,6 @@ export const timeText = (time: string | number) =>
         minute: '2-digit',
       })
     : '暂无记录'
-export const live = (run: Run) => run.status === 'running' || run.status === 'waiting'
 export function newNode<H extends RelayHost>(
   role: Role,
   host: H,
@@ -208,42 +168,10 @@ export function stagesOf<H extends RelayHost>(flow: Flow<H>): Stage<H>[] {
     ]
   return flow.nodes.map(({ title, role, host, prompt }) => ({ title, role, host, prompt }))
 }
-export function withModels(steps: Stage[], profile: Profile) {
-  return steps.map((s) => ({
-    ...s,
-    model: profile[s.host].trim() || undefined,
-    provider: s.host === 'dsh' ? profile.provider.trim() || undefined : undefined,
-  }))
-}
 export function move<H extends RelayHost>(nodes: Node<H>[], id: string, index: number) {
   const copy = nodes.slice(),
     at = copy.findIndex((n) => n.id === id)
   if (at < 0 || index < 0 || index >= copy.length) return nodes
   copy.splice(index, 0, ...copy.splice(at, 1))
   return copy
-}
-export function related(task: Task, tasks: Task[]) {
-  return [...task.dependsOn, ...task.children, ...(task.parent ? [task.parent] : [])].map(
-    (ref) => ({ ref, task: tasks.find((t) => t.id === ref || t.raw.id === ref) }),
-  )
-}
-export function pending(task: Task) {
-  return (
-    !task.children.length &&
-    !(typeof task.raw.decompose_reason === 'string' && task.raw.decompose_reason.trim())
-  )
-}
-export function matches(task: Task, filter: string, query: string) {
-  if (filter === 'archive' ? !task.archived : task.archived) return false
-  if (filter === 'active' && (task.status === 'completed' || task.stale)) return false
-  if (filter === 'bound' && !task.bindings.length) return false
-  return [
-    task.id,
-    task.title,
-    task.description,
-    ...task.bindings.map((b) => b.host + ' ' + b.session),
-  ]
-    .join(' ')
-    .toLowerCase()
-    .includes(query.trim().toLowerCase())
 }

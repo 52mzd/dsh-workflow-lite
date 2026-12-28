@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/panel"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/web"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 )

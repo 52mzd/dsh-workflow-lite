@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/projects"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/ring"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/web"
 )
 
 func TestRingReportsActiveStageClient(t *testing.T) {

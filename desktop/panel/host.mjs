@@ -251,7 +251,7 @@ async function validate(scope, url) {
     requireValue(q.getAll(key).length === 1, '参数不能重复')
     if (!value) continue
     if (['repo', 'dir', 'parent'].includes(key)) {
-      // The Rust writer lock and the route must always identify the same root.
+      // The workspace writer lock and the route must always identify the same root.
       requireValue(
         ['repo', 'dir', 'parent'].filter((k) => q.has(k)).length === 1,
         '只允许指定一个工作区',

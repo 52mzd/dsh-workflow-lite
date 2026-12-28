@@ -20,13 +20,7 @@ const desktop = fileURLToPath(new URL('../', import.meta.url))
 const sibling = resolve(desktop, '../../SpecRune')
 const panel = join(desktop, 'panel')
 const readme = join(panel, 'README.md')
-const files = [
-  'LICENSE',
-  'package.json',
-  'state-dir.mjs',
-  'panel/lib/client.js',
-  'panel/lib/index.js',
-]
+const files = ['LICENSE', 'package.json', 'state-dir.mjs', 'panel/lib/index.js']
 const sourceName = (file) => (file === 'LICENSE' ? file : 'plugins/dsh/' + file)
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const usage = 'node scripts/specrune.mjs [--check | --sync] [SpecRune 项目目录]'
@@ -127,10 +121,8 @@ function main() {
   const root = positionals.length ? resolve(positionals[0]) : sibling
   const text = readFileSync(readme, 'utf8')
   if (!marker.test(text)) throw Error('panel/README.md 缺少 specrune-lock 记录')
-  const source =
-    values.sync || positionals.length || lstatSync(root, { throwIfNoEntry: false })?.isDirectory()
-      ? snapshot(root, true)
-      : null
+  // The sibling repository can be ahead of the vendored service layout.
+  const source = values.sync || positionals.length ? snapshot(root, true) : null
   if (values.sync) sync(root, source, text)
 
   const lock = JSON.parse(readFileSync(readme, 'utf8').match(marker)[1])
@@ -147,7 +139,7 @@ function main() {
   console.log(
     'SpecRune 面板 ' +
       local.version +
-      '，5 个文件的 SHA-256 校验通过' +
+      `，${files.length} 个文件的 SHA-256 校验通过` +
       (source ? '，与 ' + root + ' 一致。' : '。'),
   )
 }

@@ -1,11 +1,11 @@
-import { invoke } from '@tauri-apps/api/core'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { api } from './client'
 import { ClientQuestions, editAnswer, submission } from './ClientQuestions'
 import type { InputQuestion } from './model'
+import { invoke } from './shell'
+import { sendDecision } from './workflow/studio/Decisions'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }))
+vi.mock('./shell', () => ({ invoke: vi.fn() }))
 
 const pick: InputQuestion = {
   id: 'pick',
@@ -50,16 +50,20 @@ it('replaces single choices with text and combines text with multiple selections
   expect(submission([answer, { id: 'free', selected: [], custom: '   ' }])).toBeUndefined()
 })
 
-it('keeps submit, cancel and permission decisions distinct on the native command', async () => {
+it('sends answers and one-time approvals only to the selected project, run and question', async () => {
   const answers = [{ id: 'pick', selected: ['A'] }]
   const submit = submission(answers)
   if (!submit) throw new Error('Missing submission')
-  await api.answer('run', 'one', submit)
-  await api.answer('run', 'two', { kind: 'cancel' })
-  await api.answer('run', 'three', false)
+  const root = '/project'
+  const id = 'run'
+  await sendDecision(root, id, 'one', submit)
+  await sendDecision(root, id, 'two', { kind: 'cancel' })
+  await sendDecision(root, id, 'three', false)
+  await sendDecision(root, id, 'four', true)
   expect(vi.mocked(invoke).mock.calls).toEqual([
-    ['answer_request', { id: 'run', key: 'one', input: { kind: 'submit', answers } }],
-    ['answer_request', { id: 'run', key: 'two', input: { kind: 'cancel' } }],
-    ['answer_request', { id: 'run', key: 'three', allow: false }],
+    ['studio_answer', { root, id, question: 'one', reply: { allow: true, answers } }],
+    ['studio_answer', { root, id, question: 'two', reply: { allow: false } }],
+    ['studio_answer', { root, id, question: 'three', reply: { allow: false } }],
+    ['studio_answer', { root, id, question: 'four', reply: { allow: true } }],
   ])
 })

@@ -15,9 +15,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/hostkit"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/web"
 	"github.com/nsgo-dev/nsgo/core"
 )
 

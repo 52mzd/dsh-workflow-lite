@@ -21,7 +21,6 @@ import { ShowPicker } from '../../../src/client/ui/show/ShowControls'
 import { analyzeGraph } from '../../../src/shared/graph'
 import { isResource } from '../../../src/shared/model'
 import type { ResourceItem, WorkflowDocument } from '../../../src/shared/types'
-import { hasOverlayTitleBar } from '../shell'
 import type { Workflow } from './document'
 import css from './OriginalView.module.css'
 
@@ -105,7 +104,6 @@ export default function OriginalView({
     }),
     [workflow.document],
   )
-  const mac = hasOverlayTitleBar()
 
   useLayoutEffect(() => {
     const el = dialog.current!
@@ -170,7 +168,7 @@ export default function OriginalView({
               onLegend={setLegend}
               onExit={close}
             />
-            <div className={shell.top} data-mac={mac || undefined}>
+            <div className={shell.top}>
               <div ref={setToolbar} className={[ui.panel, top.pill, css.title].join(' ')}>
                 <Icon name="eye" size={16} />
                 <strong data-wl-tip={workflow.name} data-wl-tip-overflow="">
@@ -179,7 +177,6 @@ export default function OriginalView({
                 <span className={ui.divider} />
                 <ShowPicker t={t} pick={pick} onPick={setPick} layer={toolbar} active />
               </div>
-              {mac && <div data-tauri-drag-region="" className={css.drag} />}
               <div className={[ui.panel, top.pill, css.exit].join(' ')}>
                 <button
                   type="button"

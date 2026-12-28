@@ -8,9 +8,9 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/client"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/web"
 	"github.com/nsgo-dev/nsgo/core"
 )
 

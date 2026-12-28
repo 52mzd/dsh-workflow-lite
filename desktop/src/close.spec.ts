@@ -1,9 +1,9 @@
-import { invoke } from '@tauri-apps/api/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunWrites } from '../../src/client/app/runWrites'
 import { closeHandler } from './close'
+import { invoke } from './shell'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+vi.mock('./shell', () => ({ invoke: vi.fn() }))
 const send = vi.mocked(invoke)
 
 beforeEach(() => {

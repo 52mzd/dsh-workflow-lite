@@ -74,9 +74,9 @@ it('preserves an independent panel both ways and never downloads to uninstall', 
 it.each(['local', 'online'] as const)('checks the result against the %s preview', (source) => {
   const plan = dshPluginPlan(profile, source)
   expect(dshResult(installed, plan)).toContain('重启')
-  expect(dshStatusLabel(installed, source)).toContain('已选用')
-  expect(dshStatusLabel(installed, source)).not.toMatch(/已加载|运行中/)
-  expect(dshGuidance(installed, source)).toContain('重启')
+  expect(dshStatusLabel(installed)).toContain('已选用')
+  expect(dshStatusLabel(installed)).not.toMatch(/已加载|运行中/)
+  expect(dshGuidance(installed)).toContain('重启')
   for (const invalid of [
     { selected: false },
     { initialized: false },
@@ -102,27 +102,14 @@ it('blocks stale, ambiguous and unverified previews with a safe explanation', ()
     { localVersion: 'latest' },
   ]) {
     const broken = { ...profile, ...invalid }
-    expect(canManageDsh(broken, profile.profile, 'local')).toBe(false)
-    expect(dshGuidance(broken, 'local')).toContain('重新检查')
+    expect(canManageDsh(broken, profile.profile)).toBe(false)
+    expect(dshGuidance(broken)).toContain('重新检查')
   }
   const conflict = { ...installed, managementError: '请核对链接。 TOKEN=private-value' }
-  expect(canManageDsh(conflict, conflict.profile, 'online')).toBe(false)
-  expect(dshStatusLabel(conflict, 'local')).not.toContain('已选用')
-  expect(dshGuidance(conflict, 'online')).toContain('请核对链接')
-  expect(dshGuidance(conflict, 'online')).not.toContain('private-value')
-})
-
-it('keeps the legacy desktop command and argument shape when no source is supplied', () => {
-  const original = { ...profile, revision: undefined, localVersion: undefined }
-  expect(canManageDsh(original, original.profile)).toBe(true)
-  const plan = dshPluginPlan(original)
-  expect(plan.args).toEqual({ profile: '开发', install: true })
-  expect(plan.message).toContain('联网下载')
-  expect(plan.detail).toBe('dsh plugin --profile 开发 add specrune-dsh-host')
-  expect(dshResult({ ...original, declared: true, selected: true }, plan)).toContain('重启')
-  const remove = dshPluginPlan({ ...original, declared: true })
-  expect(remove.args).toEqual({ profile: '开发', install: false })
-  expect(remove.message).toContain('任务面板')
+  expect(canManageDsh(conflict, conflict.profile)).toBe(false)
+  expect(dshStatusLabel(conflict)).not.toContain('已选用')
+  expect(dshGuidance(conflict)).toContain('请核对链接')
+  expect(dshGuidance(conflict)).not.toContain('private-value')
 })
 
 const desktop = { ...profile, profile: 'desktop', desktop: true }
@@ -132,13 +119,12 @@ it.each(['desktop', 'Desktop', 'DESKTOP'] as const)(
   (name) => {
     expect(normalizeProfile(name)).toBe('desktop')
     expect(normalizeProfile('Custom')).toBe('Custom')
-    expect(canManageDsh(desktop, name, 'local')).toBe(false)
-    expect(dshGuidance(desktop, 'online')).toContain('打开一次 DeepSeek Harness Desktop')
+    expect(canManageDsh(desktop, name)).toBe(false)
+    expect(dshGuidance(desktop)).toContain('打开一次 DeepSeek Harness Desktop')
     const ready = { ...desktop, initialized: true }
-    expect(canManageDsh(ready, name)).toBe(false)
-    expect(canManageDsh(ready, name, 'online')).toBe(true)
-    expect(canManageDsh(ready, 'web', 'online')).toBe(false)
-    expect(canManageDsh({ ...ready, available: false }, name, 'online')).toBe(false)
+    expect(canManageDsh(ready, name)).toBe(true)
+    expect(canManageDsh(ready, 'web')).toBe(false)
+    expect(canManageDsh({ ...ready, available: false }, name)).toBe(false)
     const install = dshPluginPlan({ ...ready, profile: name }, 'local')
     expect(install.args).toEqual({
       profile: 'desktop',
@@ -155,17 +141,15 @@ it.each(['desktop', 'Desktop', 'DESKTOP'] as const)(
   },
 )
 
-it('preserves native diagnostics and keeps the legacy desktop profile read-only', () => {
+it('preserves native diagnostics without exposing credentials', () => {
   const unavailable = {
     ...desktop,
     initialized: true,
     available: false,
     unavailableReason: '请更新桌面版专用客户端。 TOKEN=private-value',
   }
-  expect(dshGuidance(unavailable, 'local')).toContain('请更新桌面版专用客户端')
-  expect(dshGuidance(unavailable, 'local')).not.toContain('private-value')
-  expect(dshGuidance(unavailable)).toContain('插件页管理')
-  expect(canManageDsh(profile, profile.profile, 'local')).toBe(true)
+  expect(dshGuidance(unavailable)).toContain('请更新桌面版专用客户端')
+  expect(dshGuidance(unavailable)).not.toContain('private-value')
   expect(canManageDsh(profile, profile.profile)).toBe(true)
 })
 
@@ -187,10 +171,10 @@ it.each(['local', 'online'] as const)(
   (source) => {
     const empty = { ...profile, profile: 'web', initialized: true }
     const residual = { ...empty, residual: true }
-    expect(dshStatusLabel(empty, source)).toBe('未安装')
-    expect(dshStatusLabel(residual, source)).toContain('残留链接')
-    expect(dshGuidance(residual, source)).toContain('点击「安装」即可重新登记')
-    expect(dshAction(residual, source)).toBe('安装')
+    expect(dshStatusLabel(empty)).toBe('未安装')
+    expect(dshStatusLabel(residual)).toContain('残留链接')
+    expect(dshGuidance(residual)).toContain('点击「安装」即可重新登记')
+    expect(dshAction(residual)).toBe('安装')
     expect(dshPluginPlan(residual, source).args).toEqual({
       profile: 'web',
       install: true,
@@ -198,31 +182,31 @@ it.each(['local', 'online'] as const)(
       revision,
       version: localVersion,
     })
-    expect(dshCheckResult(empty, 'web', source)).toEqual({ result: '成功', detail: '未安装' })
-    const check = dshCheckResult(residual, 'web', source)
+    expect(dshCheckResult(empty, 'web')).toEqual({ result: '成功', detail: '未安装' })
+    const check = dshCheckResult(residual, 'web')
     expect(check.result).toBe('成功')
     expect(check.detail).toContain('残留链接')
     expect(check.detail).toContain('点击「安装」即可重新登记')
     expect(check.detail).not.toContain(residual.directory)
     const mixed = { ...legacy, residual: true }
-    expect(dshStatusLabel(mixed, source)).toBe('检测到旧版')
-    expect(dshAction(mixed, source)).toBe('卸载旧版')
-    expect(dshGuidance(mixed, source)).toContain('先卸载旧版')
+    expect(dshStatusLabel(mixed)).toBe('检测到旧版')
+    expect(dshAction(mixed)).toBe('卸载旧版')
+    expect(dshGuidance(mixed)).toContain('先卸载旧版')
   },
 )
 
 it('preserves desktop prerequisites and existing registrations with residual links', () => {
   const residual = { ...desktop, initialized: true, residual: true }
-  expect(dshGuidance(residual, 'local')).toContain('完全退出')
+  expect(dshGuidance(residual)).toContain('完全退出')
   const unavailable = { ...residual, available: false, unavailableReason: '请更新。TOKEN=private' }
-  const check = dshCheckResult(unavailable, 'desktop', 'local')
+  const check = dshCheckResult(unavailable, 'desktop')
   expect(check.result).toBe('不可用')
   expect(check.detail).toContain('请更新')
   expect(check.detail).not.toMatch(/private|点击「安装」/)
   const registered = { ...residual, declared: true }
-  expect(dshAction(registered, 'local')).toBe('卸载')
-  expect(dshGuidance(registered, 'local')).toContain('面板链接尚未登记')
-  expect(dshGuidance(registered, 'local')).not.toContain('点击「安装」')
+  expect(dshAction(registered)).toBe('卸载')
+  expect(dshGuidance(registered)).toContain('面板链接尚未登记')
+  expect(dshGuidance(registered)).not.toContain('点击「安装」')
 })
 
 it('reports the next step immediately when removal leaves verified app links', () => {
@@ -239,11 +223,11 @@ it('reports the next step immediately when removal leaves verified app links', (
 it.each(['local', 'online'] as const)(
   'requires a separate local removal even in %s mode',
   (source) => {
-    expect(dshStatusLabel(legacy, source)).toBe('检测到旧版')
-    expect(dshAction(legacy, source)).toBe('卸载旧版')
+    expect(dshStatusLabel(legacy)).toBe('检测到旧版')
+    expect(dshAction(legacy)).toBe('卸载旧版')
     expect(installedVersions(legacy)).toBe('宿主 0.9.4 · 面板 0.1.1')
-    expect(dshGuidance(legacy, source)).toContain('先卸载旧版')
-    expect(dshGuidance(legacy, source)).not.toContain('启用')
+    expect(dshGuidance(legacy)).toContain('先卸载旧版')
+    expect(dshGuidance(legacy)).not.toContain('启用')
     const plan = dshPluginPlan(legacy, source)
     expect(plan.args).toEqual({
       profile: 'desktop',
@@ -260,7 +244,7 @@ it.each(['local', 'online'] as const)(
     const result = dshResult(after, plan)
     expect(result).toContain('.specrune-backup-481')
     expect(result).toContain('点击「安装」')
-    expect(dshAction(after, source)).toBe('安装')
+    expect(dshAction(after)).toBe('安装')
     expect(dshPluginPlan(after, source).args).toEqual({
       profile: 'desktop',
       install: true,
@@ -273,13 +257,12 @@ it.each(['local', 'online'] as const)(
 
 it('can clean a verified local remnant independently of DSH and cannot reuse a stale profile', () => {
   const offline = { ...legacy, available: false, initialized: false }
-  expect(canManageDsh(offline, 'desktop', 'local')).toBe(true)
-  expect(canManageDsh(offline, 'tui', 'local')).toBe(false)
-  expect(canManageDsh(offline, 'desktop')).toBe(false)
+  expect(canManageDsh(offline, 'desktop')).toBe(true)
+  expect(canManageDsh(offline, 'tui')).toBe(false)
   const missing = { ...legacy, legacyRevision: '' }
-  expect(canManageDsh({ ...legacy, legacyRevision: 'invalid' }, 'desktop', 'online')).toBe(false)
-  expect(canManageDsh(missing, 'desktop', 'local')).toBe(false)
-  expect(dshGuidance(missing, 'local')).toContain('重新检查')
+  expect(canManageDsh({ ...legacy, legacyRevision: 'invalid' }, 'desktop')).toBe(false)
+  expect(canManageDsh(missing, 'desktop')).toBe(false)
+  expect(dshGuidance(missing)).toContain('重新检查')
   const plan = dshPluginPlan(offline, 'local')
   expect(dshResult({ ...desktop, available: false }, plan)).toContain('请先打开一次')
   expect(() => dshResult(offline, plan)).toThrow('未按预期更新')
@@ -297,7 +280,7 @@ it('distinguishes old registrations from a current host and independent panel', 
     legacyPanelRegistration: true,
     legacyBundle: true,
   }
-  expect(canManageDsh(both, both.profile, 'online')).toBe(true)
+  expect(canManageDsh(both, both.profile)).toBe(true)
   const remove = dshPluginPlan(both, 'local')
   expect(remove.args).toEqual({
     profile: 'desktop',
@@ -321,7 +304,7 @@ it('distinguishes old registrations from a current host and independent panel', 
   expect(partial.message).toContain('保留已登记的面板')
   expect(partial.message).toContain('保留已登记的宿主')
   expect(dshResult(mixed, partial)).not.toContain('点击「安装」')
-  expect(dshAction(mixed, 'local')).toBe('卸载')
+  expect(dshAction(mixed)).toBe('卸载')
   expect(() => dshResult(mixed, dshPluginPlan(mixed, 'local'))).toThrow('未按预期更新')
 })
 
@@ -334,15 +317,15 @@ it.each(['local', 'online'] as const)(
       localVersion: '0.18.0+bridge.948a38e0',
       panelDeclared: true,
     }
-    expect(dshStatusLabel(changed, source)).toContain('客户端不匹配')
-    expect(dshGuidance(changed, source)).toMatch(/切换.*客户端.*卸载.*重新安装/)
-    expect(dshGuidance(changed, source)).not.toContain('重启')
-    const check = dshCheckResult(changed, changed.profile, source)
+    expect(dshStatusLabel(changed)).toContain('客户端不匹配')
+    expect(dshGuidance(changed)).toMatch(/切换.*客户端.*卸载.*重新安装/)
+    expect(dshGuidance(changed)).not.toContain('重启')
+    const check = dshCheckResult(changed, changed.profile)
     expect(check.result).toBe('不可用')
     expect(check.detail).toContain('客户端不匹配')
     expect(check.detail).toContain('卸载')
-    expect(canManageDsh(changed, changed.profile, source)).toBe(true)
-    expect(dshAction(changed, source)).toBe('卸载')
+    expect(canManageDsh(changed, changed.profile)).toBe(true)
+    expect(dshAction(changed)).toBe('卸载')
     const removal = dshPluginPlan(changed, source)
     expect(removal.args).toEqual({
       profile: changed.profile,
@@ -359,15 +342,15 @@ it.each(['local', 'online'] as const)(
   'warns about unverified DSH loading without blocking removal in %s mode',
   (source) => {
     const unverified = { ...installed, bridgeUnverified: true }
-    expect(dshStatusLabel(unverified, source)).toContain('未确认加载')
-    const hint = dshGuidance(unverified, source)
+    expect(dshStatusLabel(unverified)).toContain('未确认加载')
+    const hint = dshGuidance(unverified)
     expect(hint).toMatch(/客户端.*全局同名插件/)
     expect(hint).not.toMatch(/重启|重新安装/)
-    const result = dshCheckResult(unverified, unverified.profile, source)
+    const result = dshCheckResult(unverified, unverified.profile)
     expect(result.result).toBe('不可用')
     expect(result.detail).toContain('全局同名插件')
-    expect(canManageDsh(unverified, unverified.profile, source)).toBe(true)
-    expect(dshAction(unverified, source)).toBe('卸载')
+    expect(canManageDsh(unverified, unverified.profile)).toBe(true)
+    expect(dshAction(unverified)).toBe('卸载')
     expect(dshPluginPlan(unverified, source).args.install).toBe(false)
     expect(() => dshResult(unverified, dshPluginPlan(profile, source))).toThrow()
   },

@@ -3,7 +3,6 @@ module github.com/52mzd/dsh-workflow-lite/native
 go 1.27.5
 
 require (
-	github.com/52mzd/dsh-workflow-lite/desktop/nsgo v0.0.0
 	github.com/dop251/goja v0.0.0-20261218234239-9cb56fad7b37
 	github.com/ebitengine/purego v0.11.3
 	github.com/klauspost/compress v1.20.3
@@ -38,5 +37,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/52mzd/dsh-workflow-lite/desktop/nsgo => ../desktop/nsgo

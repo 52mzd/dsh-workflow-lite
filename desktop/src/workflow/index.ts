@@ -1,5 +1,4 @@
-// The desktop UI consumes projections and editable workflow documents separately.
-// A projected task never passes through the file writer.
+export type { WorkflowStep } from '../../../src/sources/specrune/stepDefinitions'
 export {
   buildWorkflow,
   parseWorkflow,
@@ -9,4 +8,3 @@ export {
   type Workflow,
 } from './document'
 export { parsePackage } from './package'
-export { projectTask } from './task'

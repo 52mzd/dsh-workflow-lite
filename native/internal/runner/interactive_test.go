@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// Reuse the Tauri protocol fixture so both backends exercise exactly the
-// same wire messages. Install it outside the disposable workspace.
+// Install the shared protocol fixture outside the disposable workspace.
 func interactiveFixture(t *testing.T, host, prompt string) Turn {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil || !Available() {
@@ -22,7 +21,7 @@ func interactiveFixture(t *testing.T, host, prompt string) Turn {
 	}
 	dir := t.TempDir()
 	program := filepath.Join(dir, "client.cjs")
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "desktop", "src-tauri", "src", "engine", "fixtures", "client.cjs"))
+	data, err := os.ReadFile(filepath.Join("..", "testdata", "client.cjs"))
 	if err != nil {
 		t.Fatal(err)
 	}

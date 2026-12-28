@@ -1,5 +1,4 @@
-// Use the same Vite config, dependency graph and workflow service as Tauri.
-// Only the desktop window adapter differs. Never modify dist/ or vendor src/.
+// Package the workbench and the isolated monitor from the shared workflow sources.
 import { build } from 'vite'
 import { cpSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -43,12 +42,6 @@ for (const file of [
 ]) {
   if (!linked.has(file)) throw Error('缺少原版工作流模块 ' + file)
 }
-if (
-  [...linked].some(
-    (file) => file.includes('virtual:specrune-panel') || file === 'src/panel/index.tsx',
-  )
-)
-  throw Error('Go 版应复用 SpecRune 数据接口，项目管理由工作台呈现。')
 console.log(
   '原版工作流界面已打包，共加载 ' +
     [...linked].filter((file) => file.startsWith('../src/')).length +

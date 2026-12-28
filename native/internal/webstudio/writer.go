@@ -11,8 +11,8 @@ import (
 	"runtime"
 )
 
-// Match Store::writer in the Tauri desktop. Only the per-workspace advisory
-// lock is shared. Neither application reads or migrates the other's history.
+// Keep the lock directory and workspace hash stable across desktop versions.
+// Only the advisory lock is shared, keeping session histories separate.
 func lockWorkspace(root string) (*os.File, error) {
 	base, err := os.UserConfigDir()
 	if runtime.GOOS == "linux" {

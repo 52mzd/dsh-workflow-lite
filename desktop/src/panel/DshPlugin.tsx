@@ -26,10 +26,10 @@ import {
 import './DshPlugin.css'
 
 interface Props {
-  source?: Source
-  record?: RecordActivity
-  begin?: () => boolean
-  finish?: () => void
+  source: Source
+  record: RecordActivity
+  begin: () => boolean
+  finish: () => void
 }
 
 export default function DshPlugin({ source, record, begin, finish }: Props) {
@@ -45,15 +45,14 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
   const writing = useRef(false)
   const generation = useRef(0)
   const native = isNative()
-  const managed = !!source
   const target = /^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(profile)
     ? 'DSH · ' + profile
     : 'DSH · 自定义配置'
-  const action = dshAction(status, source)
+  const action = dshAction(status)
   const install = action === '安装'
   const legacy = action === '卸载旧版'
-  const allowed = !!status && canManageDsh(status, profile, source)
-  const origin = install && source ? source : 'local'
+  const allowed = !!status && canManageDsh(status, profile)
+  const origin = install ? source : 'local'
   const loading = native && !!profile && !status && !readError
 
   useLayoutEffect(() => {
@@ -68,7 +67,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
     setError('')
     setReadError('')
     setNote('')
-    setProfile(managed ? normalizeProfile(name) : name)
+    setProfile(normalizeProfile(name))
     setRefresh((n) => n + 1)
   }
 
@@ -79,20 +78,20 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
       try {
         const info = await readStatus(invoke<DshPluginStatus>('dsh_plugin_status', { profile }))
         if (id !== generation.current) return
-        if ((managed ? normalizeProfile(info.profile) : info.profile) !== profile)
+        if (normalizeProfile(info.profile) !== profile)
           throw Error('DSH 返回的配置名与当前选择不一致，请重新检查。')
         setStatus(info)
-        record?.({
+        record({
           target,
           source: 'local',
           action: '检查',
-          ...dshCheckResult(info, profile, managed ? 'local' : undefined),
+          ...dshCheckResult(info, profile),
         })
       } catch (failure) {
         if (id !== generation.current) return
         const detail = diagnostic(failure) || '无法读取 DSH 插件状态。'
         setReadError(detail)
-        record?.({ target, source: 'local', action: '检查', result: failureResult(detail), detail })
+        record({ target, source: 'local', action: '检查', result: failureResult(detail), detail })
       }
     }
     const timer = window.setTimeout(() => void check(), 180)
@@ -100,7 +99,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
       generation.current++
       window.clearTimeout(timer)
     }
-  }, [native, profile, refresh, record, managed, target])
+  }, [native, profile, refresh, record, target])
 
   function preview() {
     if (!status || !allowed || writing.current) return
@@ -108,7 +107,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
     setPlan(next)
     setNote('')
     setError('')
-    record?.({
+    record({
       target,
       source: origin,
       action: '预览' + action,
@@ -118,7 +117,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
   }
 
   async function apply() {
-    if (!allowed || !plan || writing.current || (begin && !begin())) return
+    if (!allowed || !plan || writing.current || !begin()) return
     writing.current = true
     setBusy(true)
     setPlan(undefined)
@@ -129,7 +128,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
       const message = dshResult(after, plan)
       setStatus(after)
       setNote(message)
-      record?.({
+      record({
         target,
         source: origin,
         action,
@@ -141,7 +140,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
     } catch (failure) {
       const detail = diagnostic(failure) || '未收到 DSH 的执行结果。'
       const result = failureResult(detail)
-      record?.({ target, source: origin, action, result, detail })
+      record({ target, source: origin, action, result, detail })
       if (result === '已取消') setNote('已取消，未应用变更。')
       else {
         // A package manager may have changed the manifest before reporting a failure.
@@ -152,36 +151,31 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
     } finally {
       writing.current = false
       setBusy(false)
-      finish?.()
+      finish()
     }
   }
 
   return (
     <section className="wl-dsh-plugin" aria-label="DSH 宿主插件" aria-busy={busy}>
-      {managed && (
-        <>
-          <div className="wl-dsh-heading">
-            <strong>SpecRune 宿主</strong>
-            <span>内置宿主桥 {loading ? '读取中…' : versionText(status?.localVersion)}</span>
-          </div>
-          <div className="wl-dsh-profiles" role="group" aria-label="常用 DSH 配置">
-            {Object.entries(profiles).map(([key, name]) => (
-              <button
-                type="button"
-                key={key}
-                aria-pressed={key === profile}
-                disabled={busy || !native}
-                onClick={() => reload(key)}
-              >
-                {key === 'desktop' && <AppWindow size={14} />}
-                {name}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+      <div className="wl-dsh-heading">
+        <strong>SpecRune 宿主</strong>
+        <span>内置宿主桥 {loading ? '读取中…' : versionText(status?.localVersion)}</span>
+      </div>
+      <div className="wl-dsh-profiles" role="group" aria-label="常用 DSH 配置">
+        {Object.entries(profiles).map(([key, name]) => (
+          <button
+            type="button"
+            key={key}
+            aria-pressed={key === profile}
+            disabled={busy || !native}
+            onClick={() => reload(key)}
+          >
+            {key === 'desktop' && <AppWindow size={14} />}
+            {name}
+          </button>
+        ))}
+      </div>
       <div className="wl-dsh-tools">
-        {!managed && <strong>DSH</strong>}
         <label>
           配置
           <input
@@ -208,14 +202,13 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
         </datalist>
         <button
           type="button"
-          className={managed ? undefined : 'icon'}
           aria-label="刷新 DSH 插件状态"
           title="刷新 DSH 插件状态"
-          disabled={busy || !native || !profile || (managed && loading)}
+          disabled={busy || !native || !profile || loading}
           onClick={() => reload(profile)}
         >
           <RefreshCw size={14} />
-          {managed && (readError || error ? '重试' : '重新检查')}
+          {readError || error ? '重试' : '重新检查'}
         </button>
         <span
           role="status"
@@ -224,13 +217,15 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
             !status?.residual &&
             status?.declared &&
             status.selected &&
-            (!managed || (allowed && status.bridgeOnly && !hasDshLoadingIssue(status)))
+            allowed &&
+            status.bridgeOnly &&
+            !hasDshLoadingIssue(status)
           }
         >
           {busy
             ? action + '中…'
             : status
-              ? dshStatusLabel(status, source)
+              ? dshStatusLabel(status)
               : loading
                 ? '检查中…'
                 : readError
@@ -241,7 +236,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
           <button
             type="button"
             className="srp-button"
-            data-variant={managed && install ? 'primary' : 'outline'}
+            data-variant={install ? 'primary' : 'outline'}
             disabled={!allowed || busy}
             onClick={preview}
           >
@@ -249,14 +244,14 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
           </button>
         )}
       </div>
-      {managed && status && installedVersions(status) && (
+      {status && installedVersions(status) && (
         <p className="wl-dsh-versions">{installedVersions(status)}</p>
       )}
       {plan && status && allowed ? (
         <div className="wl-dsh-confirm" role="group" aria-label={`确认${action} DSH 插件`}>
           <p>{plan.message}</p>
           {install && !status.initialized && <p>该配置尚未初始化，DSH 将创建它。</p>}
-          {source && !legacy && <p>使用随附的 pnpm，已有配置中的其他依赖须已缓存。</p>}
+          {!legacy && <p>使用随附的 pnpm，已有配置中的其他依赖须已缓存。</p>}
           {legacy ? (
             <div className="wl-dsh-targets">{plan.detail}</div>
           ) : (
@@ -268,7 +263,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
               type="button"
               className="srp-button"
               onClick={() => {
-                record?.({
+                record({
                   target,
                   source: origin,
                   action,
@@ -297,7 +292,7 @@ export default function DshPlugin({ source, record, begin, finish }: Props) {
           <p aria-live="polite">
             {note ||
               (status
-                ? dshGuidance(status, source)
+                ? dshGuidance(status)
                 : !native
                   ? '请在桌面应用中管理 DSH 插件。'
                   : !profile

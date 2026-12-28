@@ -1,4 +1,4 @@
-/** Shared endpoint dispatcher for the DSH and Tauri transports. */
+/** Shared endpoint dispatcher for the DSH and desktop transports. */
 import type { WorkflowLiteEndpoint } from '../../shared/wire.ts'
 import { dispatchConfig } from './config.ts'
 import { dispatchFollow } from './follow.ts'

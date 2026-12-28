@@ -396,10 +396,6 @@
 .sheet :global(.wl-dsh-tools) input {
   border: 1px solid var(--edge);
 }
-.sheet :global(.wl-dsh-tools) button:global(.icon) {
-  padding: 5px;
-  width: 29px;
-}
 .sheet :global(.wl-dsh-plugin) > p {
   margin-top: 10px;
 }

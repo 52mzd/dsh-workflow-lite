@@ -222,7 +222,7 @@ test('a matched rejection survives a missing or corrupt state file and still rep
       context.root = root
       await assert.rejects(reject(request, row, { session: 'old' }), /会话/)
       assert.equal((await ofInstance(rpc, row.instance)).outcome, 'sent')
-      // If "started" failed while binding, Rust has not yet saved a session.
+      // If "started" failed while binding, the desktop has not yet saved a session.
       await assert.rejects(reject(request, row, missing ? { session: 'starting' } : {}), /状态/)
       await restart()
       const stored = await ofInstance(rpc, row.instance)

@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/52mzd/dsh-workflow-lite/desktop/nsgo/web"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/runner/testclient"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/web"
 )
 
 // Use native records so identity checks exercise the same creation times as

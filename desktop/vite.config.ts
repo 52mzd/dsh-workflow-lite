@@ -1,4 +1,3 @@
-import { specRunePanel } from './panel-adapter'
 import { defineConfig } from 'vite'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
@@ -10,10 +9,8 @@ export default defineConfig({
     'import.meta.env.WORKFLOW_VERSION': JSON.stringify(version('../package.json')),
   },
   clearScreen: false,
-  plugins: [specRunePanel()],
   server: {
     fs: { allow: [fileURLToPath(new URL('..', import.meta.url))] },
-    watch: { ignored: ['**/src-tauri/**'] },
   },
   resolve: {
     dedupe: [

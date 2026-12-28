@@ -43,7 +43,7 @@ import {
   type Workspaces,
 } from './workspaces.ts'
 
-// The Rust adapter records only explicit phase-step calls, not shell text or
+// The desktop adapter records only explicit phase-step calls, not shell text or
 // replies. Restore their event shape for the upstream parser without fabricating
 // timestamps, task start events or subagent calls.
 function snapshot(cwd: string, steps: string[]) {

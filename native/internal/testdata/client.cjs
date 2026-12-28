@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A local, deterministic host for the Rust stdio integration tests.
+// A deterministic stdio client for the runner and webstudio tests.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { createInterface } = require('node:readline')

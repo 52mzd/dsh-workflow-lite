@@ -140,7 +140,7 @@ function reasonOf(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-// A prepared instance reserves its fire until Rust replies. Session UUIDs used
+// A prepared instance reserves its fire until the desktop replies. Session UUIDs used
 // during preparation must never become historical client session IDs.
 export class DesktopFires extends TriggerStore {
   prepare?: (detail: FireDetail) => Promise<Delivery>

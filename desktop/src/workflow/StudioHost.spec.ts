@@ -1,10 +1,10 @@
-import { invoke } from '@tauri-apps/api/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { rpcTarget } from '../../../src/shared/wire'
 import type { Run } from '../model'
+import { invoke } from '../shell'
 import { studioHost, type StudioProps } from './StudioHost'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+vi.mock('../shell', () => ({ invoke: vi.fn() }))
 const send = vi.mocked(invoke)
 const root = '/work/项目'
 

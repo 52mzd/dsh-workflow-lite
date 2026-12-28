@@ -42,7 +42,6 @@
     "vite.config.ts"
   ],
   "exclude": [
-    "src-tauri",
     "dist"
   ]
 }

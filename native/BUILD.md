@@ -1,12 +1,13 @@
 # 构建 SpecRune 桌面版与同步上游 Workflow Lite
 
-在完整仓库中开发，保留根目录的 `src/`、`desktop/` 和 `native/`。准备 Go 1.27.5、Node.js 24 或更高版本和 npm。NSGo CLI 使用 [go.mod](go.mod) 固定的 v0.7.0。打包还需要 curl 和 tar，Linux 主机打包 Windows 时需要 unzip。macOS 构建需要 Xcode Command Line Tools。
+在完整仓库中开发，保留根目录的 `src/`、`desktop/` 和 `native/`。准备 Go 1.27.5、满足[根目录要求](../package.json)的 Node.js（建议 24.24.0）、pnpm 和 npm。NSGo CLI 使用 [go.mod](go.mod) 固定的 v0.7.0。打包还需要 curl 和 tar，Linux 主机打包 Windows 时需要 unzip。macOS 构建需要 Xcode Command Line Tools。
 
 ## 首次启动
 
-从仓库根目录安装桌面工作区已有的依赖。
+从仓库根目录分别安装原版编辑器和桌面工作区的依赖。跳过根目录安装会导致共享源码无法解析依赖。
 
 ```sh
+pnpm install --frozen-lockfile --ignore-scripts
 cd desktop
 npm ci
 cd ../native
@@ -44,6 +45,8 @@ node desktop/scripts/go-hosts-prepare.mjs /path/to/SpecRune
 | `make files` | 上述六个桌面目标，需在 Mac 上运行 |
 
 没有 Make 时可在 `desktop/` 运行 `npm run package:go-studio -- macos_arm64`，多个目标用逗号分隔。请随程序一起分发整个目录。单独运行 NSGo 的裸构建命令不会装配前端和服务。macOS 使用临时签名，未做公证。Windows 需要 WebView2，Linux 需要 NSGo 桌面依赖和 WebKitGTK 6.0。
+
+[桌面构建任务](../.github/workflows/desktop.yml)在拉取请求中运行无窗口检查。手动运行时额外生成 macOS arm64、Windows x64 和 Linux x64 三个压缩包。各平台运行时和服务均随包提供。托管构建机默认使用已发布的宿主资源。
 
 ## 节日开屏
 
@@ -99,7 +102,7 @@ set "WL_STUDIO_MEMORY="
 
 ## 同步 SpecRune 服务
 
-在 `desktop/` 运行 `npm run specrune -- --check ../../SpecRune`，核对 DSH 面板文件和版本。升级时运行 `npm run specrune -- --sync ../../SpecRune` 后再次检查，保留上游许可证。Go 桌面版打包服务端路由和私有管道适配器，项目界面在 `desktop/src/workflow/studio/` 中维护。构建会检查独立的插件页面没有混入 Go 版。
+在 `desktop/` 运行 `npm run specrune`，核对随包的面板服务文件和版本。新版 SpecRune 已将面板从 DSH 插件移出。需要对比原始源码时，使用[面板记录](../desktop/panel/README.md)中指定的版本，执行 `npm run specrune -- --check /path/to/SpecRune`。升级时指定含该服务的源码目录，运行 `npm run specrune -- --sync /path/to/SpecRune` 后再次检查，保留上游许可证。Go 桌面版打包服务端路由和私有管道适配器，项目界面在 `desktop/src/workflow/studio/` 中维护。构建会检查工作台包含原版画布、项目管理及宿主安装界面。
 
 Codex 安装器单独同步。在 `desktop/` 运行 `npm run specrune:codex -- --check ../../SpecRune` 对照源文件，用 `npm run specrune:codex -- --sync` 更新[本地快照](../desktop/panel/README.md#codex-本地安装)。项目模式和桌面版的 Goal 使用仓库内的快照，按目标平台编译 Goal。全局模式组合锁定的上游适配器和本地插件注册逻辑。Windows 仅打包基础宿主组件。
 

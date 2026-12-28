@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BookOpen, FileText, RefreshCw, X } from 'lucide-react'
 import { errorMessage } from '../../../../src/client/rpc'
-import primitives from '../../panel/Primitives'
+import { MarkdownText } from '../../panel/MarkdownText'
 import type { TaskRow } from './model'
 import { loadTaskDocuments, readSpec, type DocEntry } from './TaskDocumentsModel'
 import css from './TaskDocuments.module.css'
@@ -40,7 +40,7 @@ export function DocumentText({ content, truncated }: { content: string; truncate
     <>
       {truncated && <div className={css.note}>文档较长，仅显示前 1 MiB。</div>}
       {content ? (
-        <primitives.MarkdownText text={content} labels={labels} />
+        <MarkdownText text={content} labels={labels} />
       ) : (
         <div className={css.note}>文档为空</div>
       )}

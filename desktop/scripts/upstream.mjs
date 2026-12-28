@@ -12,7 +12,7 @@ const help = `node desktop/scripts/upstream.mjs [--fetch] [--check] [--verify]
 默认只读本地 upstream/main，对照当前工作区的桌面依赖。
 --fetch   仅获取 upstream 的 main
 --check   试合并已提交的 HEAD 与 upstream/main，冲突时退出码为 1
---verify  在当前工作区构建、测试桌面端和已安装依赖的插件，不切分支`
+--verify  在当前工作区构建、测试原生工作台和插件，不切分支`
 
 function git(root, args, env = {}, allowed = [0]) {
   const result = spawnSync('git', args, {
@@ -62,7 +62,7 @@ function specifiers(ts, path) {
   return edges
 }
 
-// Only the workflow adapter can import plugin code. Follow indirect edges as well.
+// Follow the workflow adapter and the step labels shared with the local service.
 async function imports(root) {
   const { default: ts } = await import('typescript').catch(() => {
     throw new Error('未安装 TypeScript，请先在 desktop 执行 npm ci')
@@ -72,15 +72,16 @@ async function imports(root) {
   const direct = new Set()
   const shared = new Set()
   const packages = new Set()
-  const queue = new Set(['desktop/src/main.tsx'])
-  const goEntry = 'desktop/src/workflow/GoStudio.tsx'
-  if (existsSync(join(root, goEntry))) queue.add(goEntry)
+  const queue = new Set([
+    'desktop/src/workflow/GoStudio.tsx',
+    'desktop/src/workflow/ring/monitor.js',
+  ])
   const tsOptions = { moduleResolution: ts.ModuleResolutionKind.Bundler }
   for (const file of queue) {
     const path = join(root, file)
-    const adapter = file.startsWith('desktop/src/workflow/')
+    const adapter =
+      file.startsWith('desktop/src/workflow/') || file === 'desktop/shared/specRuneSteps.ts'
     for (const { spec, typeOnly } of specifiers(ts, path)) {
-      if (file === 'desktop/src/panel/index.tsx' && spec === 'virtual:specrune-panel') continue
       if (!spec.startsWith('.')) {
         if (typeOnly && hostTypes.has(spec)) continue
         const pkg = spec
@@ -92,9 +93,9 @@ async function imports(root) {
         if (adapter || shared.has(file)) packages.add(pkg)
         continue
       }
-      const asset = /\.(css|svg|png|webp)$/i.test(spec)
+      const asset = /\.(css|svg|png|webp|html|txt)(\?raw)?$/i.test(spec)
       const resolved = asset
-        ? resolve(dirname(path), spec)
+        ? resolve(dirname(path), spec.replace(/\?raw$/, ''))
         : ts.resolveModuleName(spec, path, tsOptions, ts.sys).resolvedModule?.resolvedFileName
       if (!resolved || !existsSync(resolved)) throw new Error(`${file} 找不到 ${spec}`)
       const target = relative(root, resolved).split(sep).join('/')
@@ -154,24 +155,17 @@ function verify(root, log) {
     const result = spawnSync(command, args, {
       cwd: join(root, dir),
       stdio: 'inherit',
-      shell: process.platform === 'win32' && command !== 'cargo',
+      shell: process.platform === 'win32',
       env,
     })
     if (result.error) throw result.error
     if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} 未通过`)
   }
-  run('desktop', 'npm', 'run', 'specrune')
-  run('desktop', 'npm', 'run', 'build')
-  run('desktop', 'npm', 'test')
-  run('desktop/src-tauri', 'cargo', 'test', '--locked')
   if (!existsSync(join(root, 'node_modules/typescript/package.json'))) {
-    log(
-      '跳过插件校验和主机类型检查。请在根目录执行 pnpm install --frozen-lockfile 后重跑 --verify。',
-    )
-    return
+    throw new Error('请先在根目录执行 pnpm install --frozen-lockfile --ignore-scripts')
   }
-  // Plugin types reference Cordis. Only the full checkout has those declarations.
-  run('desktop', 'npm', 'run', 'typecheck:host')
+  run('desktop', 'npm', 'run', 'specrune')
+  run('desktop', 'npm', 'run', 'check:go-studio')
   for (const task of ['build:types', 'build', 'typecheck', 'lint', 'test'])
     run('.', 'pnpm', 'run', task)
 }
@@ -226,7 +220,9 @@ export async function audit(root, flags, log = console.log) {
   )
   log(`HEAD ${head.slice(0, 10)} · 本地独有 ${ahead} 个提交 · 上游待合并 ${behind} 个提交`)
   if (behind !== '0') log(read('log', '-6', '--format=  %h %s', `${head}..${tip}`))
-  if (read('status', '--porcelain', '--', 'desktop', 'src', 'tsconfig.json', 'package.json'))
+  if (
+    read('status', '--porcelain', '--', 'desktop', 'native', 'src', 'tsconfig.json', 'package.json')
+  )
     log('工作区有未提交改动。依赖扫描使用当前文件，试合并只看已提交的 HEAD。')
   const { direct, shared, packages } = await imports(root)
   const files = read('diff', '--name-only', '--no-renames', '-z', base, tip, '--')
@@ -241,7 +237,7 @@ export async function audit(root, flags, log = console.log) {
     else if (shared.has(file)) log(`  [间接] ${file}`)
     else if (file.startsWith('src/host/') || file.startsWith('skills/workflow-trigger/'))
       log(`  [主机] ${file}`)
-    else if (review.has(file) || file.startsWith('desktop/')) log(`  [复核] ${file}`)
+    else if (review.has(file) || /^(desktop|native)\//.test(file)) log(`  [复核] ${file}`)
   }
   const version = (pkg, name) => pkg.dependencies?.[name] ?? pkg.devDependencies?.[name]
   const names = new Set([

@@ -65,8 +65,7 @@ interface Summary {
   steps: StepResult[]
 }
 
-// StudioHost accepts the same session picker as the Rust shell. Project
-// summaries intentionally omit prompts, transcripts and pending requests.
+// Project summaries intentionally omit prompts, transcripts and pending requests.
 export function canvasSessions(root: string, rows: Summary[], tasks: TaskRow[]): SessionRun[] {
   const current = new Map(tasks.filter(canLink).map((t) => [t.id, t.generation]))
   return rows

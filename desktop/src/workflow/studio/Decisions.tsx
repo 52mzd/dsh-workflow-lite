@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowRightLeft, ArrowUpRight, ShieldQuestion } from 'lucide-react'
 import { ClientQuestions } from '../../ClientQuestions'
-import { type Answer, type RelayHost, type Run, names } from '../../model'
+import { type InputReply, type RelayHost, type Run, names } from '../../model'
 import { invoke } from '../../shell'
 import css from './Records.module.css'
 
@@ -13,15 +13,31 @@ interface Props {
   stage?: { title: string; reveal?(): void }
   refresh?(): Promise<void>
 }
+
+export function sendDecision(
+  root: string,
+  id: string,
+  question: string,
+  decision: boolean | InputReply,
+) {
+  const reply =
+    typeof decision === 'boolean'
+      ? { allow: decision }
+      : decision.kind === 'submit'
+        ? { allow: true, answers: decision.answers }
+        : { allow: false }
+  return invoke<void>('studio_answer', { root, id, question, reply })
+}
+
 export function Decision({ id, root, host, question: q, stage, refresh }: Props) {
   const [busy, lock] = useState(false)
   const [error, fail] = useState('')
-  async function answer(allow: boolean, answers?: Answer[]) {
+  async function answer(decision: boolean | InputReply) {
     if (busy) return
     lock(true)
     fail('')
     try {
-      await invoke('studio_answer', { root, id, question: q.id, reply: { allow, answers } })
+      await sendDecision(root, id, q.id, decision)
     } catch (e) {
       fail(String(e))
       lock(false)
@@ -48,11 +64,7 @@ export function Decision({ id, root, host, question: q, stage, refresh }: Props)
       {q.kind === 'input' ? (
         <>
           {stage && source}
-          <ClientQuestions
-            host={host}
-            items={q.items}
-            reply={(r) => (r.kind === 'cancel' ? answer(false) : answer(true, r.answers))}
-          />
+          <ClientQuestions host={host} items={q.items} reply={answer} />
         </>
       ) : (
         <>

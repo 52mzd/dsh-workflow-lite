@@ -1,4 +1,4 @@
-import { invoke, isNative, onCloseRequest } from './shell'
+import { invoke, onCloseRequest } from './shell'
 import { type RefObject, useEffect } from 'react'
 import type { EditorActions } from './workflow/Studio'
 
@@ -53,12 +53,5 @@ async function flush(editor: Editor): Promise<boolean> {
 }
 
 export function useClose(editor: Editor, notify: Notify) {
-  useEffect(() => {
-    if (!isNative()) return
-    const handle = closeHandler(editor, notify)
-    const listener = onCloseRequest(handle).catch(() =>
-      notify('无法接收退出前的保存请求，请先确认工作流已保存。'),
-    )
-    return () => void listener.then((unlisten) => unlisten?.())
-  }, [editor, notify])
+  useEffect(() => onCloseRequest(closeHandler(editor, notify)), [editor, notify])
 }
