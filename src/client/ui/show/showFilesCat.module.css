@@ -21,6 +21,9 @@
   width: 100%;
   height: 100%;
   overflow: visible;
+  /* 只收起图形，保留文件数量的字号和原来的悬停区域。 */
+  transform-origin: bottom center;
+  scale: var(--wl-show-mark-scale, none);
 }
 
 /* ── 各层 ── */

@@ -184,6 +184,6 @@ file that no row links is reported as an `index-orphan`.
 
 来源：12-29-specrune-command-labels（2026-12-29）。
 
-步骤库和流程框按已确认的步骤角色显示主要技能或子代理的短名，收尾步骤同时保留 CLI。悬停和详情列全调用名、用途及触发条件，按需派发的子代理应注明可由主会话承担。核对名称时使用实际的技能和子代理识别规则，历史记录只采信已有执行证据。验证见 `tests/host/workflowSteps.spec.ts` 和 `tests/client/cliBadges.spec.tsx`。
+步骤库列表只列图标、名称和用途，选中后在详情查阅调用。流程框按已确认的步骤角色在标题下方单独一行显示短名或 CLI，沿用图标的实际颜色，避免短名随标题长度换行或额外颜色被误读成状态。收尾步骤同时显示技能短名和 CLI。悬停和详情列全调用名、用途及触发条件，按需派发的子代理应注明可由主会话承担。核对名称时使用实际的技能和子代理识别规则，历史记录只采信已有执行证据。验证见 `tests/host/workflowSteps.spec.ts`、`tests/client/cliBadges.spec.tsx` 和 `tests/cdp-ui.mjs`。
 
-来源：12-29-specrune-step-invocations（2026-12-29）。
+来源：12-29-specrune-step-invocations（2026-12-29）。按 12-29-step-label-layout（2026-12-29）更新列表和卡片的显示规则。

@@ -966,23 +966,11 @@ async function run(session) {
   )
   await session.evaluate(clickTestId('wl-lib-section-tasks'))
   await waitFor(session, exists('wl-lib-preset-tasks-create-task'))
-  const cliSteps = await session.evaluate(`
-    [...document.querySelectorAll('[data-testid^="wl-lib-preset-tasks-"]')]
-      .filter(el => el.querySelector('[data-testid="wl-step-cli"]')?.textContent === 'CLI')
-      .map(el => el.dataset.testid.slice('wl-lib-preset-tasks-'.length))
-  `)
   check(
-    cliSteps.join() === 'create-task,context,activate,archive',
-    `步骤库只标注四个有直接指令的步骤，实际为 ${cliSteps.join()}`,
-  )
-  const callNames = await session.evaluate(`
-    [...document.querySelectorAll('[data-testid^="wl-lib-preset-tasks-"] [data-testid="wl-step-call"]')]
-      .map(el => el.textContent)
-  `)
-  check(
-    callNames.join() ===
-      'brainstorm,research,before-dev,review,implement,break-loop,update-spec,finish-work',
-    `步骤库应直接显示主要调用的短名，实际为 ${callNames.join()}`,
+    await session.evaluate(`
+      !document.querySelector('[data-testid^="wl-lib-preset-"] :is([data-testid="wl-step-cli"], [data-testid="wl-step-call"])')
+    `),
+    '步骤库的预设中不显示调用标记',
   )
   const calls = `[...document.querySelectorAll('[data-testid="wl-step-calls"] code')].map(el => el.textContent)`
   await session.evaluate(clickTestId('wl-lib-preset-tasks-review'))
@@ -1011,7 +999,22 @@ async function run(session) {
     `document.querySelector('.react-flow__node[data-id="tasks-research"] [data-testid="wl-step-call"]')?.textContent === 'research'`,
   )
   await waitFor(session, `${calls}.join() === 'specrune_research'`)
-  pass('技能、子代理与指令分别显示，添加调研步骤后保留说明并独立保存执行内容')
+  check(
+    await session.evaluate(`(() => {
+      const card = document.querySelector('.react-flow__node[data-id="tasks-research"]')
+      const icon = card.querySelector('[data-icon]')
+      const call = card.querySelector('[data-testid="wl-step-call"]')
+      const title = card.querySelector('[data-wl-tip-overflow]')
+      const name = title.getBoundingClientRect()
+      const label = call.getBoundingClientRect()
+      const style = getComputedStyle(call)
+      return getComputedStyle(icon).color === style.color &&
+        style.borderTopWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+        Math.abs(name.left - label.left) < 1 && name.bottom <= label.top + 0.5
+    })()`),
+    '调研短名应使用图标颜色，无边框和底色，在标题下方左对齐',
+  )
+  pass('步骤库仅列名称和用途，选中可查调用详情，加入流程后在标题下显示同色短名')
   await session.evaluate(clickTestId('wl-lib-preset-tasks-create-task'))
   const createCommand = `document.querySelector('[data-testid="wl-step-commands"] code')?.textContent`
   await waitFor(session, `${createCommand}?.startsWith('specrune task create ')`)

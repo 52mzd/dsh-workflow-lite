@@ -13,7 +13,7 @@ A workflow is made of **steps** and **connections**. A step says what to do; con
 - Right-click an empty spot on the canvas and choose the step to add.
 - Select a step and click **Add next step**.
 
-![Short names identify the primary skill or subagent. CLI indicates a direct command. Record and archive shows both finish-work and CLI.](../../../../assets/shots/en/library.webp)
+![Select a step in the library to see its skills, commands and file notes in the side panel.](../../../../assets/shots/en/library.webp)
 
 - **Basics** includes blank steps, resources, user input, memory and triggers, along with the general-purpose Recon, Implement, Review, Fix and Summarise steps.
 - The **SpecRune workflow steps** group follows the default SpecRune workflow. After adding or copying a step, describe what it should do in **Request**, or leave it blank. The step keeps its built-in instructions when it runs.
@@ -29,8 +29,8 @@ Select a step and edit it in the right panel.
 |---|---|
 | Name | Shown on the canvas and in the plan. |
 | Prompt | Tells the executor what to do and what to produce; handed over word for word. |
-| SpecRune call reference | Hover over a short name or select a step to see the full names, roles and conditions. For example, Independent review uses the `specrune-review` skill and can delegate the review to `specrune_check` in Codex. |
-| SpecRune commands | Select a step marked CLI to see its commands and their purposes. For Research, `research` investigates the question and `specrune dispatch` only records the assignment. These labels describe the workflow and do not confirm that a step ran. |
+| SpecRune call reference | On the canvas, the short name below the title matches the step icon’s color. Hover over it or select the step to see full names and when each skill or subagent applies. For example, Independent review uses the `specrune-review` skill and can delegate to `specrune_check` in Codex. |
+| SpecRune commands | CLI on a card indicates a direct command. Record and archive shows `finish-work · CLI`. Select the step to see its commands. For Research, `research` investigates the question and `specrune dispatch` only records the assignment. Labels describe available actions and say nothing about execution status. |
 | SpecRune task artifacts | The library, canvas, saved templates and runs show which files a step uses, where they live and when they are created. For example, review and fix share `review.md`. These notes do not add resource cards that write files. |
 | Description | A one-line summary, for people only. |
 | Icon and color | Click **Change icon and color** to choose. |

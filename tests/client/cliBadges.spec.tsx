@@ -151,7 +151,7 @@ describe.each([
 ] as const)('步骤的调用标记（%s）', (_, dictionary) => {
   const t: T = (key) => dictionary[key]
 
-  it('步骤库和示例的两种画布保留四个 CLI，显示主要调用并在提示和读屏里列全', () => {
+  it('步骤库只展示名称和说明，保持全部预设可拖动', () => {
     const library = renderToStaticMarkup(
       <Library
         t={t}
@@ -163,17 +163,20 @@ describe.each([
       />,
     )
     const items = library.split('</button>')
-    expect(items.filter((item) => item.includes(badge))).toHaveLength(direct.size)
-    expect(items.filter((item) => item.includes(callBadge))).toHaveLength(8)
+    expect(library).not.toContain(badge)
+    expect(library).not.toContain(callBadge)
     for (const preset of TASK_PRESETS) {
       const item = need(
         items.find((item) => item.includes(`data-testid="wl-lib-preset-${preset.id}"`)),
       )
       const { number } = need(preset.task)
-      checkBadges(item, t, number)
+      expect(item).toContain(t(preset.descKey))
       expect(item).toContain('draggable="true"')
       expect(item).toContain(`>${number} ${t(preset.labelKey)}<`)
     }
+  })
+
+  it('两种画布保留四个 CLI，显示主要调用并在提示和读屏里列全', () => {
     const nodes = tasksStarterGraph(t).nodes.filter(isStep)
     expect(nodes).toHaveLength(14)
     for (const node of nodes) {
@@ -233,10 +236,12 @@ describe.each([
       id: 'custom',
       type: NODE_TYPE,
       position: { x: 0, y: 0 },
-      data: { label, prompt },
+      data: { label, prompt, color: 'pink' },
     }
     for (const html of cards(t, node)) {
       checkBadges(html, t, '3.4')
+      expect(html.indexOf(callBadge)).toBeLessThan(html.indexOf(badge))
+      expect(html).toContain('data-color="pink"')
       expect(html).toContain(label)
       expect(html).toContain(`>${request}<`)
     }

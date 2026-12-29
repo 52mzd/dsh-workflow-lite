@@ -441,18 +441,6 @@ path.line[data-lit="true"] {
   padding-right: 22px;
 }
 
-/* 只有 CLI 时，长名称沿用定义图的两行高度。有技能或子代理时，StepTitle 会留出第二行。 */
-.stepHead .badgedTitle {
-  display: -webkit-box;
-  font-size: var(--wl-fs-meta);
-  line-height: 15px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-
 /* 实例比模板多一枚状态按钮，给带步骤编号的短标题留出完整一行。 */
 .step[data-run] {
   padding-inline: 5px 6px;
@@ -480,8 +468,15 @@ path.line[data-lit="true"] {
   letter-spacing: -0.02em;
 }
 
-/* 带调用标记时，给状态按钮和至多三位的序号角片留出间隔。 */
+/* 两行标题靠近上下边缘，角标在原有的走线预留区内向外收，避开标题与轮次。 */
+.step[data-badges] {
+  --wl-show-mark-scale: 0.7;
+}
+
+/* 状态按钮和三位序号之间留白后，短名一行最窄约 83px。比例字体能完整排下收尾的两项调用。 */
 .step[data-badges] .stepHead {
+  --wl-fs-body: var(--wl-fs-meta);
+  --wl-call-font: "Helvetica Neue", Arial, "Liberation Sans", sans-serif;
   gap: 3px;
   padding-right: 28px;
 }
@@ -522,6 +517,11 @@ path.line[data-lit="true"] {
   color: var(--wl-executor);
   --wl-face-gap: var(--wl-panel);
   --wl-face-eye: var(--wl-executor-eye);
+}
+
+.step[data-badges] :is(.memoryMark, .executorMark) {
+  transform-origin: top left;
+  scale: var(--wl-show-mark-scale);
 }
 
 /*

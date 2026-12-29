@@ -110,9 +110,7 @@ export const ShowStep = memo(function ShowStep(props: {
         <StepMark look={look} className={css.stepMark} />
         {/* 名字被省略时不另弹提示：悬停弹出的短卡里写全。 */}
         <StepTitle badges={badges}>
-          <span className={cx(face.title, badges && css.badgedTitle)}>
-            {labelOf(node.id, node.data.label)}
-          </span>
+          <span className={face.title}>{labelOf(node.id, node.data.label)}</span>
         </StepTitle>
         {state !== undefined && (
           <RunChip

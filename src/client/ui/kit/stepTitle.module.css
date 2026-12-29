@@ -1,72 +1,23 @@
-.row {
-  display: flex;
+.stack {
+  display: grid;
   flex: 1 1 auto;
-  gap: 2px 5px;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
   min-width: 0;
 }
 
-/* 标记紧跟短标题，左右的图标和操作不参与收缩。 */
-.row > :first-child {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.wrap {
-  flex-wrap: wrap;
-}
-
-/* 卡片标题区只有图标的 28px 高。长标题省略，短名换行，库里的名称仍可折行。 */
-.compact {
-  row-gap: 0;
-}
-
-.row.compact > :first-child {
+/* 28px 图标高度内固定两行。项目定义图的长标题也只占第一行。 */
+.stack > span:first-child {
   display: block;
-  line-height: 14px;
+  line-height: 15px;
   white-space: nowrap;
 }
 
-/* 收尾的 CLI 与标题同排，第二排留给完整的 finish-work。 */
-.pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 3px;
-}
-
-.pair > :last-child {
-  grid-column: 1 / -1;
-  justify-self: start;
-}
-
-.badge {
-  --wl-badge: var(--wl-accent);
-  flex: none;
-  padding: 0 3px;
-  border: 1px solid color-mix(in srgb, var(--wl-badge) 35%, transparent);
-  border-radius: calc(5px * var(--wl-round, 1));
-  background: light-dark(
-    color-mix(in srgb, var(--wl-badge) 8%, var(--wl-panel)),
-    color-mix(in srgb, var(--wl-badge) 18%, var(--wl-panel))
-  );
-  color: color-mix(in srgb, var(--wl-badge) 75%, var(--wl-text));
-  font: 700 var(--wl-fs-micro) / 14px var(--wl-mono);
+.calls {
+  display: flex;
+  gap: 2px;
+  color: var(--wl-tint);
+  font: 500 var(--wl-fs-micro) / 12px var(--wl-call-font, var(--wl-mono));
   letter-spacing: normal;
   white-space: nowrap;
-}
-
-.badge[data-kind="cli"] {
-  color: var(--wl-accent-text);
-}
-
-.badge[data-kind="skill"] {
-  --wl-badge: var(--wl-c-teal);
-}
-
-.badge[data-kind="agent"] {
-  --wl-badge: var(--wl-c-violet);
-}
-
-.compact .badge {
-  line-height: 12px;
 }

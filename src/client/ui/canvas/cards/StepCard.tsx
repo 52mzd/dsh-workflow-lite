@@ -10,6 +10,7 @@ import type { ResourceRole } from '../../../../shared/resources.ts'
 import { STEP_SPOTS } from '../../../model/route.ts'
 import face from '../../faces/card.module.css'
 import { RunChip } from '../../faces/RunChip.tsx'
+import { tintStyle } from '../../faces/tint.ts'
 import { cx } from '../../kit/cx.ts'
 import { Icon } from '../../kit/Icon.tsx'
 import { StepMark } from '../../kit/StepMark.tsx'
@@ -133,7 +134,7 @@ export const StepCard = memo(function StepCard(props: NodeProps<StepFlowNode>): 
         position={Position.Left}
         className={cx(shared.handle, shared.hStepIn)}
       />
-      <div className={face.head}>
+      <div className={face.head} style={data.badges ? tintStyle(data.look.color) : undefined}>
         <StepMark look={data.look} />
         <StepTitle badges={data.badges}>
           <span className={face.title} data-wl-tip={data.title} data-wl-tip-overflow>
