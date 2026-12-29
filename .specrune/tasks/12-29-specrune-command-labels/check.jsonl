@@ -1,0 +1,3 @@
+{"file":".specrune/spec/frontend/index.md","reason":"核对标准预设、自定义步骤与只读状态，检查双语和两种界面的展示。"}
+{"file":".specrune/tasks/12-29-specrune-command-labels/research/command-roles.md","reason":"核对 14 步中的直接命令、辅助命令和技能，不把命令名当作执行记录。"}
+{"file":".specrune/tasks/12-29-specrune-command-labels/research/command-surfaces.md","reason":"复用预设身份与现有步骤详情，覆盖库、画布和只读界面。"}
