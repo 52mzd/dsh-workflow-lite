@@ -1,0 +1,2 @@
+{"file":".specrune/spec/frontend/index.md","reason":"保持步骤库、画布、历史与星环对同一预设的说明一致，保留原始需求和执行状态。"}
+{"file":".specrune/tasks/12-29-specrune-step-invocations/research/invocation-map.md","reason":"核对标准流程已有的六个技能、三个子代理及派发条件，区分 CLI、技能和子代理，避免把按需说明当成执行记录。"}
