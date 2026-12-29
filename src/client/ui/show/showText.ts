@@ -12,6 +12,7 @@ import type { InputAnswer, WorkflowNode } from '../../../shared/types.ts'
 import { findMemory } from '../../app/memories.ts'
 import type { T } from '../../i18n.ts'
 import type { ShowLine } from '../../model/showLayout.ts'
+import { taskRequest } from '../../model/taskRequest.ts'
 
 /** 卡片上的名字：写了名字用名字，没写用 id（和编辑画布的卡片一样）。 */
 export function labelOf(id: string, label: string | undefined): string {
@@ -49,7 +50,8 @@ export function descOf(node: WorkflowNode): string {
   if (!isStep(node)) return ''
   const desc = node.data.description?.trim() ?? ''
   if (desc !== '') return desc
-  return (node.data.prompt ?? '').replace(/\s+/gu, ' ').trim().slice(0, 120)
+  const text = taskRequest(node.data, node.id)?.text ?? node.data.prompt ?? ''
+  return text.replace(/\s+/gu, ' ').trim().slice(0, 120)
 }
 
 /** 线上牌子上的字：标签优先，其次是条件；都没有、只管先后的线写「只管先后」。 */

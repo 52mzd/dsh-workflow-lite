@@ -30,8 +30,8 @@ export function PreviewCard(props: {
   /** 小标题（可以带改过的小圆点）。 */
   label: React.ReactNode
   text: string
-  /** 卡片省略已在旁边列出的内容时，查看和复制仍使用全文。 */
-  previewText?: string
+  /** 只读卡片复制用户填写的原文时保留首尾空白。 */
+  preserveWhitespace?: boolean
   /** 弹窗：标题、左边的图标块、标题下面一行、收在「说明」开关里的说明。 */
   name: string
   badge: React.ReactNode
@@ -60,7 +60,7 @@ export function PreviewCard(props: {
     if (resetKey === undefined) return
     setOpen(autoEdit === true && edit !== undefined ? 'edit' : null)
   }, [resetKey, autoEdit, edit !== undefined])
-  const text = edit === undefined ? props.text.trim() : props.text
+  const text = edit === undefined && !props.preserveWhitespace ? props.text.trim() : props.text
   const empty = text.trim() === ''
   const close = (): void => {
     setOpen(null)
@@ -109,7 +109,7 @@ export function PreviewCard(props: {
         data-testid={`${props.testId}-card`}
         onClick={() => setOpen(empty && edit !== undefined ? 'edit' : 'view')}
       >
-        {empty ? (edit?.placeholder ?? '') : (props.previewText ?? text)}
+        {empty ? (edit?.placeholder ?? '') : text}
       </button>
       {props.help !== undefined && <p className={ins.help}>{props.help}</p>}
       {open !== null && (

@@ -1,0 +1,31 @@
+{
+  "id": "specrune-kernel-visualization",
+  "name": "specrune-kernel-visualization",
+  "title": "由 SpecRune 内核提供步骤正文和执行上下文",
+  "description": "用户只输入真实需求，工作台按项目当前 SpecRune 流程展示原生步骤和正文，使用现有执行入口，不在应用中另写执行模板。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-29",
+  "completedAt": "2026-12-29",
+  "branch": "codex/specrune-cli-integration",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-29-specrune-guide-reader",
+    "12-29-specrune-project-steps",
+    "12-29-specrune-request-entry"
+  ],
+  "parent": null,
+  "decompose_reason": "步骤来源与使用同一个项目和同一份内核指令，最终验收需要贯穿展示与使用。根据运行边界的调研决定是否分期。",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

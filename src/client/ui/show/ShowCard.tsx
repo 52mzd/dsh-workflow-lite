@@ -39,6 +39,7 @@ import type { HostAccess } from '../../app/host.ts'
 import { findMemory } from '../../app/memories.ts'
 import type { T } from '../../i18n.ts'
 import { mcpItemView } from '../../model/mcpStatus.ts'
+import { taskRequest } from '../../model/taskRequest.ts'
 import { durationText } from '../../model/time.ts'
 import type { RunNodeDecor } from '../canvas/Canvas.tsx'
 import tints from '../faces/kindTint.module.css'
@@ -482,7 +483,9 @@ function stepCard(env: CardEnv, node: StepNode): [React.ReactNode, React.ReactNo
   const failed = run?.status === 'failed' && error !== ''
   const result = failed ? error : summary
   const took = tookOf(state)
-  const prompt = node.data.prompt?.trim() ?? ''
+  const request = taskRequest(node.data, node.id)
+  const prompt = request?.text ?? node.data.prompt ?? ''
+  const promptLabel = t(request ? 'step.request' : 'ins.prompt')
 
   // 底部：读、写、问、记忆。
   const nodes = nodeIndex(doc)
@@ -536,16 +539,17 @@ function stepCard(env: CardEnv, node: StepNode): [React.ReactNode, React.ReactNo
           />
         </div>
       )}
-      {prompt !== '' && (
+      {prompt.trim() !== '' && (
         <div className={css.section}>
           <PreviewCard
             t={t}
-            label={t('ins.prompt')}
+            label={promptLabel}
             text={prompt}
+            preserveWhitespace={request !== null}
             name={name}
             badge={badge}
-            meta={t('ins.prompt')}
-            copyLabel={t('run.copyPrompt')}
+            meta={promptLabel}
+            copyLabel={t(request ? 'step.copyRequest' : 'run.copyPrompt')}
             desktop={env.desktop}
             testId="wl-show-card-prompt"
             lines={2}

@@ -141,6 +141,11 @@ export const zh = {
     '路径默认相对 .specrune/tasks/<MM-DD-slug>/，以 .specrune/ 开头的路径相对项目根目录。',
   'step.onlineDocs': '在线任务的需求、设计和计划见关联 issue。',
   'step.taskNote': '添加或复制时会保留以上说明，不会自动添加写入文件的资源卡。',
+  'step.request': '需求',
+  'step.requestPlaceholder': '这一步需要做什么？（可选）',
+  'step.requestHint': '需求可留空，执行时会保留这一步的内置规则。',
+  'step.copyRequest': '复制需求',
+  'step.requestHeading': '用户需求',
   'taskPreset.create-task.label': '创建任务',
   'taskPreset.create-task.desc': '建立任务目录和需求骨架',
   'taskPreset.create-task.prompt':
@@ -401,6 +406,11 @@ export const en: Record<keyof typeof zh, string> = {
   'step.onlineDocs': 'Online tasks keep requirements, design and plan in the linked issue.',
   'step.taskNote':
     'Adding or copying this step keeps the guidance above without adding file output cards.',
+  'step.request': 'Request',
+  'step.requestPlaceholder': 'What should this step do? (optional)',
+  'step.requestHint': 'The request is optional. This step’s built-in instructions always apply.',
+  'step.copyRequest': 'Copy request',
+  'step.requestHeading': 'User request',
   'taskPreset.create-task.label': 'Create task',
   'taskPreset.create-task.desc': 'Set up the task and PRD',
   'taskPreset.create-task.prompt':

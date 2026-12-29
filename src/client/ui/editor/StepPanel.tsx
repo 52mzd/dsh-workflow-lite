@@ -1,9 +1,8 @@
 /**
  * dsh-workflow-lite — 步骤库条目的详情（右侧面板）：点一下库里的条目就在这里看它。
  *
- * - **内置步骤**（基础预设与 SpecRune 任务步骤）只读：展示提示词与产出，不能改。能做的只有"添加到画布"和
- *   "复制为我的步骤"（复制出来的那份就可以随便改了）。连接这类只对画布上的步骤有意义的
- *   东西，这里不出现。
+ * - **内置步骤**只读：基础预设展示提示词与产出，SpecRune 步骤展示任务产物。
+ *   两者都能添加到画布或复制为我的步骤。
  * - **我的步骤**就是 `templates/nodes/<ID>.json`：可以改 ID、名称、描述、提示词、产出，
  *   显式保存（Ctrl+S 也行），也可以删除。离开时还有没保存的改动，就顺手保存一次——
  *   改了一半一点别处就丢，比"多保存了一次"糟糕得多。
@@ -26,6 +25,7 @@ import {
 } from '../../model/library.ts'
 import { Markdown } from '../files/Markdown.tsx'
 import { PreviewCard } from '../files/PreviewCard.tsx'
+import { PromptField } from '../files/PromptField.tsx'
 import { useConfirm } from '../kit/Confirm.tsx'
 import { cx } from '../kit/cx.ts'
 import { Icon } from '../kit/Icon.tsx'
@@ -91,19 +91,6 @@ function PresetView(props: StepPanelProps & { id: string }): React.JSX.Element |
       <p className={css.subtitle}>{description}</p>
 
       <div ref={scrollFade} className={cx(ins.body, ui.scrollFade)}>
-        <PreviewCard
-          t={t}
-          label={t('ins.prompt')}
-          text={prompt}
-          previewText={preset.task ? t(preset.promptKey) : undefined}
-          name={label}
-          badge={<StepMark look={data} size={15} />}
-          meta={`${t('ins.prompt')} · ${[...prompt].length} ${t('ins.chars')}`}
-          copyLabel={t('run.copyPrompt')}
-          desktop={undefined}
-          testId="wl-step-prompt"
-          lines={8}
-        />
         {preset.task ? (
           <section className={cx(ins.field, css.artifacts)} data-testid="wl-step-artifacts">
             <div className={ins.label}>{t('step.taskArtifacts')}</div>
@@ -111,12 +98,26 @@ function PresetView(props: StepPanelProps & { id: string }): React.JSX.Element |
             {pathNote && <p className={ins.help}>{pathNote}</p>}
           </section>
         ) : (
-          <section className={ins.field}>
-            <div className={ins.label}>
-              <span>{t('ins.output')}</span>
-            </div>
-            <OutputList t={t} output={data.output} owner={label} />
-          </section>
+          <>
+            <PreviewCard
+              t={t}
+              label={t('ins.prompt')}
+              text={prompt}
+              name={label}
+              badge={<StepMark look={data} size={15} />}
+              meta={`${t('ins.prompt')} · ${[...prompt].length} ${t('ins.chars')}`}
+              copyLabel={t('run.copyPrompt')}
+              desktop={undefined}
+              testId="wl-step-prompt"
+              lines={8}
+            />
+            <section className={ins.field}>
+              <div className={ins.label}>
+                <span>{t('ins.output')}</span>
+              </div>
+              <OutputList t={t} output={data.output} owner={label} />
+            </section>
+          </>
         )}
         <p className={local.note}>
           <Icon name="info" size={13} />
@@ -263,7 +264,6 @@ function MineEditor(
     )
   }
 
-  const prompt = draft.data.prompt ?? ''
   return (
     <aside
       className={cx(ui.panel, ins.panel)}
@@ -344,24 +344,20 @@ function MineEditor(
             patch({ description: description === '' ? undefined : description })
           }
         />
-        <PreviewCard
+        <PromptField
           t={t}
-          label={t('ins.prompt')}
-          text={prompt}
-          name={draft.data.label ?? (normalized === '' ? t('ins.prompt') : normalized)}
+          data={draft.data}
+          name={draft.data.label ?? (normalized || undefined)}
           badge={
             <StepMark
               look={appearanceOf(normalized === '' ? 'step' : normalized, draft.data)}
               size={15}
             />
           }
-          meta={`${t('ins.prompt')} · ${[...prompt].length} ${t('ins.chars')}`}
-          copyLabel={t('run.copyPrompt')}
           desktop={undefined}
           testId="wl-step-prompt-card"
           lines={8}
           edit={{
-            placeholder: t('ins.promptPlaceholder'),
             testId: 'wl-step-prompt',
             onChange: (value) => patch({ prompt: value }),
           }}

@@ -150,18 +150,22 @@ async function modelEdit(change) {
 
 /** 画布上一处空白（点下去落在画布底板上，不在卡片、线和浮层上）。 */
 async function blankPoint(session) {
-  const point = await session.evaluate(`(() => {
-    const pane = document.querySelector('.react-flow__pane').getBoundingClientRect()
-    for (let y = pane.top + 120; y < pane.bottom - 80; y += 24) {
-      for (let x = pane.left + 24; x < pane.right - 24; x += 24) {
-        const hit = document.elementFromPoint(x, y)
-        if (hit?.classList.contains('react-flow__pane')) return { x, y }
+  // 动画期间旧图可以留在 DOM 中，必须等当前画布真正接收指针。
+  return waitFor(
+    session,
+    `(() => {
+    for (const canvas of document.querySelectorAll('.react-flow__pane')) {
+      const pane = canvas.getBoundingClientRect()
+      for (let y = pane.top + 120; y < pane.bottom - 80; y += 24) {
+        for (let x = pane.left + 24; x < pane.right - 24; x += 24) {
+          if (document.elementFromPoint(x, y) === canvas) return { x, y }
+        }
       }
     }
     return null
-  })()`)
-  check(point !== null, '画布上找不到空白处')
-  return point
+  })()`,
+    { timeoutMs: 2000 },
+  )
 }
 const chipOf = (id) =>
   `(document.querySelector('.react-flow__node[data-id="${id}"] [data-testid="wl-run-chip"]')?.dataset.status ?? null)`
@@ -377,6 +381,7 @@ try {
 
   // 1b) 右栏和模板一样能收：点卡片看它、点空白处收起、顶栏开关再打开、右上角 ✕ 收起。
   const panelShown = `document.querySelector('[data-testid="wl-run-panel"]') !== null`
+  await settleAnimations(session)
   await mouseClick(session, await centerOf(session, '.react-flow__node[data-id="scan"]'))
   await waitFor(
     session,

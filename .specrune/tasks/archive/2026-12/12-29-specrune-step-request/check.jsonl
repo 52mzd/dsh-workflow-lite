@@ -1,0 +1,2 @@
+{"file":".specrune/spec/frontend/index.md","reason":"原版步骤库、任务产物与编辑边界。以 cf5c6a3 的 step-library-artifacts 为准。"}
+{"file":".specrune/tasks/12-29-specrune-step-request/research/original-prompt.md","reason":"原版展示、编辑及执行的读取路径。仅分离步骤里的界面内容，保留完整执行计划。"}

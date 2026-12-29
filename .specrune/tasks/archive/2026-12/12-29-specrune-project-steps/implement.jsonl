@@ -1,0 +1,5 @@
+{"file":".specrune/spec/frontend/index.md","reason":"原版画布、星环/经典一致性与产出写入边界"}
+{"file":".specrune/spec/backend/desktop-sessions.md","reason":"确认、会话归属与真实进度"}
+{"file":".specrune/tasks/12-29-specrune-kernel-visualization/research/kernel-contract.md","reason":"四版内核真实能力、输出上限与回执副作用"}
+{"file":".specrune/tasks/12-29-specrune-kernel-visualization/research/studio-entrypoints.md","reason":"步骤库、项目图、原生客户端及手动接力的不同路径"}
+{"file":".specrune/spec/backend/index.md","reason":"受信工作区和同源内核限制"}

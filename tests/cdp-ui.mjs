@@ -977,6 +977,42 @@ async function run(session) {
       !creation.includes('不产出文件'),
     '创建任务应列出实际的任务文件和需求骨架',
   )
+  check(!(await session.evaluate(exists('wl-step-prompt'))), '内置任务步骤不应展示底稿')
+  await screenshot(session, 'ui-04b-specrune-step.png')
+  await session.evaluate(clickTestId('wl-step-add'))
+  const creationPrompt = (doc) =>
+    doc.nodes.find((node) => node.id === 'tasks-create-task')?.data.prompt
+  const original = creationPrompt(await onDisk(NAME, creationPrompt, '创建任务的执行指令'))
+  const editRequest = async (before, after) => {
+    await waitFor(session, exists('wl-ins-prompt-card-edit'))
+    await session.evaluate(clickTestId('wl-ins-prompt-card-edit'))
+    await waitFor(session, exists('wl-ins-prompt'))
+    const selector = 'textarea[data-testid="wl-ins-prompt"]'
+    check(
+      (await session.evaluate(`document.querySelector('${selector}').value`)) === before,
+      '需求框只应包含用户填写的内容',
+    )
+    await setReactInput(session, selector, after)
+    await session.evaluate(clickTestId('wl-ins-prompt-card-viewer-save'))
+    await waitFor(session, `!(${exists('wl-ins-prompt-card-viewer')})`)
+  }
+  const request = '给发票导出加上退款状态。'
+  await editRequest('', request)
+  await onDisk(
+    NAME,
+    (doc) => creationPrompt(doc)?.startsWith(original) && creationPrompt(doc).endsWith(request),
+    '内置指令与用户需求',
+  )
+  check(
+    (await session.evaluate(
+      `document.querySelector('[data-testid="wl-ins-prompt-card-card"]').textContent`,
+    )) === request,
+    '步骤卡只应显示填写的需求',
+  )
+  await screenshot(session, 'ui-04c-specrune-request.png')
+  await editRequest(request, '')
+  await onDisk(NAME, (doc) => creationPrompt(doc) === original, '清空需求后保留原执行指令')
+  pass('SpecRune 步骤只编辑需求，写入与清空均保留执行指令')
   await session.evaluate(clickTestId('wl-lib-section-basic'))
   await waitFor(session, exists('wl-lib-memory'))
   await waitFor(session, exists('wl-lib-preset-scan'))

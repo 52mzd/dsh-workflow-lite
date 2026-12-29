@@ -1,0 +1,30 @@
+{
+  "id": "specrune-request-entry",
+  "name": "specrune-request-entry",
+  "title": "需求原文交给已配置的 SpecRune 宿主",
+  "description": "用户只填真实需求，不编辑驱动提示。原生流程由接入 SpecRune 的客户端处理，工作台跟随真实会话、任务和进度，保留确认边界。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-29",
+  "completedAt": "2026-12-29",
+  "branch": "codex/specrune-cli-integration",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-29-specrune-kernel-visualization",
+  "depends_on": [
+    "12-29-specrune-project-steps"
+  ],
+  "decompose_reason": "同一次原生需求提交的 UI、主机确认和客户端接收需在同一契约下端到端验收。",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

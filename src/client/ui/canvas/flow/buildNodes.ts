@@ -19,7 +19,7 @@ import {
   roleOf,
 } from '../../../../shared/resources.ts'
 import { triggerName } from '../../../../shared/trigger.ts'
-import type { Point, WorkflowDocument, WorkflowNode } from '../../../../shared/types.ts'
+import type { Point, StepNode, WorkflowDocument, WorkflowNode } from '../../../../shared/types.ts'
 import type { HostAgentsResponse } from '../../../../shared/wire/host.ts'
 import { findMemory } from '../../../app/memories.ts'
 import type { LocaleKey, T } from '../../../i18n.ts'
@@ -30,6 +30,7 @@ import { executorTip } from '../../../model/executorTip.ts'
 import { tabExt } from '../../../model/fileKind.ts'
 import { isCompactResource, RES_SHOWN } from '../../../model/layout.ts'
 import { samePlain } from '../../../model/samePlain.ts'
+import { taskRequest } from '../../../model/taskRequest.ts'
 import { triggerGlance } from '../../../model/triggerGlance.ts'
 import { presentTriggerSource, sourceFace } from '../../../model/triggerText.ts'
 import { RUN_TEXT } from '../../faces/runFace.ts'
@@ -60,10 +61,13 @@ const ROLE_TEXT: Record<ResourceRole, LocaleKey> = {
 
 const NO_HANDLES: readonly string[] = []
 
-/** 提示词压成一行摘要（卡片上最多露两行）。 */
-function excerptOf(prompt: string | undefined): string {
-  if (prompt === undefined) return ''
-  return prompt.replace(/\s+/gu, ' ').trim().slice(0, 160)
+/** 优先显示描述，没写时才摘录可编辑的内容。 */
+function excerptOf(node: StepNode, t: T): string {
+  if (node.data.description?.trim()) return node.data.description
+  const request = taskRequest(node.data, node.id)
+  const text = request?.text ?? node.data.prompt ?? ''
+  if (request && !text.trim()) return t('step.requestPlaceholder')
+  return text.replace(/\s+/gu, ' ').trim().slice(0, 160)
 }
 
 export interface CacheEntry {
@@ -354,11 +358,7 @@ export function buildNodes({
           title:
             node.data.label === undefined || node.data.label === '' ? node.id : node.data.label,
           look: lookOf(node.id, node.data),
-          // 写了描述就用描述（那是给人看的一句话），没写才摘提示词。
-          excerpt:
-            node.data.description !== undefined && node.data.description.trim() !== ''
-              ? node.data.description
-              : excerptOf(prompt),
+          excerpt: excerptOf(node, t),
           tone,
           note,
           noPromptText: texts.noPromptText,

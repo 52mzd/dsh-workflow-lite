@@ -16,10 +16,14 @@ import {
   STARTERS,
   type StepSource,
   starterGraph,
+  TASK_PRESETS,
 } from '../../src/client/model/library.ts'
 import { SHOW_TYPES, showLayout } from '../../src/client/model/showLayout.ts'
+import { taskRequest } from '../../src/client/model/taskRequest.ts'
 import { buildRoutes } from '../../src/client/ui/canvas/flow/buildRoutes.ts'
+import { descOf } from '../../src/client/ui/show/showText.ts'
 import { buildPortablePlan } from '../../src/shared/compile/render.ts'
+import { buildFullText, buildTaskTexts } from '../../src/shared/compile.ts'
 import { analyzeGraph } from '../../src/shared/graph.ts'
 import {
   isInput,
@@ -32,7 +36,7 @@ import {
 } from '../../src/shared/model.ts'
 import { checkLabel, checkName, checkText } from '../../src/shared/naming.ts'
 import { resourceGraph } from '../../src/shared/resources.ts'
-import { INPUT_KINDS, type WorkflowDocument } from '../../src/shared/types.ts'
+import { INPUT_KINDS, NODE_TYPE, type WorkflowDocument } from '../../src/shared/types.ts'
 import { validateDocument } from '../../src/shared/validate.ts'
 import { need } from '../support/need.ts'
 
@@ -200,6 +204,67 @@ describe.each([
   const document = need(saved.document)
   const analysis = analyzeGraph(document)
   const prompts = new Map(document.nodes.filter(isStep).map((step) => [step.id, step.data.prompt]))
+
+  it('任务流示例只编辑需求，基础预设、相同编号、同名步骤和已改写的正文不受影响', () => {
+    for (const { id, data } of document.nodes.filter(isStep)) {
+      const empty = need(taskRequest(data, id))
+      expect(empty.text).toBe('')
+      const prompt = empty.withText('补充说明')
+      const edited = need(taskRequest({ ...data, prompt }, id))
+      expect(edited.text).toBe('补充说明')
+      expect(edited.withText('')).toBe(data.prompt)
+      expect(taskRequest({ ...data, prompt: `${data.prompt}\n用户改过` }, id)).toBeNull()
+    }
+    for (const { id, data } of starterGraph(translate).nodes.filter(isStep)) {
+      expect(taskRequest(data, id)).toBeNull()
+      expect(taskRequest(data, '2.1')).toBeNull()
+      expect(
+        taskRequest({ ...data, label: `2.1 ${translate('preset.implement.label')}` }, id),
+      ).toBeNull()
+    }
+  })
+
+  it('独立预设改名、保存和修改需求后只执行一份底稿，清空后恢复原文', () => {
+    for (const preset of TASK_PRESETS) {
+      const original = presetData(preset, translate).prompt
+      const id = 'my-step'
+      const empty = need(taskRequest({ prompt: original }, id))
+      expect(empty.text).toBe('')
+      const data = { label: '我的步骤', prompt: empty.withText('第一版') }
+      const doc = {
+        nodes: [{ id, type: NODE_TYPE, data, position: { x: 80, y: 80 } }],
+        edges: [],
+        viewport: { x: 0, y: 0, zoom: 1 },
+      } satisfies WorkflowDocument
+      const saved = need(readDocument(writeDocument(doc)).document)
+      const step = need(saved.nodes.find(isStep))
+      const first = need(taskRequest(step.data, id))
+      expect(first.text).toBe('第一版')
+      const request = '保留换行\n\n## 用户需求\n\n🧪 复核'
+      step.data.prompt = first.withText(request)
+      const next = need(taskRequest(step.data, id))
+      expect(next.text).toBe(request)
+      expect(descOf(step)).toBe('保留换行 ## 用户需求 🧪 复核')
+      const facts = { name: 'demo', document: saved, payloadPaths: new Map() }
+      const analysis = analyzeGraph(saved)
+      for (const text of [
+        need(buildTaskTexts(facts, analysis).get(id)),
+        buildFullText(facts, analysis),
+        buildPortablePlan(facts, analysis).plan,
+      ]) {
+        expect(text.split(original)).toHaveLength(2)
+        expect(text.split(request)).toHaveLength(2)
+        expect(text).not.toContain('第一版')
+      }
+      step.data.prompt = next.withText('')
+      expect(step.data.prompt).toBe(original)
+      expect(descOf(step)).toBe('')
+      expect(buildFullText(facts, analysis)).toContain(original)
+      for (const prompt of [original.slice(1), `${original}\n\n## 旧备注\n\n改写`, '']) {
+        expect(taskRequest({ ...data, prompt }, preset.id)).toBeNull()
+      }
+    }
+  })
 
   it('展示与执行都从 1.0 开始，14 步全部可达，修好后回到独立审查', () => {
     const layout = showLayout(

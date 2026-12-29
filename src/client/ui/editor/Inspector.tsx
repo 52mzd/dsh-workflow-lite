@@ -28,7 +28,7 @@ import type { HostAccess } from '../../app/host.ts'
 import type { T } from '../../i18n.ts'
 import { type Edit, type FocusFile, findNode, type Selection } from '../../model/editor.ts'
 import { type WhenKind, whenKind } from '../../model/whenKind.ts'
-import { PreviewCard } from '../files/PreviewCard.tsx'
+import { PromptField } from '../files/PromptField.tsx'
 import { cx } from '../kit/cx.ts'
 import { Icon } from '../kit/Icon.tsx'
 import { useInspectorActive } from '../kit/inspectorSlot.ts'
@@ -170,7 +170,6 @@ function NodePanel(props: InspectorProps & { node: StepNode }): React.JSX.Elemen
     setTemplateName(node.id)
   }, [node.id])
 
-  const prompt = node.data.prompt ?? ''
   const key = idKey(node.id)
   // 换选中的东西：旧内容滑出、新内容按画布上的左右滑进来（面板原地复用，见 useSwap）。
   const swap = useSwap<HTMLElement>(key, node.position.x, EDIT_VIEW)
@@ -227,22 +226,19 @@ function NodePanel(props: InspectorProps & { node: StepNode }): React.JSX.Elemen
           }
           onBlur={props.onSeal}
         />
-        <PreviewCard
+        <PromptField
           t={t}
           resetKey={key}
-          label={t('ins.prompt')}
-          text={prompt}
+          id={node.id}
+          data={node.data}
           name={titleOf(node, node.id)}
           badge={<StepMark look={lookOf(node.id, node.data)} size={15} />}
-          meta={`${t('ins.prompt')} · ${[...prompt].length} ${t('ins.chars')}`}
-          copyLabel={t('run.copyPrompt')}
           desktop={undefined}
           testId="wl-ins-prompt-card"
           lines={6}
           help={t('ins.promptHint')}
           autoEdit={active && props.focusPrompt}
           edit={{
-            placeholder: t('ins.promptPlaceholder'),
             testId: 'wl-ins-prompt',
             onChange: (value) =>
               onEdit({

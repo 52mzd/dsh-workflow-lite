@@ -16,7 +16,7 @@ A workflow is made of **steps** and **connections**. A step says what to do; con
 ![Expand SpecRune workflow steps to choose a numbered step from task creation through archiving.](../../../../assets/shots/en/library.webp)
 
 - **Basics** includes blank steps, resources, user input, memory and triggers, along with the general-purpose Recon, Implement, Review, Fix and Summarise steps.
-- The **SpecRune workflow steps** group follows the default SpecRune workflow. Click a step to see which task files it creates or updates and when. For example, the review and fix steps share `review.md`. Dragging or copying a step keeps its prompt without adding resource cards that write to those files.
+- The **SpecRune workflow steps** group follows the default SpecRune workflow. Click a step to see which task files it creates or updates and when. For example, the review and fix steps share `review.md`. After adding or copying a step, describe what it should do in **Request**, or leave it blank. The step keeps its built-in instructions without adding resource cards that write to those files.
 - **My steps** holds reusable templates. Select a built-in step and click **Copy to my steps** to edit and save a copy.
 
 ## Edit a step

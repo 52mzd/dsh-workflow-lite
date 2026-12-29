@@ -2,12 +2,18 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import type { Run } from '../../src/client/app/useRuns.ts'
 import type { Workflow } from '../../src/client/app/useWorkflow.ts'
 import { en, type T, zh } from '../../src/client/i18n.ts'
 import { PRESETS, presetData } from '../../src/client/model/library.ts'
+import { taskRequest } from '../../src/client/model/taskRequest.ts'
 import { QuickAdd } from '../../src/client/ui/canvas/QuickAdd.tsx'
 import { Library } from '../../src/client/ui/editor/Library.tsx'
 import { StepPanel } from '../../src/client/ui/editor/StepPanel.tsx'
+import { RunStepDetail } from '../../src/client/ui/run/RunStep.tsx'
+import { ShowCard } from '../../src/client/ui/show/ShowCard.tsx'
+import { analyzeGraph } from '../../src/shared/graph.ts'
+import { NODE_TYPE, type NodeData, type StepNode } from '../../src/shared/types.ts'
 import { need } from '../support/need.ts'
 
 const tasks = [
@@ -65,12 +71,12 @@ function library(t: T) {
   )
 }
 
-function panel(t: T, id: string) {
+function panel(t: T, id: string, seed?: NodeData) {
   return renderToStaticMarkup(
     createElement(StepPanel, {
       t,
       wf: {} as Workflow,
-      focus: { kind: 'preset', id },
+      focus: seed ? { kind: 'new', seed, name: `my-${id}` } : { kind: 'preset', id },
       onFocus: () => {},
       onAddToCanvas: () => {},
       onCopyToMine: () => {},
@@ -129,11 +135,90 @@ describe.each([
     expect(menu).toContain('wl-quick-implement')
     expect(menu).toContain(`>${t('preset.implement.label')}<`)
     expect(panel(t, 'implement')).toContain('changes.md')
+    expect(panel(t, 'implement')).toContain('wl-step-prompt-view')
     for (const [id, cn, english] of tasks) {
       const label = dictionary === zh ? cn : english
       expect(html).toContain(`>${label}<`)
       expect(menu).toContain(`wl-quick-tasks-${id}`)
       expect(menu).toContain(`>${label}<`)
+    }
+  })
+
+  it('个人模板中的基础实现仅改名为示例同名时仍可编辑完整提示词', () => {
+    const basic = presetData(need(PRESETS.find(({ id }) => id === 'implement')), t)
+    const renamed = { ...basic, label: `2.1 ${basic.label}` }
+    const view = panel(t, 'implement', renamed)
+    expect(view).toContain('changes.md')
+    expect(view).toContain('wl-step-prompt-card-edit')
+    expect(view).toContain(basic.prompt)
+    expect(view).not.toContain(t('step.requestPlaceholder'))
+    expect(taskRequest({ ...renamed, output: undefined })).toBeNull()
+    expect(taskRequest(renamed, '2.1')).toBeNull()
+  })
+
+  it('切换语言后，个人模板、实例与展示卡只显示需求及其字数', () => {
+    const source = dictionary === zh ? en : zh
+    const preset = need(PRESETS.find(({ id }) => id === 'tasks-create-task'))
+    const original = presetData(preset, (key) => source[key])
+    const request = '核对🧪'
+    const data = { ...original, prompt: need(taskRequest(original)).withText(request) }
+    const step: StepNode = { id: 'copy', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
+    const doc = { nodes: [step], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }
+    const run = renderToStaticMarkup(
+      createElement(RunStepDetail, {
+        t,
+        current: {} as Run,
+        snapshot: doc,
+        analysis: analyzeGraph(doc),
+        step,
+        state: null,
+        taken: null,
+        verdicts: undefined,
+        answers: undefined,
+        made: {},
+        desktop: undefined,
+        onRerun: () => {},
+        onSelectNode: () => {},
+        onSelectEdge: () => {},
+        onFocusFile: () => {},
+        onViewPath: () => {},
+        onEditPrompt: () => {},
+        onSeal: () => {},
+      }),
+    )
+    const show = renderToStaticMarkup(
+      createElement(ShowCard, {
+        t,
+        doc,
+        id: step.id,
+        item: null,
+        run: undefined,
+        state: undefined,
+        files: undefined,
+        memories: undefined,
+        answers: undefined,
+        workflows: undefined,
+        runOrigin: undefined,
+        host: undefined,
+        mcp: null,
+        desktop: undefined,
+        at: { left: 0, top: 0 },
+        origin: step.position,
+        side: 'right',
+        room: 400,
+        aim: { track: () => {}, toward: () => false },
+        cardRef: { current: null },
+        leaving: false,
+        onOpen: () => {},
+        onPoint: () => {},
+      }),
+    )
+    for (const view of [panel(t, step.id, data), run, show]) {
+      expect(view).toContain(`>${t('step.request')}<`)
+      expect(view).toContain(`3 ${t('ins.chars')}`)
+      expect(view).toContain(request)
+      expect(view).not.toContain(source[preset.promptKey])
+      expect(view).not.toContain(source['step.requestHeading'])
     }
   })
 
@@ -143,11 +228,21 @@ describe.each([
       const id = `tasks-${slug}`
       const view = panel(t, id)
       expect(view).toContain(`aria-label="${dictionary === zh ? cn : english}"`)
+      expect(view).toContain('wl-step-add')
+      expect(view).toContain('wl-step-copy')
+      expect(view).not.toContain('wl-step-prompt')
       expect(view).not.toContain('wl-output-item')
       const artifacts = need(view.split('data-testid="wl-step-artifacts"')[1]).split(
         '</section>',
       )[0]
-      const data = presetData(need(PRESETS.find((preset) => preset.id === id)), t)
+      const preset = need(PRESETS.find((preset) => preset.id === id))
+      const data = presetData(preset, t)
+      expect(view).toContain(data.description)
+      expect(view).not.toContain(t(preset.promptKey))
+      const mine = panel(t, id, data)
+      expect(mine).toContain(t('step.requestPlaceholder'))
+      expect(mine).toContain(`0 ${t('ins.chars')}`)
+      expect(mine).not.toContain(t(preset.promptKey))
       expect(data).not.toHaveProperty('output')
       expect(view).not.toMatch(/research-notes\.md|changes\.md|fix-notes\.md/)
       expect(data.prompt).not.toMatch(/research-notes\.md|changes\.md|fix-notes\.md/)

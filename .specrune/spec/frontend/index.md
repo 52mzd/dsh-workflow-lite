@@ -155,3 +155,11 @@ file that no row links is reported as an `index-orphan`.
 **Constraint** 在 `src/client/model/library.ts` 中将任务产物和生成条件随提示词传递，保留通用预设原有的文件设置。普通产出会由 `src/shared/resources.ts` 转成写入要求。若把按需生成的调研报告或 CLI 维护的会话记录直接配置为产出，执行器就可能强制创建占位文件或覆盖已有记录。只有用户显式配置文件输出时，才为这些任务步骤添加写入要求。验证见 `tests/client/library.spec.ts` 和 `tests/client/libraryRender.spec.ts`。
 
 来源：12-29-specrune-step-library（2026-12-29）。
+
+## SpecRune 步骤的需求 {#step-request}
+
+**Trigger** 在步骤库、画布、个人模板和实例中查看、编辑或复制 SpecRune 步骤的文字。
+
+**Constraint** 步骤库保留产物说明。编辑和复制文字只取用户需求，清空需求也要保留执行所需的内置指令。完整计划与导出仍需包含指令，否则复用工作流时会丢失步骤规则。遇到自行改写的旧内容或与基础步骤共用的措辞，无法确定来源时保留全文可编辑，避免把用户内容藏起来。验证见 `tests/client/library.spec.ts`、`tests/client/libraryRender.spec.ts` 和 `tests/cdp-ui.mjs`。
+
+来源：12-29-specrune-step-request（2026-12-29）。补充 req:frontend/index#step-library-artifacts。

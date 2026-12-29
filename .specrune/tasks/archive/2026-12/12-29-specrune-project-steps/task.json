@@ -1,0 +1,30 @@
+{
+  "id": "specrune-project-steps",
+  "name": "specrune-project-steps",
+  "title": "步骤库和画布展示项目的原生流程",
+  "description": "移除自写的 SpecRune 任务预设，按项目展示实际步骤、原文与有依据的文件，保留基础、用户工作流和兼容路径。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "dae",
+  "assignee": "dae",
+  "createdAt": "2026-12-29",
+  "completedAt": "2026-12-29",
+  "branch": "codex/specrune-cli-integration",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-29-specrune-kernel-visualization",
+  "depends_on": [
+    "12-29-specrune-guide-reader"
+  ],
+  "decompose_reason": "步骤库、详情和只读画布共用一个项目步骤来源，移除静态模板需要同步切换所有展示入口。",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

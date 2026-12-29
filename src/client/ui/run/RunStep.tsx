@@ -29,7 +29,7 @@ import type { Run } from '../../app/useRuns.ts'
 import type { T } from '../../i18n.ts'
 import { findNode } from '../../model/editor.ts'
 import files from '../files/files.module.css'
-import { PreviewCard } from '../files/PreviewCard.tsx'
+import { PromptField } from '../files/PromptField.tsx'
 import { cx } from '../kit/cx.ts'
 import { Icon } from '../kit/Icon.tsx'
 import { stepName } from '../kit/resourceUi.ts'
@@ -100,12 +100,21 @@ export function RunStepDetail(props: {
           />
         ))
       )}
-      <PromptSection
+      <PromptField
         t={t}
-        step={step}
+        resetKey={idKey(step.id)}
+        id={step.id}
+        data={step.data}
+        name={stepName(step, step.id)}
+        badge={<StepMark look={lookOf(step.id, step.data)} size={15} />}
+        note={description}
         desktop={props.desktop}
-        onChange={props.onEditPrompt}
-        onSeal={props.onSeal}
+        testId="wl-run-prompt"
+        edit={{
+          testId: 'wl-run-prompt-input',
+          onChange: props.onEditPrompt,
+          onSeal: props.onSeal,
+        }}
       />
       <InputsSection
         t={t}
@@ -135,43 +144,6 @@ export function RunStepDetail(props: {
       />
       <StepFacts t={t} node={node} />
     </>
-  )
-}
-
-// ─────────────────────────────────────────────────────────────
-// 提示词
-// ─────────────────────────────────────────────────────────────
-
-function PromptSection(props: {
-  t: T
-  step: StepNode
-  desktop: Desktop | undefined
-  onChange(prompt: string): void
-  onSeal(): void
-}): React.JSX.Element {
-  const { t, step } = props
-  const prompt = step.data.prompt ?? ''
-  const description = step.data.description?.trim() ?? ''
-  return (
-    <PreviewCard
-      t={t}
-      resetKey={idKey(step.id)}
-      label={t('ins.prompt')}
-      text={prompt}
-      name={stepName(step, step.id)}
-      badge={<StepMark look={lookOf(step.id, step.data)} size={15} />}
-      meta={`${t('ins.prompt')} · ${[...prompt].length} ${t('ins.chars')}`}
-      note={description}
-      copyLabel={t('run.copyPrompt')}
-      desktop={props.desktop}
-      testId="wl-run-prompt"
-      edit={{
-        placeholder: t('ins.promptPlaceholder'),
-        testId: 'wl-run-prompt-input',
-        onChange: props.onChange,
-        onSeal: props.onSeal,
-      }}
-    />
   )
 }
 
