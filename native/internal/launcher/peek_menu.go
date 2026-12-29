@@ -17,9 +17,9 @@ import (
 
 func (o observatory) peekHover(in bool) {
 	if in {
-		o.hover.enter(core.MouseEvent{})
+		o.hover.enter(false)
 	} else {
-		o.hover.leave(core.MouseEvent{})
+		o.hover.leave()
 	}
 }
 

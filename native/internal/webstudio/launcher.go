@@ -103,7 +103,7 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 		Key: "studio-launcher", Title: "桌面监控 · " + appName, Width: width, Height: height, Hidden: true,
 		Transparent: true, NoShadow: true, SkipTaskbar: true, TitleBar: core.TitleBarHidden,
 		PointerEvents: desktop.WindowPointerPainted, Workspaces: desktop.WindowWorkspacesAll,
-		Frame:       launcher.InitialFrame(cx, width, height),
+		Frame:       launcher.InitialFrame(cx, width, height, initial.Skin),
 		Constraints: core.WindowConstraints{NoResize: true, NoMinimize: true, NoMaximize: true},
 	}, func(child *core.Scope) core.Node {
 		l.cx = child

@@ -204,13 +204,13 @@ func TestLauncherSidebarToggle(t *testing.T) {
 	press("compact")
 	selected(false)
 	press("list")
+	// Headless windows record frame requests without applying them.
+	widget.Resize(launcher.Size("list"))
 	widget.Press("id:launcher-toggle")
 	selected(false)
 	widget.Press("id:launcher-toggle")
 	selected(true)
 
-	// Headless windows record frame requests without applying them.
-	widget.Resize(launcher.Size("list"))
 	widget.Press("id:launcher-graph")
 	selected(true)
 	press("compact")

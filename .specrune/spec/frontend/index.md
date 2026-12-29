@@ -140,9 +140,13 @@ file that no row links is reported as an `index-orphan`.
 
 来源：holiday-turn-and-monitor-pin（2026-12-25）。补充 req:frontend/index#monitor-hover，沿用原有悬停边界。
 
-月相展开时，窗口扩展和网页初始化会消耗整段过渡时间。保留可交互的月相，等当前场景首次有效投影或原生降级就绪再启动星环缩放。等待时避免挂载透明的工具按钮，单设透明度仍可能拦截桌面点击。参见 `native/internal/launcher/lunar_transition_test.go`。
+全桌面星环从月相展开时，窗口扩展和网页初始化会消耗整段过渡时间。保留可交互的月相，等当前场景首次有效投影或原生降级就绪再启动星环缩放。等待时避免挂载透明的工具按钮，单设透明度仍可能拦截桌面点击。参见 `native/internal/launcher/lunar_transition_test.go`。
 
 来源：lunar-hover（2026-12-22）。补充 req:frontend/index#monitor-hover，沿用现有悬停边界。
+
+原版和全桌面共用月相入口，弧光的手动展开设置只对弧光生效。原版浮窗因工作区边界调整位置时，月相中心应落在展开后的可交互区域，避免静止指针因落入透明间隙而触发收起。手动收起后，系统可能因窗口缩小而补发移入事件。区分静止指针和真实移动，避免自动重开或漏掉快速移入。回归见 `native/internal/launcher/gesture_test.go`、`native/internal/launcher/ring_interaction_test.go` 和 `native/internal/webstudio/launcher_native_test.go`。
+
+来源：12-29-lunar-launcher-hover（2026-12-29）。补充 req:frontend/index#monitor-hover，沿用透明区域的穿透规则。
 
 星环悬停只负责临时高亮。点击记录可能直接卸载该行，系统不会再通知鼠标离开。行卸载时也要释放它持有的高亮，避免把旧轮次的颜色留给下一条记录。渲染器中的位置只在当前场景内有效，打开对话仍须遵守 req:backend/desktop-sessions#monitor-visit。参见 `native/internal/launcher/observatory_replay_test.go` 和 `native/internal/launcher/orbit_scene_test.go`。
 

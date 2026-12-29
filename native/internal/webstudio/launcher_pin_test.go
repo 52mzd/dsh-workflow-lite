@@ -41,6 +41,30 @@ func startPreviewMonitor(t *testing.T, os core.OS, raw string) (*nsgotest.App, *
 	return app, w
 }
 
+func TestOriginalMonitorMoonAndTray(t *testing.T) {
+	// The floating ring's preference can still be set after switching skins.
+	app, w := startPreviewMonitor(t, core.OSMacOS, `{"manualExpand":true}`)
+	widget := app.Surface("id:launcher")
+	cfg := widget.Config()
+	if cfg.Width != cfg.Height || cfg.Width != widget.Find("id:launcher-toggle").Frame.Size.Width ||
+		!widget.Exists("id:launcher-lunar-dial") || widget.Exists("id:launcher-add") {
+		t.Fatalf("expected a tight moon window on startup, got %v × %v", cfg.Width, cfg.Height)
+	}
+	widget.Hover("id:launcher-toggle")
+	app.Advance(300 * time.Millisecond)
+	// Headless windows record frame requests without applying them.
+	widget.Resize(launcher.Size("list"))
+	if s := w.monitor.state.GetUntracked(); s.Page != "list" || s.Skin != launcher.SkinOriginal || !widget.Exists("id:launcher-add") {
+		t.Fatalf("moon did not open the original monitor: %+v", s)
+	}
+	chooseTray(app, "隐藏桌面监控")
+	chooseTray(app, "显示桌面监控")
+	app.Advance(time.Second)
+	if !widget.Exists("id:launcher-lunar-dial") || widget.Exists("id:launcher-add") {
+		t.Fatal("restoring the monitor reopened a stale preview")
+	}
+}
+
 func TestDesktopPreviewStartsFolded(t *testing.T) {
 	for _, tc := range []struct{ name, raw string }{
 		{"first use", ""},

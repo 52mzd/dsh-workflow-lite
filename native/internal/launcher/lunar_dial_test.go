@@ -6,12 +6,59 @@ import (
 	"bytes"
 	"image/color"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
+
+func TestLunarCompositorDragRegion(t *testing.T) {
+	var action string
+	var dropped bool
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return View{
+			State: func() State { return State{Page: "compact", Waiting: "待审批"} },
+			Act:   func(cmd, _ string) { action += cmd },
+			Drag:  DragHandle,
+			Drop:  func([]string) { dropped = true },
+		}.WindowContent(cx)
+	}, nsgotest.Environment(core.Environment{OS: core.OSLinux, Idiom: core.IdiomDesktop}), nsgotest.Size(moonFrame, moonFrame))
+	// On Wayland WindowDragOn consumes a mouse click even on a button
+	// with its own OnPress. A simulated Press alone cannot catch this.
+	button := app.Find(lunarButton)
+	if button.Props.WindowDrag == core.WindowDragOn {
+		t.Fatal("native window drag consumes the moon's click")
+	}
+	handle := app.Find("id:launcher-drag")
+	dial := button.WindowFrame()
+	star := handle.WindowFrame()
+	if handle.Props.WindowDrag != core.WindowDragOn || handle.Style.Cursor != core.CursorGrab ||
+		!star.Contains(core.Point{X: 43, Y: 20}) || star.Contains(core.Point{X: 32, Y: 32}) ||
+		!dial.Contains(star.Origin) || !strings.Contains(button.Props.Label, "星星") {
+		t.Fatalf("expected a separate native handle on the star: %v within %v", star, dial)
+	}
+	app.Hover("id:launcher-drag")
+	pointer := app.Touch("id:launcher-drag", core.Point{X: 11, Y: 11})
+	pointer.Hold(hoverOpen + time.Millisecond)
+	if action != "" {
+		t.Fatal("holding the drag handle opened the preview")
+	}
+	pointer.Cancel() // The compositor consumes the release.
+	app.HoverOut()
+	app.DropFiles(lunarButton, "file:///project")
+	app.Press(lunarButton)
+	if action != "list" || !dropped {
+		t.Fatalf("moon action=%q dropped=%t", action, dropped)
+	}
+	action = ""
+	app.Hover(lunarButton)
+	app.Advance(hoverOpen)
+	if action != "list" {
+		t.Fatal("the moon no longer opens a hover preview")
+	}
+}
 
 func TestLunarPrimaryPhases(t *testing.T) {
 	// U.S. Naval Observatory, primary phases in December 2026 (UTC).

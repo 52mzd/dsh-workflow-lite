@@ -41,7 +41,7 @@ func TestLauncherViewLiveNavigation(t *testing.T) {
 				state.Set(&s)
 			},
 		}.Content(cx)
-	}, nsgotest.Size(Size(initial.Page)))
+	}, nsgotest.Size(MonitorSize(initial.Page, initial.Skin)))
 	press := func(id, cmd, root string) {
 		t.Helper()
 		action = [2]string{}
@@ -56,13 +56,18 @@ func TestLauncherViewLiveNavigation(t *testing.T) {
 			t.Fatalf("got %q, want %q", got, status)
 		}
 	}
-	checkStatus("DSH · 运行中 · 2.2 审查")
-	app.DropFiles("id:launcher-name", "file:///first")
-	press("add", "add", "")
+	if !app.Exists(lunarImage) || app.Exists("id:launcher-add") || app.Exists("id:launcher-name") ||
+		app.Exists("id:launcher-lunar-waiting") || !strings.Contains(app.Find(lunarButton).Props.Label, "DSH · 运行中 · 2.2 审查") {
+		t.Fatal("expected only the moon with the current project status in its accessible label")
+	}
+	app.DropFiles(lunarButton, "file:///moon")
 	press("toggle", "list", "")
 	app.Resize(Size("list"))
+	checkStatus("DSH · 运行中 · 2.2 审查")
+	press("add", "add", "")
+	app.DropFiles("id:launcher-name", "file:///first")
 	app.DropFiles("id:launcher-project-1", "file:///second")
-	if !slices.Equal(dropped, []string{"file:///first", "file:///second"}) {
+	if !slices.Equal(dropped, []string{"file:///moon", "file:///first", "file:///second"}) {
 		t.Fatalf("folder drops %v", dropped)
 	}
 	if !app.Exists("id:launcher-project-0 >> DSH · 2.2") || !app.Exists("id:launcher-project-1 >> Codex · 2.1") {
@@ -101,7 +106,14 @@ func TestLauncherViewLiveNavigation(t *testing.T) {
 		t.Fatal("escape from settings should return to the list")
 	}
 	press("compact", "compact", "")
-	app.Resize(Size("compact"))
+	app.Advance(menuClose)
+	app.Resize(MonitorSize("compact", SkinOriginal))
+	if !app.Exists("id:launcher-lunar-waiting") || app.Exists("id:launcher-waiting") ||
+		!strings.Contains(app.Find(lunarButton).Props.Label, "待审批") {
+		t.Fatal("expected the lunar badge in place of the full waiting action")
+	}
+	press("toggle", "list", "")
+	app.Resize(Size("list"))
 	press("waiting", "waiting", "")
 	checkStatus("DSH · 运行中 · 2.2 审查")
 }

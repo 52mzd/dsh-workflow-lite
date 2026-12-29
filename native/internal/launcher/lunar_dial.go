@@ -11,6 +11,62 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+const moonFrame core.Points = 64
+
+func (h hud) moon(cx *core.Scope, open string) core.Node {
+	b := h.button("toggle", "", h.command(open), core.Box("w-[60px] h-[60px]", lunarDial(cx)))
+	b.Style.Width, b.Style.Height, b.Style.CornerRadius = core.Pt(moonFrame), core.Pt(moonFrame), moonFrame/2
+	b.Style.Hover = nil
+	b.OnFileDrop = h.Drop
+	h.hover.bindMoon(&b)
+	hint := "移入预览或按住拖动"
+	if h.placement.canDrag() {
+		h.placement.bindDrag(&b)
+	} else if h.Drag != nil && h.placement != nil {
+		// The compositor consumes clicks on native drag handles. Reserve
+		// only the large star so the moon itself stays clickable.
+		star := h.Drag(core.Box("w-[22px] h-[22px]"))
+		b.Children = append(b.Children, core.Box("absolute top-[9px] right-[9px]", star))
+		hint = "移入预览，点击月亮展开，按住右上角星星拖动"
+	}
+	b.LabelFunc = func() string {
+		s := h.State()
+		name, detail := h.summary(s)
+		if s.Waiting != "" {
+			detail += "，" + s.Waiting
+		}
+		return name + "，" + detail + "，" + hint
+	}
+	start := b.OnPressDown
+	b.OnPressDown = func(e core.PressEvent) {
+		h.hover.cancel()
+		if start != nil {
+			start(e)
+		}
+	}
+	b.Children = append(b.Children, core.Show{When: func() bool {
+		s := h.State()
+		if s.Waiting != "" {
+			return true
+		}
+		for _, p := range s.Projects {
+			if p.Status == "waiting" {
+				return true
+			}
+		}
+		return false
+	}, Then: func(*core.Scope) core.Node {
+		return core.View{
+			TestID: "launcher-lunar-waiting",
+			Class:  "absolute top-[2px] right-[2px] w-[13px] h-[13px] rounded-full",
+			Style:  core.Style{Background: h.danger, BorderWidth: 1, BorderColor: h.ink, PointerEvents: core.PointerEventsNone},
+		}
+	}})
+	v := core.Box("w-full h-full items-center justify-center", b)
+	v.TestID = "launcher"
+	return v
+}
+
 // Recheck the wall clock on the hour, independently of session activity.
 func lunarDial(cx *core.Scope) core.Node {
 	phase := core.NewSignal(cx, 0.0)

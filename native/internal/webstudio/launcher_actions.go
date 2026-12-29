@@ -184,9 +184,7 @@ func (w *Window) launcherAction(command, target string) {
 		}
 		l.setPage("compact")
 	case "hide":
-		if state.Skin.Stellar() {
-			l.setPage("compact")
-		}
+		l.setPage("compact")
 		if !l.main.Visible() && !w.hasSystemEntry() {
 			l.main.Focus()
 		}

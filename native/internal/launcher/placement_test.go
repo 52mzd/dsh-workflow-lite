@@ -106,7 +106,7 @@ func TestPlacementFollowsSettledDragsAndLayerChanges(t *testing.T) {
 	app.SetEnvironment(env)
 	var restored desktop.WindowFrame
 	app.Post(func() {
-		restored = InitialFrame(window, 368, 80)
+		restored = InitialFrame(window, 368, 80, SkinRing)
 		desktopOnly.Set(true)
 	})
 	app.Advance(moveSettle)
@@ -149,7 +149,7 @@ func TestPlacementRestoresDesktopAfterWindowsActivation(t *testing.T) {
 func TestPlacementWhenCompositorOwnsPositionAndLevel(t *testing.T) {
 	var initial desktop.WindowFrame
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		initial = InitialFrame(cx, 368, 80)
+		initial = InitialFrame(cx, 368, 80, SkinRing)
 		BindPlacement(cx, func() (core.Points, core.Points) { return 460, 500 }, func() bool { return true })
 		return core.View{}
 	}, nsgotest.Environment(core.Environment{Displays: testDisplays(), WindowFrame: desktop.WindowFrame{Width: 368, Height: 80}}))
@@ -284,8 +284,8 @@ func TestMoonFirstHoverKeepsPointerInsideRing(t *testing.T) {
 			var origin orbitFrame
 			area := workArea(env.Displays[1])
 			nsgotest.Start(t, func(cx *core.Scope) core.Node {
-				moon = InitialFrame(cx, moonFrame, moonFrame)
-				bar = InitialFrame(cx, 368, 80)
+				moon = InitialFrame(cx, moonFrame, moonFrame, SkinDesktop)
+				bar = InitialFrame(cx, 368, 80, SkinRing)
 				origin = savedAnchor(cx).moonOrigin(area.Size)
 				return core.View{}
 			}, nsgotest.Environment(env), nsgotest.Storage(map[string]string{positionKey: tc.stored}))
@@ -330,6 +330,41 @@ func TestMoonReplacesPendingFallbackSize(t *testing.T) {
 	app.Advance(moveSettle)
 	if _, saved := app.Storage().GetItem(positionKey); saved || len(app.Window) != before {
 		t.Fatal("late frame notifications moved the resting moon")
+	}
+}
+
+func TestOriginalMoonFirstHoverAndLateResize(t *testing.T) {
+	env := launcherDesktop("compact")
+	moon := desktop.WindowFrame{Move: true, X: 1196, Y: 66, Width: moonFrame, Height: moonFrame}
+	env.WindowFrame = moon
+	var page *core.Signal[string]
+	var p *placement
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		w, h := MonitorSize("compact", SkinOriginal)
+		if got := InitialFrame(cx, w, h, SkinOriginal); got != moon {
+			t.Fatalf("wrong initial moon placement: %+v", got)
+		}
+		page = core.NewSignal(cx, "compact")
+		p = bindMonitorPlacement(cx, page.Get, func() Skin { return SkinOriginal }, func() bool { return false })
+		return core.View{}
+	}, nsgotest.Environment(env))
+	if p.target != moon {
+		t.Fatalf("initial placement changed after mounting: %+v", p.target)
+	}
+	app.Post(func() { page.Set("list") })
+	app.Settle()
+	panel := lastFrame(t, app)
+	if panel.Y != moon.Y || panel.X+panel.Width != moon.X+moon.Width {
+		t.Fatalf("opening would lose the pointer: %+v -> %+v", moon, panel)
+	}
+	app.Post(func() { page.Set("compact") })
+	app.Settle()
+	// A stale panel origin can arrive together with the restored moon size.
+	env.WindowFrame.X = panel.X
+	app.SetEnvironment(env)
+	app.Advance(moveSettle)
+	if _, ok := app.Storage().GetItem(positionKey); ok || p.target != moon {
+		t.Fatal("a partial resize was saved as a moon drag")
 	}
 }
 

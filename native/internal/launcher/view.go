@@ -14,6 +14,18 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+// Placement uses the same vertical layout to keep a hovering moon over
+// a visible button when the expanded window has to move to fit.
+const (
+	floatingInset     = 11
+	floatingGap       = 16
+	floatingBarHeight = 64
+	railTop           = 5
+	railGap           = 18
+	railButton        = 50
+	railFold          = 40
+)
+
 // Size gives the native window a tight frame even when the launcher is
 // folded. The margin includes the drag handle and the panel's shadow.
 func Size(page string) (width, height core.Points) {
@@ -75,11 +87,9 @@ func (v View) content(cx *core.Scope, standalone bool) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		render := v
 		style := skin.Get()
-		if style.Stellar() {
-			render.hover = &hoverMenu{}
-			render.hover.init(cx, v)
-			render.Act = render.hover.action(v.Act)
-		}
+		render.hover = &hoverMenu{}
+		render.hover.init(cx, v, style)
+		render.Act = render.hover.action(v.Act)
 		return render.menuContent(menu, names, style, page.Get, basicEffects())
 	})
 }
@@ -97,9 +107,13 @@ func (v View) menuContent(menu menuMotion, names *core.Memo[map[string]string], 
 
 func (h hud) floating(page func() string) core.Node {
 	menu := h.menu
-	return core.Dynamic(func(*core.Scope) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
 		h := h
 		h.page = menu.shown.Get()
+		if h.page == "compact" && h.skin == SkinOriginal {
+			cx.Cleanup(h.hover.leaveMoon)
+			return h.moon(cx, "list")
+		}
 		nodes := []core.Node{h.bar()}
 		if h.page != "compact" {
 			panel := menu.stage("panel", h.panel(), .06, 12, -8, .977)
@@ -114,7 +128,9 @@ func (h hud) floating(page func() string) core.Node {
 				Children: []core.Node{panel, h.rail()},
 			})
 		}
-		return core.View{Style: h.textStyle(), Class: "w-full h-full p-[11px] gap-[16px]", TestID: "launcher", Children: nodes}
+		style := h.textStyle()
+		style.Padding, style.Gap = core.All(floatingInset), floatingGap
+		return core.View{Style: style, Class: "w-full h-full", TestID: "launcher", Children: nodes}
 	})
 }
 
@@ -315,7 +331,7 @@ func (h hud) orb(id, title string, icon symbol, diameter core.Points, selected b
 func (h hud) bar() core.Node {
 	compact := h.page == "compact"
 	verb, arrow, cmd := "收起", lucide.ChevronUp, "compact"
-	height, plus, waitingWidth := core.Points(64), core.Points(50), core.Points(82)
+	height, plus, waitingWidth := core.Points(floatingBarHeight), core.Points(railButton), core.Points(82)
 	if compact {
 		verb, arrow, cmd = "展开", lucide.ChevronDown, "list"
 		height, plus, waitingWidth = 54, 44, 29
@@ -371,9 +387,12 @@ func (h hud) bar() core.Node {
 		b.LabelFunc = func() string { return "查看" + h.State().Waiting }
 		return b
 	}}
-	toggle := h.button("chevron", verb+"项目监控", h.command(cmd), glyph(arrow, 15, h.muted))
-	toggle.NoFocus = true
-	toggle.Style = toggle.Style.Merge(core.Style{Width: core.Pt(36), Height: rowHeight, CornerRadius: 10, Padding: core.Edges{Right: 11}})
+	// Keep the full row draggable, but paint hover only around the arrow.
+	chevron := core.Box("w-[24px] h-[24px] rounded-full items-center justify-center", glyph(arrow, 15, h.muted))
+	chevron.Style.GroupStyle = &core.GroupStyle{Hover: &core.Style{Background: h.wash}}
+	toggle := h.button("chevron", verb+"项目监控", h.command(cmd), chevron)
+	toggle.NoFocus, toggle.Style.Hover = true, nil
+	toggle.Style = toggle.Style.Merge(core.Style{Group: "chevron", Width: core.Pt(36), Height: rowHeight, Padding: core.Edges{Right: 11}})
 	var mark core.Node = runeMarkHandle()
 	if h.skin.Stellar() {
 		mark = core.Box("w-[56px] items-center justify-center pl-[6px]", h.stellarMark(46))
@@ -404,20 +423,22 @@ func (h hud) bar() core.Node {
 
 func (h hud) rail() core.Node {
 	items := []core.Node{
-		h.orb("list", "监控项目", lucide.Layers, 50, h.page == "list"),
-		h.orb("graph", "工作流预览", lucide.Workflow, 50, h.page == "graph"),
-		h.orb("home", "打开工作台", lucide.Monitor, 50, false),
-		h.orb("hide", "隐藏桌面监控", lucide.EyeOff, 50, false),
-		h.orb("settings", "启动器设置", lucide.Settings2, 50, h.page == "settings"),
-		h.orb("compact", "收起", lucide.ChevronsUp, 40, false),
+		h.orb("list", "监控项目", lucide.Layers, railButton, h.page == "list"),
+		h.orb("graph", "工作流预览", lucide.Workflow, railButton, h.page == "graph"),
+		h.orb("home", "打开工作台", lucide.Monitor, railButton, false),
+		h.orb("hide", "隐藏桌面监控", lucide.EyeOff, railButton, false),
+		h.orb("settings", "启动器设置", lucide.Settings2, railButton, h.page == "settings"),
+		h.orb("compact", "收起", lucide.ChevronsUp, railFold, false),
 	}
 	if h.skin == SkinRing {
-		items[2] = h.orb("orbit", "步骤星环", lucide.Orbit, 50, h.page == "orbit")
+		items[2] = h.orb("orbit", "步骤星环", lucide.Orbit, railButton, h.page == "orbit")
 	}
 	for i, item := range items {
 		items[i] = h.menu.stage(fmt.Sprintf("orb-%d", i), item, float64(i)*.075, 4, -19, .79)
 	}
-	return core.Box("w-[50px] items-center pt-[5px] gap-[18px]", items...)
+	rail := core.Box("items-center", items...)
+	rail.Style.Width, rail.Style.Padding.Top, rail.Style.Gap = core.Pt(railButton), railTop, railGap
+	return rail
 }
 
 func (h hud) summary(s State) (string, string) {

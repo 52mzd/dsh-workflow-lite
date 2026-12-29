@@ -10,18 +10,9 @@ import (
 )
 
 const (
-	moonFrame core.Points = 64
-	replay                = "replay"
-	preview               = "peek"
+	replay  = "replay"
+	preview = "peek"
 )
-
-// MonitorSize keeps the native hit window tight around the folded dial.
-func MonitorSize(page string, skin Skin) (core.Points, core.Points) {
-	if page == "compact" && skin == SkinDesktop {
-		return moonFrame, moonFrame
-	}
-	return Size(page)
-}
 
 type observatory struct {
 	projection *core.Signal[*orbitProjection]
@@ -44,42 +35,8 @@ func (h hud) observatory(cx *core.Scope) core.Node {
 		if size := cx.Env().Window(); expanded.Get() && fitsDesktop(size) {
 			return o.stage(cx, size)
 		}
-		return o.moon(cx)
+		return h.moon(cx, preview)
 	})
-}
-
-func (o observatory) moon(cx *core.Scope) core.Node {
-	b := o.button("toggle", "", o.command(preview), core.Box("w-[60px] h-[60px]", lunarDial(cx)))
-	b.Class = "w-[64px] h-[64px] rounded-full"
-	b.Style.Hover = nil
-	b.OnFileDrop = o.Drop
-	b.LabelFunc = func() string {
-		name, detail := o.summary(o.State())
-		return name + "，" + detail + "，移入预览或按住拖动"
-	}
-	o.hover.bindMoon(&b)
-	if o.placement.canDrag() {
-		o.placement.bindDrag(&b)
-		start := b.OnPressDown
-		b.OnPressDown = func(e core.PressEvent) { o.hover.cancel(); start(e) }
-	}
-	b.Children = append(b.Children, core.Show{When: func() bool {
-		s := o.State()
-		if s.Waiting != "" {
-			return true
-		}
-		for _, p := range s.Projects {
-			if p.Status == "waiting" {
-				return true
-			}
-		}
-		return false
-	}, Then: func(*core.Scope) core.Node {
-		return core.View{Class: "absolute top-[2px] right-[2px] w-[13px] h-[13px] rounded-full", Style: core.Style{Background: o.danger, BorderWidth: 1, BorderColor: o.ink, PointerEvents: core.PointerEventsNone}}
-	}})
-	v := core.Box("w-full h-full items-center justify-center", b)
-	v.TestID = "launcher"
-	return v
 }
 
 type orbitFrame struct{ x, y, d core.Points }
@@ -98,7 +55,7 @@ func (o observatory) origin(size core.Size) orbitFrame {
 }
 
 func (a anchor) moonOrigin(size core.Size) orbitFrame {
-	f := a.frameIn(core.Bounds{Size: size}, core.Size{Width: moonFrame, Height: moonFrame})
+	f := a.monitorFrame(core.Bounds{Size: size}, core.Size{Width: moonFrame, Height: moonFrame}, SkinDesktop)
 	return orbitFrame{f.X + moonFrame/2, f.Y + moonFrame/2, 60}
 }
 
@@ -291,11 +248,7 @@ func (o observatory) lunarHandoff(now func() orbitFrame) core.Node {
 		}
 		return dial
 	}, Else: func(*core.Scope) core.Node {
-		// A removed dial cannot deliver MouseLeave. Start the normal grace
-		// period only after handoff, unless the pointer already found a panel.
-		if o.hover.overMoon {
-			o.hover.leave(core.MouseEvent{})
-		}
+		o.hover.leaveMoon()
 		return nil
 	}}
 }

@@ -18,9 +18,11 @@ const (
 // Keep one hover owner around the whole menu, independent of panel rebuilds.
 type hoverMenu struct {
 	floatingPeek bool
+	overSurface  bool
 	overMoon     bool
 	active       *core.Scope
-	enter, leave func(core.MouseEvent)
+	enter        func(moon bool)
+	leave        func()
 	stop         func() bool
 }
 
@@ -35,7 +37,8 @@ func (m *hoverMenu) cancel() {
 // the transparent gaps into a rectangular input shield on the desktop.
 func (m *hoverMenu) bind(surface *core.View) {
 	if m != nil {
-		surface.OnMouseEnter, surface.OnMouseLeave = m.enter, m.leave
+		surface.OnMouseEnter = func(core.MouseEvent) { m.enter(false) }
+		surface.OnMouseLeave = func(core.MouseEvent) { m.leave() }
 	}
 }
 
@@ -48,7 +51,7 @@ func (m *hoverMenu) target(cx *core.Scope) func(bool) {
 	leave := func() {
 		if m.active == cx {
 			m.active = nil
-			m.leave(core.MouseEvent{})
+			m.leave()
 		}
 	}
 	cx.Cleanup(leave)
@@ -72,24 +75,46 @@ func (m *hoverMenu) bindPreview(cx *core.Scope, surface *core.View) {
 }
 
 func (m *hoverMenu) bindMoon(dial *core.View) {
-	dial.OnMouseEnter = func(e core.MouseEvent) {
+	// A window folding under a stationary pointer produces an enter alone.
+	// A real move can start the next hover immediately, even mid-resize.
+	waitForMove := m.overSurface
+	m.overSurface = false
+	dial.OnMouseEnter = func(core.MouseEvent) {
 		m.active = nil
-		m.enter(e)
-		m.overMoon = true
-	}
-	dial.OnMouseLeave = func(e core.MouseEvent) {
-		if m.overMoon {
-			m.leave(e)
+		if !waitForMove {
+			m.enter(true)
 		}
+	}
+	if waitForMove {
+		dial.OnMouseMove = func(e core.MouseEvent) {
+			if waitForMove {
+				waitForMove = false
+				if e.PressedButton == core.MouseButtonNone {
+					m.enter(true)
+				}
+			}
+		}
+	}
+	dial.OnMouseLeave = func(core.MouseEvent) {
+		waitForMove = false
+		m.leaveMoon()
 	}
 }
 
-func (m *hoverMenu) init(cx *core.Scope, v View) {
+// Unmounting the dial may skip MouseLeave. Start the grace period at
+// handoff unless the pointer has already entered another surface.
+func (m *hoverMenu) leaveMoon() {
+	if m.overMoon {
+		m.leave()
+	}
+}
+
+func (m *hoverMenu) init(cx *core.Scope, v View, skin Skin) {
 	page := "list"
-	if core.Untracked(cx, v.State).displaySkin() == SkinDesktop {
+	if skin == SkinDesktop {
 		page = preview
 	}
-	manual := func(s State) bool { return page == "list" && s.ManualExpand }
+	manual := func(s State) bool { return skin == SkinRing && s.ManualExpand }
 	// AfterFunc normally belongs to the event's surface. A refresh can
 	// dispose that surface before the grace period has elapsed.
 	schedule := func(delay time.Duration, fn func()) {
@@ -104,10 +129,13 @@ func (m *hoverMenu) init(cx *core.Scope, v View) {
 		}
 		return s.Page == page && m.floatingPeek
 	}
-	m.enter = func(core.MouseEvent) {
+	m.enter = func(moon bool) {
 		m.cancel()
-		m.overMoon = false
-		if s := v.State(); s.Page != "compact" || manual(s) {
+		m.overSurface = !moon && skin == SkinOriginal
+		m.overMoon = moon
+		// A departing panel is still visible while it folds. Only a
+		// compact bar or the moon can request another preview.
+		if s := v.State(); s.Page != "compact" || manual(s) || !moon && skin != SkinRing {
 			return
 		}
 		schedule(hoverOpen, func() {
@@ -118,8 +146,13 @@ func (m *hoverMenu) init(cx *core.Scope, v View) {
 			}
 		})
 	}
-	m.leave = func(core.MouseEvent) {
+	m.leave = func() {
 		m.cancel()
+		// A panel can report a leave as soon as it stops accepting input
+		// during the closing animation. Preserve the position at dismissal.
+		if m.overSurface && v.State().Page != "compact" {
+			m.overSurface = false
+		}
 		m.overMoon = false
 		if !autoClose() {
 			return
@@ -138,6 +171,7 @@ func (m *hoverMenu) init(cx *core.Scope, v View) {
 		if win != nil && !win.Visible() {
 			m.cancel()
 			m.active = nil
+			m.overSurface = false
 			m.overMoon = false
 		}
 		if v.State().Page != page {
