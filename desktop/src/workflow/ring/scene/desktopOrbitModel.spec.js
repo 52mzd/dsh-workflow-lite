@@ -35,6 +35,7 @@ it('counts a step once across all related clusters and clears labels when a bind
   const step = { title: '2.2 审查', detail: 'Codex · 审查中', current: true }
   const positions = placements('replay', 1)
   paintRows(o, 'replay', [step], positions)
+  expect(o.AG[0].zh).toBe('Specrune Ring')
   expect(o.AG[positions.slots[0]].item).toBe(step)
   expect(o.chanN).toEqual([0, 0, 0, 1, 0, 0])
   expect(o.tape).toEqual(['2.2 审查 · Codex · 审查中'])

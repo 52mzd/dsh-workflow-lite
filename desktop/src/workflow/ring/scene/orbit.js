@@ -1780,7 +1780,7 @@ void main(){ gl_FragColor = vec4(0.72, 0.84, 1.0, vA * 0.42); }`
     c.clearRect(0, 0, TW, TH)
     c.font = `600 20px ${MONO}`
     c.textBaseline = 'middle'
-    const items = tape.length ? tape : ['SPECRUNE RING · 等待本机会话']
+    const items = tape.length ? tape : [(desktop?.title ?? 'SPECRUNE RING') + ' · 等待本机会话']
     let x = 6,
       k = 0
     while (x < TW) {

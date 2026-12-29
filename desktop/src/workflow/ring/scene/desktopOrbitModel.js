@@ -1,3 +1,5 @@
+export const monitorTitle = 'Specrune Ring'
+
 // The project index and unbound sessions use the same label positions.
 // Nearby clusters belong to the same row, even when only one project is live.
 const projectSlots = [
@@ -91,7 +93,7 @@ export function paintRows(o, mode, rows, positions, trail = []) {
     Object.assign(a, {
       item: row,
       k: hub ? 'SR' : primary ? o.pad(index + 1) : '',
-      zh: hub ? '符文星环' : short(title || '', 13),
+      zh: hub ? monitorTitle : short(title || '', 13),
       label: hub ? rows.length + (replay ? ' 个步骤' : ' 个项目') : short(label || '', 21),
       role: row?.title || '',
       cur: active ? row : null,

@@ -101,21 +101,3 @@ func newMenuMotion(cx *core.Scope, page func() string, skin func() Skin) menuMot
 	})
 	return m
 }
-
-// Sample a shared, reversible timeline. Each orb starts just behind its
-// predecessor, so the bottom one is the first to withdraw on close.
-func (m menuMotion) stage(id string, child core.Node, delay, x, y, scale float64) core.View {
-	return core.View{
-		TestID: "launcher-motion-" + id, StyleFunc: func() core.Style {
-			position := min(1, max(0, (m.progress.Get()-delay)/.62))
-			t := core.EaseInOut.At(position)
-			return core.Style{
-				Opacity: core.Alpha(float32(t)),
-				Transform: core.Transform{
-					TranslateX: core.Points(x * (1 - t)), TranslateY: core.Points(y * (1 - t)),
-					Scale: float32(scale + (1-scale)*t),
-				},
-			}
-		}, Children: []core.Node{child},
-	}
-}

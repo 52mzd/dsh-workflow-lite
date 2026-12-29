@@ -46,7 +46,6 @@ type launcherPrefs struct {
 	Selected       string        `json:"selected"`
 	Desktop        bool          `json:"desktop"`
 	Hidden         bool          `json:"hidden"`
-	ManualExpand   bool          `json:"manualExpand,omitempty"`
 	PreviewPinned  bool          `json:"previewPinned,omitempty"`
 	LivePreview    bool          `json:"livePreview,omitempty"`
 	RegisteredOnly bool          `json:"registeredOnly,omitempty"`
@@ -68,14 +67,8 @@ func parseLauncherPrefs(raw string) launcherPrefs {
 	}
 	saved.launcherPrefs.PreviewPinned = string(saved.PreviewPinned) == "true"
 	var skin launcher.Skin
-	if json.Unmarshal(saved.Skin, &skin) != nil {
-		return saved.launcherPrefs
-	}
-	// Only previously saved preferences may name the retired floating skin.
-	if skin == "arc" {
-		skin = launcher.SkinRing
-	}
-	if skin.Valid() {
+	// Retired skin IDs use the default moon without losing the other settings.
+	if json.Unmarshal(saved.Skin, &skin) == nil && skin.Valid() {
 		saved.launcherPrefs.Skin = skin
 	}
 	return saved.launcherPrefs
@@ -94,11 +87,11 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 	}
 	initial := launcher.State{
 		Page: "compact", Skin: l.prefs.Skin, RegisteredOnly: l.prefs.RegisteredOnly,
-		ManualExpand: l.prefs.ManualExpand, PreviewPinned: l.prefs.PreviewPinned, LivePreview: l.prefs.LivePreview,
+		PreviewPinned: l.prefs.PreviewPinned, LivePreview: l.prefs.LivePreview,
 		Desktop: l.prefs.Desktop, CanLevel: desktop.Capabilities(cx).Level,
 	}
 	l.state = core.NewSignalFunc(cx, initial, func(a, b launcher.State) bool { return reflect.DeepEqual(a, b) })
-	width, height := launcher.MonitorSize(initial.Page, initial.Skin)
+	width, height := launcher.Size(initial.Page)
 	win := desktop.OpenWindow(cx, desktop.WindowOptions{
 		Key: "studio-launcher", Title: "桌面监控 · " + appName, Width: width, Height: height, Hidden: true,
 		Transparent: true, NoShadow: true, SkipTaskbar: true, TitleBar: core.TitleBarHidden,
@@ -121,10 +114,15 @@ func (w *Window) prepareLauncher(cx *core.Scope) {
 			s := l.state.GetUntracked()
 			if available := launcher.CanDesktop(child); available != s.CanDesktop {
 				s.CanDesktop = available
-				// The child first learns its display capabilities after creation.
-				// A display change must not replace an explicit destination.
-				if s.Skin == launcher.SkinDesktop && !l.prefs.Hidden && (s.Page == "compact" || s.Page == "peek") {
-					s.Page = s.RestingPage()
+				// Keep shared pages open across displays. A floating monitor
+				// has no directory or dialogue and cannot retain a visit.
+				if s.Skin == launcher.SkinDesktop {
+					switch {
+					case !available && (s.Page == "directory" || s.Page == "dialogue"):
+						s.Page, s.Dialogue = "list", launcher.Dialogue{}
+					case s.Page == "peek" || s.Page == "compact" && !l.prefs.Hidden:
+						s.Page = s.RestingPage()
+					}
 				}
 				l.state.Set(s)
 			}
@@ -333,7 +331,7 @@ func (l *monitorWindow) publish(rows []launcher.Project, root string, r *output)
 		!slices.ContainsFunc(after.Steps, func(step launcher.Step) bool { return step.ID == s.Dialogue.StepID })) {
 		s.Page, s.Dialogue = "list", launcher.Dialogue{}
 	}
-	if (s.Page == "graph" || s.Page == "orbit") && previous != "" && after.Root != previous {
+	if s.Page == "graph" && previous != "" && after.Root != previous {
 		s.Page = "list"
 	}
 	l.state.Set(s)
@@ -358,7 +356,7 @@ func (w *Window) launcherExpanded() bool {
 
 // Restore ordinary visibility without changing the saved window layer.
 func (l *monitorWindow) restore(cx *core.Scope) {
-	if s := l.state.GetUntracked(); s.Skin == launcher.SkinDesktop && s.CanDesktop {
+	if s := l.state.GetUntracked(); s.DesktopActive() {
 		l.setPage(s.RestingPage())
 	}
 	if l.prefs.Hidden {
@@ -382,7 +380,7 @@ func (w *Window) showLauncher() {
 		return
 	}
 	state := l.state.GetUntracked()
-	if state.Skin == launcher.SkinDesktop && state.CanDesktop {
+	if state.DesktopActive() {
 		l.restore(w.cx)
 		return
 	}

@@ -17,31 +17,17 @@ func (h hud) panel() core.Node {
 	switch panelPage {
 	case "graph":
 		title, body = "工作流预览", h.preview
-	case "orbit":
-		title, body = "步骤星环", h.stellarScene
-	case "dialogue":
-		title, body = "步骤对话", h.dialoguePanel
 	case "settings":
 		title, body = "启动器设置", h.settings
 	}
 	info := hudLabel("", 12, ui.Medium, h.muted)
 	info.ContentFunc = func() string {
 		s := h.State()
-		if panelPage == "dialogue" || panelPage == "orbit" {
-			p := s.Current()
-			if s.Dialogue.Host != "" {
-				p.Host = s.Dialogue.Host
-			}
-			return activityLabel(p, statusLabel(p), "")
-		}
 		if p := s.Current(); panelPage != "settings" && p.managed() {
 			return managementLabel(p)
 		}
 		switch panelPage {
 		case "graph":
-			if h.skin == SkinRing {
-				return previewCaption(s.Current())
-			}
 			return h.names.Get()[s.Current().Root]
 		case "settings":
 			switch {
@@ -59,18 +45,8 @@ func (h hud) panel() core.Node {
 		}
 	}
 	heading := hudLabel(title, 16, ui.Semibold, h.ink)
-	header := core.Box("h-[48px] pl-[18px] pr-[18px] gap-[10px] flex-row items-center")
-	if panelPage == "dialogue" || panelPage == "orbit" {
-		back := h.button("back", "返回", h.command("back"), glyph(lucide.ArrowLeft, 16, h.tint))
-		back.Class = "w-[32px] h-[32px]"
-		back.Style.CornerRadius = 16
-		header.Children = append(header.Children, back)
-		if panelPage == "dialogue" {
-			heading.Content = ""
-			heading.ContentFunc = h.dialogueTitle
-		}
-	}
-	header.Children = append(header.Children, heading, core.Box("flex-1 min-w-0 items-end", info))
+	header := core.Box("h-[48px] pl-[18px] pr-[18px] gap-[10px] flex-row items-center",
+		heading, core.Box("flex-1 min-w-0 items-end", info))
 	if panelPage == "settings" {
 		// Leave 44 points for every action, including the skin switcher.
 		header.Style.Height = core.Pt(38)
@@ -98,10 +74,6 @@ func (h hud) list() core.Node {
 func (h hud) row(cx *core.Scope, item func() Project, index func() int) core.Node {
 	selected := core.NewMemo(cx, func() bool { return h.State().Selected == index() })
 	pick := h.button("", "", func() {
-		if h.skin == SkinRing && selected.Get() && canPreview(item()) {
-			h.Act("orbit", "")
-			return
-		}
 		h.Act("select", item().Root)
 	}, core.Dynamic(func(*core.Scope) core.Node {
 		p := item()
@@ -124,9 +96,6 @@ func (h hud) row(cx *core.Scope, item func() Project, index func() int) core.Nod
 		if p.managed() && p.Paused {
 			status = lucide.CirclePause
 		}
-		if h.skin.Stellar() {
-			return h.arcProject(p, selected.Get(), kind, status)
-		}
 		mark := h.muted
 		if selected.Get() {
 			mark = h.tint
@@ -144,9 +113,6 @@ func (h hud) row(cx *core.Scope, item func() Project, index func() int) core.Nod
 	pick.TestIDFunc = func() string { return fmt.Sprintf("launcher-project-%d", index()) }
 	pick.LabelFunc = func() string {
 		p := item()
-		if h.skin == SkinRing && selected.Get() && canPreview(p) {
-			return h.names.Get()[p.Root] + "，查看步骤星环"
-		}
 		return h.names.Get()[p.Root] + "，" + activityLabel(p, statusLabel(p), stageLabel(p, true)) + "，" + detail(p)
 	}
 	pick.Selected = selected.Get
@@ -155,15 +121,8 @@ func (h hud) row(cx *core.Scope, item func() Project, index func() int) core.Nod
 		// Reveal the row and its steps on selection, never on a progress
 		// refresh while the user is browsing other monitored projects.
 		row.Reveal(core.RevealOptions{Vertical: core.ScrollAlignNearest})
-		if h.skin == SkinDesktop {
-			// The desktop has a dedicated chronological execution list.
-			return nil
-		}
 		return workflowView(item, h.trail)
 	}}
-	if h.skin.Stellar() {
-		return h.arcRow(row, pick, track)
-	}
 	pick.Style = pick.Style.Merge(core.Style{Height: core.Pt(58), Padding: core.Edges{Left: 11, Right: 10}, Margin: core.Edges{Left: 8, Right: 8, Top: 2, Bottom: 2},
 		CornerRadius: 13, BorderCurve: core.BorderCurveContinuous, Selected: &core.Style{Background: h.selection}})
 	return core.View{Ref: row, Children: []core.Node{pick, track}}
@@ -237,14 +196,9 @@ func (h hud) trail(p Project) core.Node {
 			connector.Children = []core.Node{arrow}
 		}
 		mark := core.View{Class: "items-center justify-center w-[18px] h-[18px] rounded-full", Style: core.Style{Background: ink}, Children: []core.Node{glyph(icon, 12, h.sheet)}}
-		children := []core.Node{connector, mark}
-		if h.skin.Stellar() {
-			children = append(children, hudLabel(step.ID+" "+stepTitle(step), 11, ui.Semibold, ink))
-		} else {
-			title := hudLabel(stepTitle(step), 11, ui.Medium, ink)
-			title.Style.Margin = core.Edges{Left: 4, Right: 4}
-			children = append(children, hudLabel(step.ID, 11, ui.Semibold, ink), title)
-		}
+		title := hudLabel(stepTitle(step), 11, ui.Medium, ink)
+		title.Style.Margin = core.Edges{Left: 4, Right: 4}
+		children := []core.Node{connector, mark, hudLabel(step.ID, 11, ui.Semibold, ink), title}
 		if i == len(steps)-1 && liveStep(p, step) {
 			// The overlay reaches the previous cell's center. Unlike a
 			// structural edge this segment represents two observed visits.
@@ -259,26 +213,10 @@ func (h hud) trail(p Project) core.Node {
 			}))
 		}
 		cell := core.Box("flex-1 min-w-0 items-center gap-[4px]", children...)
-		if h.skin == SkinRing && p.Ref != "" && p.Generation != "" && p.Status != "offline" {
-			n := fmt.Sprint(len(p.Recent) - len(steps) + i)
-			visit := h.button("visit-"+n, "查看"+step.ID+" "+stepTitle(step)+"对话", func() { h.Act("visit", n) }, cell)
-			visit.Class = "flex-1 min-w-0 h-[48px]"
-			visit.Style.CornerRadius = 10
-			cells = append(cells, visit)
-		} else {
-			cells = append(cells, cell)
-		}
-	}
-	if h.skin == SkinRing && len(steps) > 0 && p.Ref != "" && p.Generation != "" && p.Status != "offline" {
-		return core.Box("flex-row h-[62px] px-[9px] items-center", cells...)
+		cells = append(cells, cell)
 	}
 	b := h.button("trail", "预览工作流与最近步骤", h.command("graph"), cells...)
 	b.Style.Gap = 0
-	if h.skin.Stellar() {
-		b.Style.Height, b.Style.CornerRadius = core.Pt(62), 14
-		b.Style.Padding = core.Edges{Left: 9, Right: 9}
-		return b
-	}
 	b.Style = b.Style.Merge(core.Style{Height: core.Pt(82), Padding: core.Edges{Left: 14, Right: 14},
 		Borders: core.Edges{Bottom: 1}, BorderColor: h.edge})
 	return b
@@ -342,9 +280,6 @@ func (h hud) preview() core.Node {
 		if !canPreview(p) {
 			return h.empty(p)
 		}
-		if h.skin == SkinRing {
-			return core.Box("flex-1 min-h-0 items-center justify-center", h.graph(p, 340, core.Points(ringCards.pitch*4+8)))
-		}
 		return core.Box("flex-1 min-h-0 px-[12px] gap-[6px] items-center justify-center", hudLabel(previewCaption(p), 12, ui.Semibold, h.muted), h.graph(p, 340, 254))
 	})
 }
@@ -356,7 +291,7 @@ func (h hud) settings() core.Node {
 		b := h.button(id, title, press, glyph(icon, 18, h.tint),
 			core.Box("flex-1 min-w-0 gap-[3px]", hudLabel(title, 13, ui.Semibold, h.ink), sub), glyph(lucide.ChevronRight, 14, h.muted))
 		b.AccessibilityDescriptionFunc = detail
-		if h.skin.Stellar() {
+		if h.skin == SkinDesktop {
 			b.Class = "h-[48px] shrink-0"
 		} else {
 			b.Style = b.Style.Merge(ui.FillRest)
@@ -415,20 +350,12 @@ func (h hud) settings() core.Node {
 		previews.Selected = func() bool { return h.State().LivePreview }
 		actions = append(actions, previews)
 	}
-	if h.skin == SkinRing {
-		actions = append(actions, action("hover", "悬停展开", func() string {
-			if h.State().ManualExpand {
-				return "已关闭 · 点击启用"
-			}
-			return "移入预览，轻点顶栏固定"
-		}, lucide.MousePointer2, h.command("hover")))
-	}
 	actions = append(actions,
 		action("main", "打开工作台", func() string { return "恢复主窗口" }, lucide.Monitor, h.command("home")),
 		remove,
 		action("hide-panel", "隐藏桌面监控", func() string { return "从主窗口侧栏「桌面监控」找回" }, lucide.EyeOff, h.command("hide")),
 		action("quit", "退出应用", func() string { return "同时关闭工作台和桌面监控" }, lucide.Power, h.command("quit")))
-	if h.skin.Stellar() {
+	if h.skin == SkinDesktop {
 		return core.Box("flex-1 min-h-0", h.skinPicker(), core.Scroll{TestID: "launcher-settings-scroll", Style: ui.FillRest, Children: actions})
 	}
 	return core.Box("flex-1", append([]core.Node{h.skinPicker()}, actions...)...)

@@ -33,7 +33,7 @@ func TestFlowReturnStaysWithProject(t *testing.T) {
 			check := func() {
 				t.Helper()
 				near("directory", "name", 19)
-				if !app.Exists("text:SPECRUNE RING") || !app.Exists("id:launcher-directory >> /  02") {
+				if !app.Exists("text:Specrune Ring") || !app.Exists("id:launcher-directory >> /  02") {
 					t.Fatal("missing fixed brand or return ordinal")
 				}
 			}

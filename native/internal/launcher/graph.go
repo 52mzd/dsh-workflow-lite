@@ -114,11 +114,11 @@ func displayStep(p Project, step Step) Step {
 
 func (view hud) graph(project Project, width, height core.Points) core.Node {
 	metrics := standardCards
-	if view.skin.Stellar() {
+	if view.skin == SkinDesktop {
 		metrics = ringCards
 		// Short flows can use the spare vertical space between cards.
 		// Long ones retain the exact row pitch used for scroll snapping.
-		if n := len(project.Steps); view.skin == SkinDesktop && n > 0 {
+		if n := len(project.Steps); n > 0 {
 			metrics.pitch = max(metrics.pitch, min(96, (float32(height)-8)/float32(n)))
 		}
 	}
@@ -131,19 +131,19 @@ func (view hud) graph(project Project, width, height core.Points) core.Node {
 	var offset float32
 	if focus, ok := index[focusStep(project).ID]; ok {
 		offset = min(h-float32(height), max(0, nodes[focus].y+(bh-float32(height))/2))
-		if view.skin.Stellar() {
+		if view.skin == SkinDesktop {
 			// Start at a row boundary so the status labels of both edge
 			// cards remain readable when an even number of rows fits.
 			offset = float32(int((offset+.5)/metrics.pitch)) * metrics.pitch
 		}
 	}
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		dark := cx.Dark() || view.skin.Stellar() && !view.contrast
+		dark := cx.Dark() || view.skin == SkinDesktop && !view.contrast
 		p := lightGraph
 		if dark {
 			p = darkGraph
 		}
-		if view.skin.Stellar() && !view.contrast {
+		if view.skin == SkinDesktop && !view.contrast {
 			p.panel, p.text, p.subtle = view.sheet.Faded(.75), view.ink, view.muted
 			p.accent, p.wire, p.success = view.tint, view.tint, view.live
 		}
@@ -160,7 +160,7 @@ func (view hud) graph(project Project, width, height core.Points) core.Node {
 				color := p.wire
 				if !e.Taken {
 					color = color.Faded(.8)
-				} else if view.skin.Stellar() && b <= a {
+				} else if view.skin == SkinDesktop && b <= a {
 					color = p.warn
 				}
 				arrow(d, route(nodes[a], nodes[b], bw, bh, b <= a), color, e.Taken)
@@ -180,7 +180,7 @@ func (view hud) graph(project Project, width, height core.Points) core.Node {
 			}))
 		}
 		layers = append(layers, graph)
-		if view.skin.Stellar() && project.Ref != "" && project.Generation != "" && project.Status != "offline" {
+		if view.skin == SkinDesktop && project.Ref != "" && project.Generation != "" && project.Status != "offline" {
 			for _, n := range nodes {
 				card := view.button("step-"+n.ID, "查看"+n.ID+" "+stepTitle(n.Step)+"对话", func() { view.Act("step", n.ID) })
 				card.Style.Position, card.Style.CornerRadius = core.Absolute, 8

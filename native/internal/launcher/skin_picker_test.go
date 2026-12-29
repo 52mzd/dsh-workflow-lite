@@ -11,7 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func TestArcSkinPicker(t *testing.T) {
+func TestMonitorSkinPicker(t *testing.T) {
 	var state *core.Signal[*State]
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		state = core.NewSignal(cx, &State{Page: "settings"})
@@ -25,7 +25,7 @@ func TestArcSkinPicker(t *testing.T) {
 		}}.Content(cx)
 	}, nsgotest.Size(Size("settings")))
 	const prefix = "id:launcher-skin-"
-	if app.Exists(prefix + "arc") {
+	if app.Exists(prefix+"arc") || app.Exists(prefix+"arc-ring") || app.Exists("id:launcher-hover") {
 		t.Fatal("retired skin is still selectable")
 	}
 	if !app.Find(prefix + "original").Props.Selected {
@@ -42,9 +42,9 @@ func TestArcSkinPicker(t *testing.T) {
 	for _, choice := range []struct {
 		id, title string
 		skin      Skin
-	}{{"arc-ring", "弧光 · 星环", SkinRing}, {"arc-desktop", "符文星环 · 全桌面", SkinDesktop}, {"original", "原版", SkinOriginal}} {
+	}{{"arc-desktop", "Specrune Ring", SkinDesktop}, {"original", "specrune", SkinOriginal}} {
 		id := prefix + choice.id
-		if b := app.Find(id); b.Props.Disabled || b.Props.Label != choice.title || b.Frame.Size.Height < 44 {
+		if b := app.Find(id); b.Props.Disabled || b.Props.Label != choice.title || !app.Exists(id+" >> "+choice.title) || b.Frame.Size.Height < 44 {
 			t.Fatalf("unusable picker %s", choice.title)
 		}
 		app.Press(id)
@@ -53,16 +53,37 @@ func TestArcSkinPicker(t *testing.T) {
 		} else {
 			app.Resize(Size("settings"))
 		}
-		if state.Get().Skin != choice.skin || !app.Find(id).Props.Selected {
+		if state.Get().Skin != choice.skin || !app.Find(id).Props.Selected || app.Exists(prefix+"arc-ring") {
 			t.Fatalf("failed to select %s", choice.title)
 		}
 	}
 }
 
-func TestRingKeepsScrollDuringUpdates(t *testing.T) {
+func TestMonitorMoonNames(t *testing.T) {
+	for _, tc := range []struct {
+		skin      Skin
+		available bool
+		title     string
+	}{
+		{SkinOriginal, true, "specrune"},
+		{SkinDesktop, true, "Specrune Ring"},
+		{SkinDesktop, false, "specrune"},
+		{"arc-ring", true, "specrune"},
+	} {
+		s := State{Skin: tc.skin, CanDesktop: tc.available, Page: "compact"}
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			return View{State: func() State { return s }}.Content(cx)
+		}, nsgotest.Size(Size("compact")))
+		if label := app.Find(lunarButton).Props.Label; !strings.HasPrefix(label, tc.title+"，") {
+			t.Errorf("skin %q, available %v: %q", tc.skin, tc.available, label)
+		}
+	}
+}
+
+func TestFloatingListKeepsScrollDuringUpdates(t *testing.T) {
 	current := reviewProject()
 	current.Name = "Workflow Lite"
-	s := State{Skin: SkinRing, Page: "list"}
+	s := State{Page: "list"}
 	for _, name := range []string{"A", "B", "C", "D", "E"} {
 		s.Projects = append(s.Projects, Project{Name: name, Root: "/" + name, Status: "chat"})
 	}
@@ -88,13 +109,13 @@ func TestRingKeepsScrollDuringUpdates(t *testing.T) {
 	}
 }
 
-func TestRingProjectSelectionAndLiveTrail(t *testing.T) {
+func TestFloatingProjectSelectionAndLiveTrail(t *testing.T) {
 	flow := reviewProject()
 	flow.Name, flow.Task, flow.Host = "Workflow Lite", "项目监控", "codex"
 	chat := Project{Root: "/chat", Name: "SpecRune", Host: "dsh", Temporary: true, Status: "chat"}
 	var state *core.Signal[*State]
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		state = core.NewSignal(cx, &State{Skin: SkinRing, Page: "list", Projects: []Project{flow, chat}})
+		state = core.NewSignal(cx, &State{Page: "list", Projects: []Project{flow, chat}})
 		return View{State: func() State { return *state.Get() }, Act: func(cmd, target string) {
 			s := *state.Get()
 			switch cmd {
@@ -108,13 +129,13 @@ func TestRingProjectSelectionAndLiveTrail(t *testing.T) {
 			state.Set(&s)
 		}}.Content(cx)
 	}, nsgotest.Size(Size("list")))
-	if app.Find("id:launcher-arc-count").Text != "2 / 3" ||
+	if completion(flow).label() != "2 / 3" ||
 		!strings.Contains(strings.Join(app.Texts(), " "), "2.1 实现 2.2 审查 2.3 修复 2.2 审查") {
 		t.Fatalf("repeated visits must not inflate completion %v", app.Texts())
 	}
 	app.Press("id:launcher-project-1")
-	if app.Exists("id:launcher-arc-count") || app.Exists("id:launcher-trail") ||
-		!app.Exists("id:launcher-project-1 >> DSH · 对话中") || !app.Find("id:launcher-open").Props.Disabled {
+	if app.Exists("id:launcher-trail") ||
+		!strings.Contains(app.Find("id:launcher-project-1").Props.Label, "DSH · 对话中") || !app.Find("id:launcher-open").Props.Disabled {
 		t.Fatalf("an unbound chat inherited progress or access %v", app.Texts())
 	}
 	app.Press("id:launcher-project-0")
@@ -125,11 +146,11 @@ func TestRingProjectSelectionAndLiveTrail(t *testing.T) {
 	s.Projects = []Project{flow, chat}
 	state.Set(&s)
 	app.Settle()
-	if app.Find("id:launcher-arc-count").Text != "3 / 3" || !app.Exists("id:launcher-project-0 >> Codex · 已完成 · 最近 2.2 审查") {
+	if completion(flow).label() != "3 / 3" || !strings.Contains(app.Find("id:launcher-project-0").Props.Label, "Codex · 已完成 · 最近 2.2 审查") {
 		t.Fatalf("stale selected row %v", app.Texts())
 	}
 	app.Press("id:launcher-trail")
 	if !app.Exists("id:launcher-graph-canvas") {
-		t.Fatal("the arc trail did not open the current workflow")
+		t.Fatal("the floating trail did not open the current workflow")
 	}
 }

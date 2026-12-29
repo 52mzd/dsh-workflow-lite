@@ -42,8 +42,8 @@ func startPreviewMonitor(t *testing.T, os core.OS, raw string) (*nsgotest.App, *
 }
 
 func TestOriginalMonitorMoonAndTray(t *testing.T) {
-	// The floating ring's preference can still be set after switching skins.
-	app, w := startPreviewMonitor(t, core.OSMacOS, `{"manualExpand":true}`)
+	// The retired skin and its manual-only setting cannot disable moon hover.
+	app, w := startPreviewMonitor(t, core.OSMacOS, `{"skin":"arc-ring","manualExpand":true}`)
 	widget := app.Surface("id:launcher")
 	cfg := widget.Config()
 	if cfg.Width != cfg.Height || cfg.Width != widget.Find("id:launcher-toggle").Frame.Size.Width ||
@@ -92,7 +92,7 @@ func TestOriginalPinLastsOnlyUntilFold(t *testing.T) {
 	preview()
 	widget.Press("id:launcher-chevron")
 	app.Advance(time.Second)
-	widget.Resize(launcher.MonitorSize("compact", launcher.SkinOriginal))
+	widget.Resize(launcher.Size("compact"))
 	preview()
 	raw, _ := w.cx.Storage().GetItem(launcherKey)
 	if raw != saved {
@@ -173,28 +173,36 @@ func TestDesktopPreviewReopenCancelsHover(t *testing.T) {
 func TestDesktopPreviewPinSurvivesFallback(t *testing.T) {
 	app, w := startPreviewMonitor(t, core.OSMacOS, `{"skin":"arc-desktop","previewPinned":true}`)
 	l, widget := w.monitor, app.Surface("id:launcher")
-	check := func(page string, floating bool) {
+	check := func(page string, desktop bool) {
 		t.Helper()
 		app.Settle()
 		s := l.state.GetUntracked()
 		raw, _ := w.cx.Storage().GetItem(launcherKey)
-		if s.Page != page || s.FloatingRing() != floating || !s.PreviewPinned || !parseLauncherPrefs(raw).PreviewPinned {
+		saved := parseLauncherPrefs(raw)
+		if s.Page != page || s.DesktopActive() != desktop || !s.PreviewPinned || !saved.PreviewPinned || saved.Skin != s.Skin {
 			t.Fatalf("expected %s with pin preserved: %+v, %s", page, s, raw)
 		}
 	}
-	check("peek", false)
+	check("peek", true)
 	app.SetWindowEnvironment(widget.Config().Title, func(env *core.Environment) { env.WindowTransparent = false })
 	w.launcherAction("pin-preview", "")
-	check("compact", true)
+	check("compact", false)
+	if !widget.Exists("id:launcher-lunar-dial") || l.state.GetUntracked().Skin != launcher.SkinDesktop {
+		t.Fatal("fallback did not retain the moon and the desktop preference")
+	}
 	app.SetEnvironment(desktopMonitorEnvironment())
-	check("peek", false)
-	w.launcherAction("skin", string(launcher.SkinRing))
-	check("list", true)
+	check("peek", true)
+	w.launcherAction("skin", string(launcher.SkinOriginal))
+	check("list", false)
 	w.launcherAction("skin", string(launcher.SkinDesktop))
-	check("peek", false)
+	check("peek", true)
 	w.launcherAction("directory", "")
 	w.launcherAction("pin-preview", "")
-	check("directory", false)
+	check("directory", true)
+	app.SetWindowEnvironment(widget.Config().Title, func(env *core.Environment) { env.CanPlaceWindows = false })
+	check("list", false)
+	app.SetEnvironment(desktopMonitorEnvironment())
+	check("list", true)
 }
 
 func TestDesktopPreviewPinRoundTrip(t *testing.T) {
@@ -207,7 +215,7 @@ func TestDesktopPreviewPinRoundTrip(t *testing.T) {
 			check := func(page, label string) {
 				t.Helper()
 				s := l.state.GetUntracked()
-				if !l.window.Visible() || s.Page != page || !s.Desktop || !s.LivePreview || !s.ManualExpand || !s.RegisteredOnly {
+				if !l.window.Visible() || s.Page != page || !s.Desktop || !s.LivePreview || !s.RegisteredOnly {
 					t.Fatalf("expected %s with saved preferences: %+v", page, s)
 				}
 				if label != "" {
@@ -226,7 +234,7 @@ func TestDesktopPreviewPinRoundTrip(t *testing.T) {
 				var p struct{ PreviewPinned bool }
 				prefs := parseLauncherPrefs(raw)
 				if json.Unmarshal([]byte(raw), &p) != nil || p.PreviewPinned != pinned || prefs.Hidden != hidden ||
-					prefs.Skin != launcher.SkinDesktop || !prefs.Desktop || !prefs.LivePreview || !prefs.ManualExpand ||
+					prefs.Skin != launcher.SkinDesktop || !prefs.Desktop || !prefs.LivePreview ||
 					!prefs.RegisteredOnly || prefs.Selected != "project" || len(prefs.Roots) != 1 || prefs.Roots[0] != "project" {
 					t.Fatalf("want pin=%v hidden=%v and other preferences intact, got %s", pinned, hidden, raw)
 				}

@@ -22,18 +22,18 @@ func testDisplays() []core.DisplayInfo {
 
 func TestPlacementAcrossWorkAreas(t *testing.T) {
 	displays := testDisplays()
-	compact := core.Size{Width: 368, Height: 80}
+	compact := core.Size{Width: moonFrame, Height: moonFrame}
 	panel := core.Size{Width: 460, Height: 500}
 	for _, tc := range []struct {
 		name             string
 		from, small, big core.Point
 	}{
 		{"menu bar", core.Point{X: 10, Y: 32}, core.Point{Y: 30}, core.Point{Y: 30}},
-		{"bottom dock", core.Point{X: 905, Y: 714}, core.Point{X: 912, Y: 720}, core.Point{X: 820, Y: 300}},
-		{"straddles screens", core.Point{X: -280, Y: 626}, core.Point{X: -368, Y: 630}, core.Point{X: -460, Y: 210}},
+		{"bottom dock", core.Point{X: 1209, Y: 730}, core.Point{X: 1216, Y: 736}, core.Point{X: 820, Y: 300}},
+		{"straddles screens", core.Point{X: -50, Y: 642}, core.Point{X: -64, Y: 646}, core.Point{X: -460, Y: 210}},
 		{"negative origin", core.Point{X: -883, Y: -20}, core.Point{X: -900, Y: -30}, core.Point{X: -900, Y: -30}},
 		{"free placement", core.Point{X: 180, Y: 210}, core.Point{X: 180, Y: 210}, core.Point{X: 180, Y: 210}},
-		{"panel hits ceiling", core.Point{X: 700, Y: 390}, core.Point{X: 700, Y: 390}, core.Point{X: 608, Y: 30}},
+		{"panel hits ceiling", core.Point{X: 1004, Y: 398}, core.Point{X: 1004, Y: 398}, core.Point{X: 608, Y: 30}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := anchorFor(desktop.WindowFrame{X: tc.from.X, Y: tc.from.Y, Move: true, Width: compact.Width, Height: compact.Height}, displays)
@@ -71,7 +71,7 @@ func TestPlacementFollowsSettledDragsAndLayerChanges(t *testing.T) {
 			if expanded.Get() {
 				return 460, 500
 			}
-			return 368, 80
+			return Size("compact")
 		}, desktopOnly.Get)
 		return DragHandle(core.Text{Content: "移动"})
 	}, nsgotest.Environment(env))
@@ -87,7 +87,7 @@ func TestPlacementFollowsSettledDragsAndLayerChanges(t *testing.T) {
 		}
 		n = len(app.Window)
 	}
-	env.WindowFrame = desktop.WindowFrame{Move: true, X: 892, Y: 66, Width: 368, Height: 80}
+	env.WindowFrame = desktop.WindowFrame{Move: true, X: 1196, Y: 66, Width: moonFrame, Height: moonFrame}
 	check(
 		nsgotest.WindowRequest{Action: nsgotest.WindowSetLevel, Level: desktop.WindowLevelFloating},
 		nsgotest.WindowRequest{Action: nsgotest.WindowSetFrame, Frame: env.WindowFrame},
@@ -95,18 +95,18 @@ func TestPlacementFollowsSettledDragsAndLayerChanges(t *testing.T) {
 	env.WindowFrame.X, env.WindowFrame.Y = 11, 37
 	app.SetEnvironment(env)
 	app.Advance(moveSettle - time.Millisecond)
-	env.WindowFrame.X, env.WindowFrame.Y = -365, 625
+	env.WindowFrame.X, env.WindowFrame.Y = -61, 641
 	app.SetEnvironment(env)
 	app.Advance(moveSettle - time.Millisecond)
 	check()
 	app.Advance(time.Millisecond)
-	snapped := desktop.WindowFrame{X: -368, Y: 630, Move: true, Width: 368, Height: 80}
+	snapped := desktop.WindowFrame{X: -64, Y: 646, Move: true, Width: moonFrame, Height: moonFrame}
 	check(nsgotest.WindowRequest{Action: nsgotest.WindowSetFrame, Frame: snapped})
 	env.WindowFrame = snapped
 	app.SetEnvironment(env)
 	var restored desktop.WindowFrame
 	app.Post(func() {
-		restored = InitialFrame(window, 368, 80, SkinRing)
+		restored = InitialFrame(window, moonFrame, moonFrame, SkinOriginal)
 		desktopOnly.Set(true)
 	})
 	app.Advance(moveSettle)
@@ -149,10 +149,10 @@ func TestPlacementRestoresDesktopAfterWindowsActivation(t *testing.T) {
 func TestPlacementWhenCompositorOwnsPositionAndLevel(t *testing.T) {
 	var initial desktop.WindowFrame
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		initial = InitialFrame(cx, 368, 80, SkinRing)
+		initial = InitialFrame(cx, moonFrame, moonFrame, SkinOriginal)
 		BindPlacement(cx, func() (core.Points, core.Points) { return 460, 500 }, func() bool { return true })
 		return core.View{}
-	}, nsgotest.Environment(core.Environment{Displays: testDisplays(), WindowFrame: desktop.WindowFrame{Width: 368, Height: 80}}))
+	}, nsgotest.Environment(core.Environment{Displays: testDisplays(), WindowFrame: desktop.WindowFrame{Width: moonFrame, Height: moonFrame}}))
 	want := nsgotest.WindowRequest{Action: nsgotest.WindowSetFrame, Frame: desktop.WindowFrame{Width: 460, Height: 500}}
 	if initial.Move || len(app.Window) != 1 || app.Window[0] != want {
 		t.Fatalf("expected size only, got %+v, %+v", initial, app.Window)
@@ -235,8 +235,8 @@ func TestMonitorFillsAnchoredScreenAndRestoresSmallWindow(t *testing.T) {
 	app.SetEnvironment(env)
 	env.WindowFrame = lastFrame(t, app)
 	app.SetEnvironment(env)
-	check(func() { skin.Set(SkinRing) }, panel)
-	check(func() { page.Set("compact") }, desktop.WindowFrame{Move: true, X: -500, Y: 536, Width: 368, Height: 80})
+	check(func() { skin.Set(SkinOriginal) }, panel)
+	check(func() { page.Set("compact") }, compact)
 }
 
 func TestMonitorFallsBackToSmallWindow(t *testing.T) {
@@ -280,17 +280,17 @@ func TestMoonFirstHoverKeepsPointerInsideRing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := launcherDesktop("compact")
-			var moon, bar desktop.WindowFrame
+			var moon, original desktop.WindowFrame
 			var origin orbitFrame
 			area := workArea(env.Displays[1])
 			nsgotest.Start(t, func(cx *core.Scope) core.Node {
 				moon = InitialFrame(cx, moonFrame, moonFrame, SkinDesktop)
-				bar = InitialFrame(cx, 368, 80, SkinRing)
+				original = InitialFrame(cx, moonFrame, moonFrame, SkinOriginal)
 				origin = savedAnchor(cx).moonOrigin(area.Size)
 				return core.View{}
 			}, nsgotest.Environment(env), nsgotest.Storage(map[string]string{positionKey: tc.stored}))
-			if moon.Y != tc.wantY || moon.X != 1196 || bar.Y != 66 || bar.X != 892 {
-				t.Fatalf("moon %+v, floating bar %+v", moon, bar)
+			if moon.Y != tc.wantY || moon.X != 1196 || original.Y != 66 || original.X != moon.X {
+				t.Fatalf("desktop moon %+v, floating moon %+v", moon, original)
 			}
 			if origin.x != moon.X-area.Origin.X+moonFrame/2 || origin.y != moon.Y-area.Origin.Y+moonFrame/2 {
 				t.Fatal("transition and native window disagree on the moon centre")
@@ -302,34 +302,49 @@ func TestMoonFirstHoverKeepsPointerInsideRing(t *testing.T) {
 	}
 }
 
-func TestMoonReplacesPendingFallbackSize(t *testing.T) {
-	env := launcherDesktop("compact")
-	moon := desktop.WindowFrame{Move: true, X: 1196, Y: 222, Width: moonFrame, Height: moonFrame}
-	env.WindowFrame = moon
-	var skin *core.Signal[Skin]
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		// The child can report its transparency after the first layout.
-		skin = core.NewSignal(cx, SkinRing)
-		bindMonitorPlacement(cx, func() string { return "compact" }, skin.Get, func() bool { return false })
-		return core.View{}
-	}, nsgotest.Environment(env))
-	fallback := lastFrame(t, app)
-	if fallback.Width == moonFrame {
-		t.Fatal("expected a transient size request for the floating bar")
-	}
-	app.Post(func() { skin.Set(SkinDesktop) })
-	app.Settle()
-	if got := lastFrame(t, app); got != moon {
-		t.Fatalf("late desktop capability left the moon in a floating bar: %+v", got)
-	}
-	before := len(app.Window)
-	env.WindowFrame = fallback
-	app.SetEnvironment(env)
-	env.WindowFrame = moon
-	app.SetEnvironment(env)
-	app.Advance(moveSettle)
-	if _, saved := app.Storage().GetItem(positionKey); saved || len(app.Window) != before {
-		t.Fatal("late frame notifications moved the resting moon")
+func TestMoonReplacesPendingFallbackPosition(t *testing.T) {
+	for _, report := range []string{"late", "coalesced"} {
+		t.Run(report, func(t *testing.T) {
+			env := launcherDesktop("compact")
+			moon := desktop.WindowFrame{Move: true, X: 1196, Y: 222, Width: moonFrame, Height: moonFrame}
+			env.WindowFrame = moon
+			var skin *core.Signal[Skin]
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				// The child can report its transparency after the first layout.
+				skin = core.NewSignal(cx, SkinOriginal)
+				bindMonitorPlacement(cx, func() string { return "compact" }, skin.Get, func() bool { return false })
+				return core.View{}
+			}, nsgotest.Environment(env))
+			fallback := lastFrame(t, app)
+			if fallback != (desktop.WindowFrame{Move: true, X: 1196, Y: 66, Width: moonFrame, Height: moonFrame}) {
+				t.Fatalf("expected a transient move to the floating moon, got %+v", fallback)
+			}
+			app.Post(func() { skin.Set(SkinDesktop) })
+			app.Settle()
+			if got := lastFrame(t, app); got != moon {
+				t.Fatalf("late desktop capability left the moon at the fallback position: %+v", got)
+			}
+			before := len(app.Window)
+			if report == "late" {
+				env.WindowFrame = fallback
+				app.SetEnvironment(env)
+				app.Advance(moveSettle)
+				env.WindowFrame = moon
+				app.SetEnvironment(env)
+			}
+			app.Advance(moveSettle)
+			if _, saved := app.Storage().GetItem(positionKey); saved || len(app.Window) != before {
+				t.Fatal("late frame notifications moved the resting moon")
+			}
+			// The compositor may coalesce both requests into no move at all.
+			// A later system drag must still become the user's chosen anchor.
+			env.WindowFrame.X, env.WindowFrame.Y = 400, 211
+			app.SetEnvironment(env)
+			app.Advance(moveSettle)
+			if _, saved := app.Storage().GetItem(positionKey); !saved {
+				t.Fatal("a subsequent system move was ignored")
+			}
+		})
 	}
 }
 
@@ -340,7 +355,7 @@ func TestOriginalMoonFirstHoverAndLateResize(t *testing.T) {
 	var page *core.Signal[string]
 	var p *placement
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		w, h := MonitorSize("compact", SkinOriginal)
+		w, h := Size("compact")
 		if got := InitialFrame(cx, w, h, SkinOriginal); got != moon {
 			t.Fatalf("wrong initial moon placement: %+v", got)
 		}

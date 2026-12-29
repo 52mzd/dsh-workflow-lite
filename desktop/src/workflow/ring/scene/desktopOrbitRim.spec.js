@@ -175,7 +175,8 @@ async function withMonitor(check) {
   const page = Object.assign(new EventTarget(), {
     nsgo: { postMessage: (data) => sent.push(JSON.parse(data)) },
   })
-  const host = { style: {}, querySelector: () => new EventTarget() }
+  const canvas = Object.assign(new EventTarget(), { setAttribute: vi.fn() })
+  const host = { style: {}, querySelector: () => canvas }
   const doc = Object.assign(new EventTarget(), { getElementById: () => host })
   const send = (m) => page.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(m) }))
   Object.assign(o, {
@@ -199,6 +200,10 @@ async function withMonitor(check) {
   async function mount() {
     vi.resetModules()
     await import('./desktopOrbit.js')
+    expect(canvas.setAttribute).toHaveBeenCalledWith(
+      'aria-label',
+      expect.stringContaining('Specrune Ring'),
+    )
   }
   try {
     await mount()

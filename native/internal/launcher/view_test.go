@@ -41,7 +41,7 @@ func TestLauncherViewLiveNavigation(t *testing.T) {
 				state.Set(&s)
 			},
 		}.Content(cx)
-	}, nsgotest.Size(MonitorSize(initial.Page, initial.Skin)))
+	}, nsgotest.Size(Size(initial.Page)))
 	press := func(id, cmd, root string) {
 		t.Helper()
 		action = [2]string{}
@@ -107,7 +107,7 @@ func TestLauncherViewLiveNavigation(t *testing.T) {
 	}
 	press("compact", "compact", "")
 	app.Advance(menuClose)
-	app.Resize(MonitorSize("compact", SkinOriginal))
+	app.Resize(Size("compact"))
 	if !app.Exists("id:launcher-lunar-waiting") || app.Exists("id:launcher-waiting") ||
 		!strings.Contains(app.Find(lunarButton).Props.Label, "待审批") {
 		t.Fatal("expected the lunar badge in place of the full waiting action")
@@ -133,7 +133,7 @@ func TestLauncherViewEmptyAndUnavailable(t *testing.T) {
 			},
 		}.Content(cx)
 	}, nsgotest.Size(Size("list")))
-	if !app.Exists("暂无活跃项目") || !app.Exists("0 个活跃项目") || app.Exists("id:launcher-level") {
+	if app.Find("id:launcher-name").Text != "specrune" || !app.Exists("暂无活跃项目") || !app.Exists("0 个活跃项目") || app.Exists("id:launcher-level") {
 		t.Fatalf("empty state %v", app.Texts())
 	}
 	projects := []Project{{Root: "/work/A", Name: "A", Status: "uninitialized"}, {Root: "/demo/A", Name: "A", Status: "idle"}}

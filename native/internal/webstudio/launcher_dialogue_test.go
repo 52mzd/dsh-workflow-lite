@@ -36,7 +36,7 @@ func dialogueHarness(t *testing.T) (clientScreen, string, string, int64) {
 `, ws.path, at-10, at, at+1, at+2)
 	bindingFile(t, log, rows)
 	w.host = &capture{result: json.RawMessage(fmt.Sprintf(`{"steps":[{"id":"2.2"}],"visits":[{"id":"2.2","at":%d}],"owners":["dsh_worker"],"canvas":{}}`, at))}
-	w.monitor = &monitorWindow{cx: w.cx, state: core.NewSignalFunc(w.cx, launcher.State{Page: "list", Skin: launcher.SkinRing},
+	w.monitor = &monitorWindow{cx: w.cx, state: core.NewSignalFunc(w.cx, launcher.State{Page: "list", Skin: launcher.SkinDesktop, CanDesktop: true},
 		func(a, b launcher.State) bool { return reflect.DeepEqual(a, b) })}
 	w.bindLauncherDialogue()
 	w.monitor.publish([]launcher.Project{{
@@ -268,14 +268,31 @@ func TestLauncherDialogueCancellation(t *testing.T) {
 	}
 }
 
+func TestLauncherDialogueStopsOnDisplayFallback(t *testing.T) {
+	c, gate := dialogueRounds(t)
+	close(gate.release)
+	w, l := c.window, c.window.monitor
+	w.launcherAction("visit", "1")
+	c.WaitUntil(2*time.Second, func() bool { return len(l.state.GetUntracked().Dialogue.Messages) != 0 })
+	s := l.state.GetUntracked()
+	s.CanDesktop = false
+	l.state.Set(s)
+	c.Settle()
+	if s = l.state.GetUntracked(); s.Page != "list" || s.Dialogue.StepID != "" || len(s.Dialogue.Messages) != 0 || l.dialogue.reader != nil {
+		t.Fatal("falling back to the floating monitor retained a dialogue")
+	}
+	w.launcherAction("step", "2.2")
+	w.launcherAction("visit", "0")
+	c.Advance(launcherInterval)
+	if s = l.state.GetUntracked(); s.Skin != launcher.SkinDesktop || s.Page != "list" || l.dialogue.reader != nil || gate.calls.Load() != 1 {
+		t.Fatal("a stale desktop action reopened a conversation after fallback")
+	}
+}
+
 func TestLauncherDesktopDialogueRoundSwitch(t *testing.T) {
 	c, gate := dialogueRounds(t)
 	close(gate.release)
 	w, l := c.window, c.window.monitor
-	s := l.state.GetUntracked()
-	s.CanDesktop = true
-	l.state.Set(s)
-	w.launcherAction("skin", string(launcher.SkinDesktop))
 	w.launcherAction("visit", "1")
 	c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
 	for _, round := range []int{1, 2} {
@@ -285,7 +302,7 @@ func TestLauncherDesktopDialogueRoundSwitch(t *testing.T) {
 			t.Fatalf("round choices disappeared or old content remained during switch: %+v", d)
 		}
 		c.WaitUntil(2*time.Second, func() bool { return !l.state.GetUntracked().Dialogue.Loading })
-		s = l.state.GetUntracked()
+		s := l.state.GetUntracked()
 		d = s.Dialogue
 		if d.Round != round || d.Total != 2 || d.At != s.Current().RecentAt[round-1] || len(d.Messages) != 1 || d.Messages[0].Text != []string{"审查中", "复审中"}[round-1] {
 			t.Fatalf("round selection and visit disagree: %+v", d)
@@ -296,11 +313,7 @@ func TestLauncherDesktopDialogueRoundSwitch(t *testing.T) {
 func TestLauncherDesktopDialogueNavigation(t *testing.T) {
 	c, _, _, at := dialogueHarness(t)
 	w, l := c.window, c.window.monitor
-	s := l.state.GetUntracked()
-	s.CanDesktop = true
-	l.state.Set(s)
-	w.launcherAction("skin", string(launcher.SkinDesktop))
-	project := s.Current()
+	project := l.state.GetUntracked().Current()
 	project.Recent, project.RecentAt = project.Steps, []int64{at}
 	other := project
 	other.Root = t.TempDir()

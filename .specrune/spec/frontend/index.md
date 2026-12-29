@@ -102,9 +102,13 @@ file that no row links is reported as an `index-orphan`.
 
 来源：holiday-turn-and-monitor-pin（2026-12-25）。补充 req:frontend/index#studio-appearance，独立于窗口层级。
 
-原版的图钉只固定本次展开。切页和刷新保留当前状态，收起或重启后恢复月相。原版不读写全桌面星环的固定偏好，避免切换外观时把一次临时操作带到下一次启动。回归见 `native/internal/launcher/floating_pin_test.go` 和 `native/internal/webstudio/launcher_pin_test.go`。
+「specrune」的图钉只固定本次展开。切页和刷新保留当前状态，收起或重启后恢复月相。浮窗不读写全桌面星环的固定偏好，避免切换外观时把一次临时操作带到下一次启动。回归见 `native/internal/launcher/floating_pin_test.go` 和 `native/internal/webstudio/launcher_pin_test.go`。
 
 来源：12-29-lunar-motion-pin（2026-12-29）。补充 req:frontend/index#studio-appearance，沿用全桌面星环的保存规则。
+
+退役的浮窗外观按默认「specrune」恢复，保留项目和其他偏好。显示器暂不支持「Specrune Ring」时，按实际显示的浮窗决定可用操作和对话读取，不能把降级结果写回全桌面偏好。回归见 `native/internal/webstudio/launcher_test.go`、`launcher_pin_test.go` 与 `launcher_dialogue_test.go`。
+
+来源：12-29-monitor-two-skins（2026-12-29）。补充 req:frontend/index#studio-appearance，取代：req:frontend/index#monitor-hover 中弧光的手动展开约定。
 
 ## 经典与符文星环功能同步 {#studio-mode-parity}
 
@@ -136,7 +140,7 @@ file that no row links is reported as an `index-orphan`.
 
 **Trigger** 监听桌面监控的指针进出或在多块玻璃之间共享悬停状态。
 
-**Constraint** 仅在有实际内容的顶栏、面板和按钮上监听进出，在窗口作用域共享延迟状态。NSGo 会将监听进出的视图判为可接收指针事件，透明根容器上的监听会阻断用户操作背后的桌面。用 TestRingHoverPreviewAndPin 验证间隙和展开行为。
+**Constraint** 仅在有实际内容的顶栏、面板和按钮上监听进出，在窗口作用域共享延迟状态。NSGo 会将监听进出的视图判为可接收指针事件，透明根容器上的监听会阻断用户操作背后的桌面。用 TestOriginalMoonHover 和 TestOriginalFloatingMotion 验证间隙和展开行为。
 
 来源：arc-ring-monitor（2026-12-22）。补充 req:frontend/index#monitor-surfaces，不取代原有约束。
 
@@ -148,7 +152,7 @@ file that no row links is reported as an `index-orphan`.
 
 来源：lunar-hover（2026-12-22）。补充 req:frontend/index#monitor-hover，沿用现有悬停边界。
 
-原版和全桌面共用月相入口，弧光的手动展开设置只对弧光生效。原版浮窗因工作区边界调整位置时，月相中心应落在展开后的可交互区域，避免静止指针因落入透明间隙而触发收起。手动收起后，系统可能因窗口缩小而补发移入事件。区分静止指针和真实移动，避免自动重开或漏掉快速移入。回归见 `native/internal/launcher/gesture_test.go`、`native/internal/launcher/ring_interaction_test.go` 和 `native/internal/webstudio/launcher_native_test.go`。
+浮窗和全桌面共用月相入口。显示能力变化时，两种月相的默认位置可能不同。不能将迟到的定位通知当作用户拖动。回归见 `native/internal/launcher/placement_test.go`。浮窗因工作区边界调整位置时，月相中心应落在展开后的可交互区域，避免静止指针因落入透明间隙而触发收起。手动收起后，系统可能因窗口缩小而补发移入事件。区分静止指针和真实移动，避免自动重开或漏掉快速移入。回归见 `native/internal/launcher/gesture_test.go`、`native/internal/launcher/ring_interaction_test.go` 和 `native/internal/webstudio/launcher_native_test.go`。
 
 来源：12-29-lunar-launcher-hover（2026-12-29）。补充 req:frontend/index#monitor-hover，沿用透明区域的穿透规则。
 

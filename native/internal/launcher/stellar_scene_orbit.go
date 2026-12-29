@@ -76,7 +76,7 @@ func newDesktopSky(p Project) *stellarSky {
 }
 
 func desktopField(sectors []stellarSector, interactive bool) *stellarSky {
-	s := stellarField(sectors, interactive, true)
+	s := stellarField(sectors, interactive)
 	if len(sectors) == 0 {
 		s.clusters = standbyGalaxy(s.clusters[0])
 		return s

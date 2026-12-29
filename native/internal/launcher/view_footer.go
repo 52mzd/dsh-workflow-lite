@@ -111,7 +111,7 @@ func (h hud) footerButtons(target footerTarget) core.Node {
 		bar.Children = append(bar.Children, core.Box("flex-1 items-center", hudLabel("临时项目 · 只读", 12, ui.Medium, h.muted)))
 		return bar
 	}
-	if target.temporary || h.skin == SkinRing && target.preview && h.page != "graph" {
+	if target.temporary {
 		if h.page == "graph" {
 			add("open", "返回项目列表", lucide.Layers, h.tint, "list", "", false)
 		} else {
@@ -120,9 +120,6 @@ func (h hud) footerButtons(target footerTarget) core.Node {
 		return bar
 	}
 	title := "查看工作流图"
-	if h.skin == SkinRing && h.page == "graph" {
-		title = "完整工作流"
-	}
 	if target.status == "uninitialized" {
 		title = "接入项目"
 	} else if target.ref == "" {

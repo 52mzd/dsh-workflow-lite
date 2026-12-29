@@ -198,7 +198,7 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 		checkCamera()
 	}
 	app.Press("id:launcher-settings")
-	require("skin-original", "skin-arc-ring", "skin-arc-desktop", "list")
+	require("skin-original", "skin-arc-desktop", "list")
 	checkCamera()
 	app.Press("id:launcher-list")
 	app.Press("id:launcher-directory")
@@ -253,10 +253,10 @@ func TestArcDesktopLiveSelection(t *testing.T) {
 	}
 	app.Resize(1120, 640)
 	app.Press("id:launcher-settings")
-	require("desktop", "skin-original", "skin-arc-ring", "skin-arc-desktop")
+	require("desktop", "skin-original", "skin-arc-desktop")
 	app.Key("escape")
 	app.Advance(menuClose + time.Millisecond)
-	app.Resize(MonitorSize("compact", SkinDesktop))
+	app.Resize(Size("compact"))
 	if app.Exists("id:launcher-desktop") || state.Get().Page != "compact" {
 		t.Fatal("could not exit the desktop view")
 	}
@@ -277,7 +277,7 @@ func TestArcDesktopEnvironmentAndFallback(t *testing.T) {
 		s.CanDesktop = false
 		state.Set(&s)
 		app.Resize(Size("list"))
-		if app.Exists("id:launcher-desktop") || !app.Exists("id:launcher-arc-count") || s.Skin != SkinDesktop {
+		if app.Exists("id:launcher-desktop") || !app.Exists("id:launcher-pin") || app.Exists("id:launcher-orbit") || s.Skin != SkinDesktop {
 			t.Fatal("unavailable display must fall back without changing preference")
 		}
 	}
@@ -288,7 +288,7 @@ func TestMoonHoverReplayAndDirectEscape(t *testing.T) {
 	flow := reviewProject()
 	flow.Name, flow.Generation = "Flow", "v1"
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		state = core.NewSignal(cx, &State{Skin: SkinDesktop, CanDesktop: true, Page: "compact", ManualExpand: true, Projects: []Project{flow}})
+		state = core.NewSignal(cx, &State{Skin: SkinDesktop, CanDesktop: true, Page: "compact", Projects: []Project{flow}})
 		return View{State: func() State { return *state.Get() }, Act: func(cmd, arg string) {
 			next := *state.Get()
 			switch cmd {

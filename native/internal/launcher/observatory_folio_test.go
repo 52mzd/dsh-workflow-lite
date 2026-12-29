@@ -319,49 +319,45 @@ func TestFolioAdjacentVisitsRequireConfirmedRound(t *testing.T) {
 	}
 }
 
-func TestFolioAdjacentVisitsAcrossSkins(t *testing.T) {
-	for _, skin := range []Skin{SkinDesktop, SkinRing} {
-		t.Run(string(skin), func(t *testing.T) {
-			p := filteredFolioProject()
-			start := State{Page: "dialogue", Skin: skin, CanDesktop: true, Projects: []Project{p},
-				Dialogue: Dialogue{StepID: "2.1", Round: 1, Total: 3, At: 20}}
-			var state *core.Signal[*State]
-			var action string
-			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-				state = core.NewSignal(cx, &start)
-				return View{State: func() State { return *state.Get() }, Act: func(cmd, target string) {
-					action = cmd + " " + target
-				}}.Content(cx)
-			}, nsgotest.Size(1280, 720), nsgotest.ManualFrames())
-			app.Advance(time.Second)
-			if app.Exists("id:launcher-dialogue-rounds") != (skin == SkinDesktop) || !app.Find("id:launcher-round-1").Props.Selected {
-				t.Fatal("missing initial round in the expected reader")
-			}
-			app.Press("id:launcher-round-2")
-			if action != "round 2" {
-				t.Fatal(action)
-			}
-			check := func(stage string, times []int64, at int64, loading bool, issue, want string) {
-				t.Helper()
-				s, project := start, p
-				project.RecentAt = times
-				s.Projects = []Project{project}
-				s.Dialogue = Dialogue{StepID: "2.1", Round: 2, Total: 3, At: at, Loading: loading, Issue: issue}
-				state.Set(&s)
-				app.Settle()
-				action = ""
-				if app.Exists("id:launcher-adjacent-1") {
-					app.Press("id:launcher-adjacent-1")
-				}
-				if action != want || !app.Find("id:launcher-round-2").Props.Selected || app.Exists("id:launcher-adjacent--1") != (want != "") {
-					t.Errorf("%s: selected round 2, next sent %q, want %q", stage, action, want)
-				}
-			}
-			check("loading", p.RecentAt, 0, true, "", "")
-			check("timeout", p.RecentAt, 0, false, "读取超时", "")
-			check("partial", p.RecentAt[:4], 40, false, "", "")
-			check("ambiguous", []int64{10, 40, 40, 40, 50}, 40, false, "", "")
-			check("confirmed", p.RecentAt, 40, false, "", "visit 4")
-		})
+func TestFolioAdjacentVisitsAfterRoundSelection(t *testing.T) {
+	p := filteredFolioProject()
+	start := State{Page: "dialogue", Skin: SkinDesktop, CanDesktop: true, Projects: []Project{p},
+		Dialogue: Dialogue{StepID: "2.1", Round: 1, Total: 3, At: 20}}
+	var state *core.Signal[*State]
+	var action string
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		state = core.NewSignal(cx, &start)
+		return View{State: func() State { return *state.Get() }, Act: func(cmd, target string) {
+			action = cmd + " " + target
+		}}.Content(cx)
+	}, nsgotest.Size(1280, 720), nsgotest.ManualFrames())
+	app.Advance(time.Second)
+	if !app.Exists("id:launcher-dialogue-rounds") || !app.Find("id:launcher-round-1").Props.Selected {
+		t.Fatal("missing initial round in the expected reader")
 	}
+	app.Press("id:launcher-round-2")
+	if action != "round 2" {
+		t.Fatal(action)
+	}
+	check := func(stage string, times []int64, at int64, loading bool, issue, want string) {
+		t.Helper()
+		s, project := start, p
+		project.RecentAt = times
+		s.Projects = []Project{project}
+		s.Dialogue = Dialogue{StepID: "2.1", Round: 2, Total: 3, At: at, Loading: loading, Issue: issue}
+		state.Set(&s)
+		app.Settle()
+		action = ""
+		if app.Exists("id:launcher-adjacent-1") {
+			app.Press("id:launcher-adjacent-1")
+		}
+		if action != want || !app.Find("id:launcher-round-2").Props.Selected || app.Exists("id:launcher-adjacent--1") != (want != "") {
+			t.Errorf("%s: selected round 2, next sent %q, want %q", stage, action, want)
+		}
+	}
+	check("loading", p.RecentAt, 0, true, "", "")
+	check("timeout", p.RecentAt, 0, false, "读取超时", "")
+	check("partial", p.RecentAt[:4], 40, false, "", "")
+	check("ambiguous", []int64{10, 40, 40, 40, 50}, 40, false, "", "")
+	check("confirmed", p.RecentAt, 40, false, "", "visit 4")
 }

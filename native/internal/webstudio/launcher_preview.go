@@ -155,7 +155,7 @@ func readPreview[T any](w *Window, owner *core.Scope, reader *monitorSession, in
 	poll()
 	visible := core.NewMemo(cx, func() bool {
 		s := w.monitor.state.Get()
-		if s.Page == "compact" || s.Skin != launcher.SkinDesktop || !s.CanDesktop || (s.RegisteredOnly && q.Temporary) {
+		if s.Page == "compact" || !s.DesktopActive() || (s.RegisteredOnly && q.Temporary) {
 			return false
 		}
 		return slices.ContainsFunc(s.Projects, func(row launcher.Project) bool {

@@ -177,10 +177,9 @@ func TestLauncherWarmFromDiscoveryUntilHidden(t *testing.T) {
 	if len(l.warm) != 0 {
 		t.Fatal("original skin kept warming dialogues")
 	}
-	w.launcherAction("skin", string(launcher.SkinRing))
 	app.Advance(launcherInterval)
 	if len(l.warm) != 0 || !l.state.GetUntracked().LivePreview {
-		t.Fatal("floating ring started warming or lost the saved desktop preference")
+		t.Fatal("floating monitor started warming or lost the saved desktop preference")
 	}
 	w.launcherAction("skin", string(launcher.SkinDesktop))
 	app.WaitUntil(2*time.Second, ready)

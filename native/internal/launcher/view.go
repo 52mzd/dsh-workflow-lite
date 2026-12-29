@@ -30,7 +30,7 @@ const (
 // folded. The margin includes the drag handle and the panel's shadow.
 func Size(page string) (width, height core.Points) {
 	if page == "compact" {
-		return 368, 80
+		return moonFrame, moonFrame
 	}
 	return 460, 500
 }
@@ -74,9 +74,7 @@ func (v View) content(cx *core.Scope, standalone bool) core.Node {
 			return
 		}
 		switch page.Get() {
-		case "dialogue":
-			v.Act("back", "")
-		case "settings", "graph", "orbit":
+		case "settings", "graph":
 			v.Act("list", "")
 		case "list":
 			v.Act("compact", "")
@@ -109,36 +107,24 @@ func (h hud) floating(page func() string) core.Node {
 	menu := h.menu
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		h := h
-		if h.skin == SkinOriginal && !menu.floating.Get() {
+		if !menu.floating.Get() {
 			cx.Cleanup(h.hover.leaveMoon)
 			return h.moon(cx, "list")
 		}
 		h.page = menu.shown.Get()
-		nodes := []core.Node{h.bar()}
-		if h.page != "compact" {
-			panel := h.panel()
-			if h.skin == SkinRing {
-				stage := menu.stage("panel", panel, .06, 12, -8, .977)
-				stage.Class = "flex-1 min-w-0"
-				panel = stage
-			}
-			nodes = append(nodes, core.View{Class: "flex-1 min-h-0 flex-row gap-[19px]",
-				StyleFunc: func() core.Style {
-					if page() == "compact" {
-						return core.Style{PointerEvents: core.PointerEventsNone}
-					}
-					return core.Style{}
-				},
-				Children: []core.Node{panel, h.rail()},
-			})
+		panels := core.View{Class: "flex-1 min-h-0 flex-row gap-[19px]",
+			StyleFunc: func() core.Style {
+				if page() == "compact" {
+					return core.Style{PointerEvents: core.PointerEventsNone}
+				}
+				return core.Style{}
+			},
+			Children: []core.Node{h.panel(), h.rail()},
 		}
 		style := h.textStyle()
 		style.Padding, style.Gap = core.All(floatingInset), floatingGap
-		body := core.View{Style: style, Class: "w-full h-full", TestID: "launcher", Children: nodes}
-		if h.skin == SkinOriginal {
-			return h.floatingTransition(cx, body)
-		}
-		return body
+		body := core.View{Style: style, Class: "w-full h-full", TestID: "launcher", Children: []core.Node{h.bar(), panels}}
+		return h.floatingTransition(cx, body)
 	})
 }
 
@@ -190,7 +176,7 @@ func (h *hud) appearance(cx *core.Scope) {
 	h.windows = env.OS() == core.OSWindows
 	h.glass = !h.contrast && !h.basicEffects && (env.OS() == core.OSMacOS && env.OSVersion().AtLeast(26, 0) ||
 		h.windows && env.OSVersion().AtLeast(10, 0))
-	h.dark = h.skin.Stellar() && !h.contrast || cx.Dark()
+	h.dark = h.skin == SkinDesktop && !h.contrast || cx.Dark()
 	if h.skin == SkinDesktop && !h.contrast {
 		// Only the surrounding panels follow system appearance. Reading
 		// the system palette here would recreate the WebView and camera.
@@ -217,9 +203,6 @@ func (h *hud) appearance(cx *core.Scope) {
 		h.muted, h.edge = h.ink, h.ink.Faded(.5)
 	}
 	h.tint = glassAccent(env.AccentColor(), h.dark)
-	if h.skin.Stellar() && !h.contrast {
-		h.arcAppearance()
-	}
 }
 
 // The main window skin can override Palette.Accent. The independent monitor
@@ -268,7 +251,7 @@ func (h hud) surface(radius core.Points) core.Style {
 }
 
 // Keep a single contrast layer inside the native rim. Clear buttons and the
-// compact bar need more protection from a bright desktop than regular glass.
+// header need more protection from a bright desktop than regular glass.
 func (h hud) legibility(radius core.Points, light, dark float32) core.Node {
 	if !h.glass {
 		return nil
@@ -277,7 +260,7 @@ func (h hud) legibility(radius core.Points, light, dark float32) core.Node {
 	if h.dark {
 		opacity = dark
 	}
-	if h.skin.Stellar() {
+	if h.skin == SkinDesktop {
 		opacity = min(.86, opacity+.27)
 	}
 	return core.View{Class: "absolute inset-[1px]", Style: core.Style{
@@ -300,7 +283,7 @@ func (h hud) button(id, title string, press func(), children ...core.Node) core.
 func (h hud) command(name string) func() {
 	return func() {
 		// A second tap while folding reverses the animation on the same page.
-		if (name == "compact" || name == "toggle-pin") && h.State().Page == "compact" {
+		if name == "compact" && h.State().Page == "compact" {
 			h.Act(h.page, "")
 			return
 		}
@@ -325,9 +308,6 @@ func (h hud) orb(id, title string, icon symbol, diameter core.Points, selected b
 		backing = h.legibility(diameter/2, .82, .83)
 	}
 	b := h.button(id, title, h.command(id), backing, glyph(icon, diameter*.43, tone))
-	if selected && h.skin.Stellar() {
-		b.Children = append(b.Children, h.arcRim())
-	}
 	b.Style = b.Style.Merge(style)
 	b.Style.Hover = &core.Style{Transform: core.Transform{Scale: 1.04}}
 	b.Style.Active = &core.Style{Transform: core.Transform{Scale: .95}}
@@ -337,38 +317,20 @@ func (h hud) orb(id, title string, icon symbol, diameter core.Points, selected b
 }
 
 func (h hud) bar() core.Node {
-	compact := h.page == "compact"
-	verb, arrow, cmd := "收起", lucide.ChevronUp, "compact"
-	height, plus, waitingWidth := core.Points(floatingBarHeight), core.Points(railButton), core.Points(82)
-	if compact {
-		verb, arrow, cmd = "展开", lucide.ChevronDown, "list"
-		height, plus, waitingWidth = 54, 44, 29
-	}
-	if h.skin == SkinRing && !compact {
-		cmd = "toggle-pin"
-	}
-	const chevronWidth = 36
-	var pin core.Node
-	var pinWidth core.Points
-	if h.skin == SkinOriginal && !compact {
-		pinWidth = floatingPinSize + 2*floatingPinGap
-		pin = h.floatingPin(chevronWidth + floatingPinGap)
-	}
-	rowHeight := core.Pt(max(height, 58))
+	const (
+		chevronWidth = 36
+		pinWidth     = floatingPinSize + 2*floatingPinGap
+		waitingWidth = 82
+	)
+	pin := h.floatingPin(chevronWidth + floatingPinGap)
+	rowHeight := core.Pt(floatingBarHeight)
 	plate := h.surface(22)
-	if h.skin.Stellar() {
-		plate.CornerRadius = height / 2
-	}
-	plate.Position, plate.Left, plate.Right, plate.Height = core.Absolute, core.Pt(0), core.Pt(0), core.Pt(height)
-	bar := h.button("toggle", "", h.command(cmd), core.Dynamic(func(cx *core.Scope) core.Node {
+	plate.Position, plate.Left, plate.Right, plate.Height = core.Absolute, core.Pt(0), core.Pt(0), rowHeight
+	bar := h.button("toggle", "", h.command("compact"), core.Dynamic(func(cx *core.Scope) core.Node {
 		s := h.State()
 		p := s.Current()
 		name, meta := h.summary(s)
-		size := core.Points(16)
-		if compact {
-			size = 14
-		}
-		title := hudLabel(name, size, ui.Semibold, h.ink)
+		title := hudLabel(name, 16, ui.Semibold, h.ink)
 		title.TestID = "launcher-name"
 		sub := hudLabel(meta, 12, ui.Medium, h.muted)
 		sub.TestID = "launcher-status"
@@ -388,35 +350,30 @@ func (h hud) bar() core.Node {
 	bar.Style.Padding = core.Edges{Left: 6, Top: 5, Bottom: 5}
 	bar.LabelFunc = func() string {
 		title, summary := h.summary(h.State())
-		return verb + "项目监控，" + title + "，" + summary
+		return "收起项目监控，" + title + "，" + summary
 	}
 	needs := core.Show{When: func() bool { return h.State().Waiting != "" }, Then: func(*core.Scope) core.Node {
 		b := h.button("waiting", "", h.command("waiting"), glyph(lucide.Bell, 15, h.tint))
 		b.Style = b.Style.Merge(core.Style{Position: core.Absolute, Right: core.Pt(chevronWidth + pinWidth),
 			Width: core.Pt(waitingWidth), Height: core.Pt(29), Background: h.sheet.Faded(.42), CornerRadius: 15})
-		if !compact {
-			label := hudLabel("", 11, ui.Semibold, h.tint)
-			label.ContentFunc = func() string { return h.State().Waiting }
-			b.Children = append(b.Children, label)
-			b.Style.Gap = 4
-		}
+		label := hudLabel("", 11, ui.Semibold, h.tint)
+		label.ContentFunc = func() string { return h.State().Waiting }
+		b.Children = append(b.Children, label)
+		b.Style.Gap = 4
 		b.LabelFunc = func() string { return "查看" + h.State().Waiting }
 		return b
 	}}
 	// Keep the full row draggable, but paint hover only around the arrow.
-	chevron := core.Box("w-[24px] h-[24px] rounded-full items-center justify-center", glyph(arrow, 15, h.muted))
+	chevron := core.Box("w-[24px] h-[24px] rounded-full items-center justify-center", glyph(lucide.ChevronUp, 15, h.muted))
 	chevron.Style.GroupStyle = &core.GroupStyle{Hover: &core.Style{Background: h.wash}}
-	toggle := h.button("chevron", verb+"项目监控", h.command(cmd), chevron)
+	toggle := h.button("chevron", "收起项目监控", h.command("compact"), chevron)
 	toggle.NoFocus, toggle.Style.Hover = true, nil
 	toggle.Style = toggle.Style.Merge(core.Style{Group: "chevron", Width: core.Pt(chevronWidth), Height: rowHeight, Padding: core.Edges{Right: 11}})
 	var mark core.Node = runeMarkHandle()
-	if h.skin.Stellar() {
-		mark = core.Box("w-[56px] items-center justify-center pl-[6px]", h.stellarMark(46))
-	}
 	if h.placement.canDrag() {
 		// Pan activation consumes the press. Keep pin, pending requests
 		// and add outside all three pan targets.
-		feather := h.button("drag", verb+"项目监控，拖动以移动", h.command(cmd), mark)
+		feather := h.button("drag", "收起项目监控，拖动以移动", h.command("compact"), mark)
 		feather.NoFocus, feather.Style.Hover = true, nil
 		feather.Style.Width, feather.Style.Height = core.Pt(56), rowHeight
 		h.placement.bindDrag(&feather)
@@ -433,7 +390,7 @@ func (h hud) bar() core.Node {
 		core.View{Style: plate, Children: []core.Node{h.legibility(plate.CornerRadius, .4, .56)}}, mark, bar, toggle, pin, needs)
 	h.hover.bind(&body)
 	return core.View{Class: "flex-row items-center gap-[16px]", Style: core.Style{Height: rowHeight}, Children: []core.Node{
-		body, h.orb("add", "添加项目", lucide.Plus, plus, false),
+		body, h.orb("add", "添加项目", lucide.Plus, railButton, false),
 	}}
 }
 
@@ -446,12 +403,6 @@ func (h hud) rail() core.Node {
 		h.orb("settings", "启动器设置", lucide.Settings2, railButton, h.page == "settings"),
 		h.orb("compact", "收起", lucide.ChevronsUp, railFold, false),
 	}
-	if h.skin == SkinRing {
-		items[2] = h.orb("orbit", "步骤星环", lucide.Orbit, railButton, h.page == "orbit")
-		for i, item := range items {
-			items[i] = h.menu.stage(fmt.Sprintf("orb-%d", i), item, float64(i)*.075, 4, -19, .79)
-		}
-	}
 	rail := core.Box("items-center", items...)
 	rail.Style.Width, rail.Style.Padding.Top, rail.Style.Gap = core.Pt(railButton), railTop, railGap
 	return rail
@@ -459,20 +410,12 @@ func (h hud) rail() core.Node {
 
 func (h hud) summary(s State) (string, string) {
 	p := s.Current()
-	name := "星环"
-	if h.skin == SkinDesktop {
-		name = "符文星环 · 全桌面"
-	} else if h.skin == SkinRing {
-		name = "弧光 · 星环"
-	}
+	name := h.skin.title()
 	if s.Notice != "" {
 		return name, s.Notice
 	}
 	if p.Root == "" {
-		if h.skin.Stellar() {
-			return name, "暂无活跃项目"
-		}
-		return name + " · 工作流", "暂无活跃项目"
+		return name, "暂无活跃项目"
 	}
 	if p.managed() && h.page == "compact" {
 		return h.names.Get()[p.Root], activityLabel(p, managementLabel(p), "")

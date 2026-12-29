@@ -41,7 +41,7 @@ func (d *dialogueReader) clear() {
 func dialogueSelection(s launcher.State) ring.StepRequest {
 	p, d := s.Current(), s.Dialogue
 	q := monitorTask(p)
-	if !s.Skin.Stellar() || s.Page != "dialogue" || d.StepID == "" || q.Root == "" ||
+	if !s.DesktopActive() || s.Page != "dialogue" || d.StepID == "" || q.Root == "" ||
 		p.Temporary && s.RegisteredOnly || !slices.ContainsFunc(p.Steps, func(step launcher.Step) bool { return step.ID == d.StepID }) {
 		return ring.StepRequest{}
 	}

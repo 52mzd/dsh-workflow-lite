@@ -308,7 +308,7 @@ func TestNativePreviewCancelsOnChange(t *testing.T) {
 			case "fallback":
 				s.CanDesktop = false
 			case "skin":
-				s.Skin = launcher.SkinRing
+				s.Skin = launcher.SkinOriginal
 			}
 			s.Projects = []launcher.Project{p}
 			l.state.Set(s)

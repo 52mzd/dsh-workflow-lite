@@ -51,7 +51,7 @@ func (o observatory) beacon(tone core.Color) core.View {
 // The replay breadcrumb belongs to the left folio, including when the
 // current conversation has not bound a task yet.
 func (o observatory) masthead() core.Node {
-	title := o.lettering("SPECRUNE RING", 12, ui.Semibold, o.ink)
+	title := o.lettering(SkinDesktop.title(), 12, ui.Semibold, o.ink)
 	title.Style.LetterSpacingEm = .13
 	note := o.lettering("", 12, ui.Medium, o.muted)
 	if o.windows {

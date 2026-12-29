@@ -108,7 +108,7 @@ func TestDesktopSkyIdleHasNoStepTargets(t *testing.T) {
 		p.Status = status
 		sky := newDesktopSky(p)
 		var d core.Drawing
-		sky.draw(&d, core.Size{Width: 500, Height: 500}, stellarCamera{}, 0)
+		sky.draw(&d, core.Size{Width: 500, Height: 500}, stellarCamera{})
 		if len(sky.sectors) != 0 || sky.interactive || len(sky.targets) != 0 || sky.pick(core.Point{X: 250, Y: 450}) != "" {
 			t.Fatalf("leaked workflow in %q", status)
 		}

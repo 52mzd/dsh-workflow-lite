@@ -18,14 +18,6 @@ const (
 	desktopMinHeight = 640
 )
 
-// MonitorSize keeps the native hit window tight around the folded dial.
-func MonitorSize(page string, skin Skin) (core.Points, core.Points) {
-	if page == "compact" && skin != SkinRing {
-		return moonFrame, moonFrame
-	}
-	return Size(page)
-}
-
 // Distances from the nearer edges of the usable area stay meaningful across
 // size changes, different display origins and changes to the system dock.
 type anchor struct {
@@ -289,7 +281,7 @@ func BindPlacement(cx *core.Scope, size func() (core.Points, core.Points), deskt
 func bindMonitorPlacement(cx *core.Scope, page func() string, skin func() Skin, desktopOnly func() bool) *placement {
 	return bindPlacement(cx, func() windowLayout {
 		shown, style := page(), skin()
-		w, h := MonitorSize(shown, style)
+		w, h := Size(shown)
 		return windowLayout{
 			size: core.Size{Width: w, Height: h},
 			fill: shown != "compact" && style == SkinDesktop && desktop.Transparent(cx),
@@ -344,8 +336,8 @@ func (p *placement) observe(actual desktop.WindowFrame, displays []core.DisplayI
 			p.awaitRestore = true
 		}
 		p.target = target
-		// A new layout supersedes any queued resize. At startup the native
-		// frame can still report the moon while a fallback bar is in flight.
+		// Supersede any pending fallback move, even if the native frame
+		// still reports the position requested by the new layout.
 		if hadTarget || !sameFrame(actual, target) {
 			desktop.SetWindowFrame(p.cx, target)
 		}
@@ -375,6 +367,18 @@ func (p *placement) observe(actual desktop.WindowFrame, displays []core.DisplayI
 	// System-initiated moves have no drag-end event. Wait for the stream
 	// to settle. The title bar knows when it was released and snaps directly.
 	if !sameFrame(actual, target) {
+		// Before transparency is confirmed, the two automatic moon
+		// positions can arrive out of order or be coalesced entirely.
+		// Ignore only the stale position so a real move still takes effect.
+		if p.anchor.automatic && layout.size.Width == moonFrame {
+			other := SkinOriginal
+			if layout.skin == SkinOriginal {
+				other = SkinDesktop
+			}
+			if sameFrame(actual, p.anchor.monitorFrame(area, layout.size, other)) {
+				return
+			}
+		}
 		p.anchor = anchorFor(actual, displays)
 		p.target = p.anchor.frame(displays, layout.size)
 	} else if p.anchor == p.saved {

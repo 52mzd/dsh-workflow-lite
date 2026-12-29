@@ -1,7 +1,13 @@
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { createOrbit } from './orbit.js'
 import { watchPage } from './orbitLifecycle.js'
-import { placements, paintRows, projectLabels, pulseVisit } from './desktopOrbitModel.js'
+import {
+  monitorTitle,
+  placements,
+  paintRows,
+  projectLabels,
+  pulseVisit,
+} from './desktopOrbitModel.js'
 import { createRim } from './desktopOrbitRim.js'
 import template from './template.html?raw'
 import './fonts.css'
@@ -23,6 +29,7 @@ function mount() {
   const disc = document.getElementById('disc')
   host.innerHTML = template
   const canvas = host.querySelector('#gl')
+  canvas.setAttribute('aria-label', monitorTitle + '，本机项目与步骤，拖动旋转，点选查看')
   const empty = () => {}
   // Bloom discards the original alpha. Convert its black-backed light
   // into premultiplied color so only the visible signals reach the desktop.
@@ -38,7 +45,7 @@ function mount() {
         gl_FragColor = vec4(c, light) * smoothstep(0.014, 0.031, light);
       }`,
   })
-  const desktop = { fps: 50, sectorCount: 13, composite, onProjection }
+  const desktop = { title: monitorTitle, fps: 50, sectorCount: 13, composite, onProjection }
   let positions = placements('peek', 0)
   let rev,
     cameraPreset,

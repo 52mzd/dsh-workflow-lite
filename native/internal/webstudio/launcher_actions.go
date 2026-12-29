@@ -24,13 +24,13 @@ func (w *Window) launcherAction(command, target string) {
 	state := l.state.GetUntracked()
 	switch command {
 	case "peek", "directory":
-		if state.Skin == launcher.SkinDesktop && state.CanDesktop {
+		if state.DesktopActive() {
 			l.setPage(command)
 		}
 	case "compact", "list", "graph", "settings":
 		l.setPage(command)
 	case "pin-preview":
-		if state.Skin != launcher.SkinDesktop || !state.CanDesktop || state.Page != "peek" {
+		if !state.DesktopActive() || state.Page != "peek" {
 			return
 		}
 		state.PreviewPinned = !state.PreviewPinned
@@ -38,27 +38,15 @@ func (w *Window) launcherAction(command, target string) {
 		l.state.Set(state)
 		l.save(w.cx)
 	case "live-preview":
-		if state.Skin != launcher.SkinDesktop || !state.CanDesktop {
+		if !state.DesktopActive() {
 			return
 		}
 		state.LivePreview = !state.LivePreview
 		l.prefs.LivePreview = state.LivePreview
 		l.state.Set(state)
 		l.save(w.cx)
-	case "orbit", "hover":
-		if !state.FloatingRing() {
-			return
-		}
-		if command == "orbit" {
-			l.setPage("orbit")
-			return
-		}
-		state.ManualExpand = !state.ManualExpand
-		l.prefs.ManualExpand = state.ManualExpand
-		l.state.Set(state)
-		l.save(w.cx)
 	case "step", "visit", "round", "back":
-		if !state.Skin.Stellar() {
+		if !state.DesktopActive() {
 			return
 		}
 		switch command {
@@ -236,7 +224,7 @@ func (w *Window) inspectStep(s launcher.State, command, target string) {
 	}
 	s.Page = "dialogue"
 	next := launcher.Dialogue{StepID: step, Round: round, At: at, Loading: true}
-	if command == "round" && s.Skin == launcher.SkinDesktop {
+	if command == "round" {
 		// Keep the confirmed choices in place while the new visit loads.
 		// Its client, time and messages may all differ from the previous one.
 		next.Total = s.Dialogue.Total

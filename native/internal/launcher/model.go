@@ -41,16 +41,11 @@ type Skin string
 
 const (
 	SkinOriginal Skin = ""
-	SkinRing     Skin = "arc-ring"
 	SkinDesktop  Skin = "arc-desktop"
 )
 
 func (s Skin) Valid() bool {
-	return s == SkinOriginal || s.Stellar()
-}
-
-func (s Skin) Stellar() bool {
-	return s == SkinRing || s == SkinDesktop
+	return s == SkinOriginal || s == SkinDesktop
 }
 
 type State struct {
@@ -59,9 +54,8 @@ type State struct {
 	Projects       []Project // active projects only
 	RegisteredOnly bool
 	Selected       int
-	Page           string // compact, peek, list, directory, graph, settings, orbit, dialogue
-	ManualExpand   bool
-	PreviewPinned  bool // desktop ring only, independent of the window level
+	Page           string // compact, peek, list, directory, graph, settings, dialogue
+	PreviewPinned  bool   // desktop ring only, independent of the window level
 	LivePreview    bool
 	Dialogue       Dialogue // ephemeral, only while inspecting one step
 	Desktop        bool     // user prefers the desktop layer
@@ -70,34 +64,30 @@ type State struct {
 	Waiting        string // short label for an actionable request in this app
 }
 
-func (s State) displaySkin() Skin {
-	if !s.Skin.Valid() {
-		return SkinOriginal
-	}
-	if s.Skin == SkinDesktop && !s.CanDesktop {
-		return SkinRing
-	}
-	return s.Skin
+// DesktopActive distinguishes the saved choice from the skin available
+// on the current display. Falling back must not change the saved choice.
+func (s State) DesktopActive() bool {
+	return s.Skin == SkinDesktop && s.CanDesktop
 }
 
-// FloatingRing includes the small-screen fallback, without changing the
-// user's saved desktop choice when the display becomes available again.
-func (s State) FloatingRing() bool {
-	return s.displaySkin() == SkinRing
+func (s State) displaySkin() Skin {
+	if s.DesktopActive() {
+		return SkinDesktop
+	}
+	return SkinOriginal
 }
 
 // RestingPage applies the saved pin only when the desktop ring is available.
 func (s State) RestingPage() string {
-	if s.displaySkin() == SkinDesktop && s.PreviewPinned {
+	if s.DesktopActive() && s.PreviewPinned {
 		return preview
 	}
 	return "compact"
 }
 
-// Keep the preference when the desktop skin falls back to a floating ring.
-// Explicit step reads are available on both skins regardless of this setting.
+// LivePreviewEnabled keeps background reads off while showing the fallback.
 func (s State) LivePreviewEnabled() bool {
-	return s.LivePreview && s.displaySkin() == SkinDesktop
+	return s.LivePreview && s.DesktopActive()
 }
 
 func (s State) Current() Project {

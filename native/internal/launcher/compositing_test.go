@@ -37,12 +37,12 @@ func TestNativeOrbitPixels(t *testing.T) {
 	basic.basicEffects = true
 	for i, cam := range []stellarCamera{{}, {spin: .4, tilt: .3}} {
 		d := new(core.Drawing)
-		original.draw(new(core.Drawing), size, cam, 0)
+		original.draw(new(core.Drawing), size, cam)
 		var halo *image.RGBA
 		if i > 0 {
 			halo = basic.halos[0].Pixels
 		}
-		basic.draw(d, size, cam, 0)
+		basic.draw(d, size, cam)
 		if !slices.Equal(basic.targets, original.targets) || len(basic.halos) != len(basic.clusters) || len(original.halos) != 0 {
 			t.Fatal("fallback changed projections or allocated redundant images")
 		}
