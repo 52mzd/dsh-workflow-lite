@@ -60,7 +60,7 @@ func (v View) Content(cx *core.Scope) core.Node {
 func (v View) content(cx *core.Scope, standalone bool) core.Node {
 	page := core.NewMemo(cx, func() string { return v.State().Page })
 	skin := core.NewMemo(cx, func() Skin { return v.State().displaySkin() })
-	menu := newMenuMotion(cx, page.Get)
+	menu := newMenuMotion(cx, page.Get, skin.Get)
 	basicEffects := checkCompositing(cx)
 	if standalone {
 		v.placement = bindMonitorPlacement(cx, menu.shown.Get, skin.Get, func() bool { return v.State().Desktop })
@@ -109,15 +109,19 @@ func (h hud) floating(page func() string) core.Node {
 	menu := h.menu
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		h := h
-		h.page = menu.shown.Get()
-		if h.page == "compact" && h.skin == SkinOriginal {
+		if h.skin == SkinOriginal && !menu.floating.Get() {
 			cx.Cleanup(h.hover.leaveMoon)
 			return h.moon(cx, "list")
 		}
+		h.page = menu.shown.Get()
 		nodes := []core.Node{h.bar()}
 		if h.page != "compact" {
-			panel := menu.stage("panel", h.panel(), .06, 12, -8, .977)
-			panel.Class = "flex-1 min-w-0"
+			panel := h.panel()
+			if h.skin == SkinRing {
+				stage := menu.stage("panel", panel, .06, 12, -8, .977)
+				stage.Class = "flex-1 min-w-0"
+				panel = stage
+			}
 			nodes = append(nodes, core.View{Class: "flex-1 min-h-0 flex-row gap-[19px]",
 				StyleFunc: func() core.Style {
 					if page() == "compact" {
@@ -130,7 +134,11 @@ func (h hud) floating(page func() string) core.Node {
 		}
 		style := h.textStyle()
 		style.Padding, style.Gap = core.All(floatingInset), floatingGap
-		return core.View{Style: style, Class: "w-full h-full", TestID: "launcher", Children: nodes}
+		body := core.View{Style: style, Class: "w-full h-full", TestID: "launcher", Children: nodes}
+		if h.skin == SkinOriginal {
+			return h.floatingTransition(cx, body)
+		}
+		return body
 	})
 }
 
@@ -339,6 +347,13 @@ func (h hud) bar() core.Node {
 	if h.skin == SkinRing && !compact {
 		cmd = "toggle-pin"
 	}
+	const chevronWidth = 36
+	var pin core.Node
+	var pinWidth core.Points
+	if h.skin == SkinOriginal && !compact {
+		pinWidth = floatingPinSize + 2*floatingPinGap
+		pin = h.floatingPin(chevronWidth + floatingPinGap)
+	}
 	rowHeight := core.Pt(max(height, 58))
 	plate := h.surface(22)
 	if h.skin.Stellar() {
@@ -360,8 +375,9 @@ func (h hud) bar() core.Node {
 		sub.AdjustsFontSizeToFit, sub.MinimumFontScale = true, .85
 		dot := core.View{Class: "w-[7px] h-[7px] rounded-full", Style: core.Style{Background: h.dot(p)}}
 		content := core.Box("flex-1 min-w-0 gap-[3px]", title, core.Box("flex-row items-center gap-[7px]", dot, sub))
+		content.Style.Margin.Right = pinWidth
 		if s.Waiting != "" {
-			content.Style.Margin.Right = waitingWidth
+			content.Style.Margin.Right += waitingWidth
 		}
 		return content
 	}))
@@ -376,7 +392,7 @@ func (h hud) bar() core.Node {
 	}
 	needs := core.Show{When: func() bool { return h.State().Waiting != "" }, Then: func(*core.Scope) core.Node {
 		b := h.button("waiting", "", h.command("waiting"), glyph(lucide.Bell, 15, h.tint))
-		b.Style = b.Style.Merge(core.Style{Position: core.Absolute, Right: core.Pt(36),
+		b.Style = b.Style.Merge(core.Style{Position: core.Absolute, Right: core.Pt(chevronWidth + pinWidth),
 			Width: core.Pt(waitingWidth), Height: core.Pt(29), Background: h.sheet.Faded(.42), CornerRadius: 15})
 		if !compact {
 			label := hudLabel("", 11, ui.Semibold, h.tint)
@@ -392,14 +408,14 @@ func (h hud) bar() core.Node {
 	chevron.Style.GroupStyle = &core.GroupStyle{Hover: &core.Style{Background: h.wash}}
 	toggle := h.button("chevron", verb+"项目监控", h.command(cmd), chevron)
 	toggle.NoFocus, toggle.Style.Hover = true, nil
-	toggle.Style = toggle.Style.Merge(core.Style{Group: "chevron", Width: core.Pt(36), Height: rowHeight, Padding: core.Edges{Right: 11}})
+	toggle.Style = toggle.Style.Merge(core.Style{Group: "chevron", Width: core.Pt(chevronWidth), Height: rowHeight, Padding: core.Edges{Right: 11}})
 	var mark core.Node = runeMarkHandle()
 	if h.skin.Stellar() {
 		mark = core.Box("w-[56px] items-center justify-center pl-[6px]", h.stellarMark(46))
 	}
 	if h.placement.canDrag() {
-		// Pan activation consumes the press. Keep the two independent
-		// actions (pending requests and add) outside all three pan targets.
+		// Pan activation consumes the press. Keep pin, pending requests
+		// and add outside all three pan targets.
 		feather := h.button("drag", verb+"项目监控，拖动以移动", h.command(cmd), mark)
 		feather.NoFocus, feather.Style.Hover = true, nil
 		feather.Style.Width, feather.Style.Height = core.Pt(56), rowHeight
@@ -414,7 +430,7 @@ func (h hud) bar() core.Node {
 		mark = h.Drag(mark)
 	}
 	body := core.Box("flex-1 min-w-0 h-full flex-row items-center",
-		core.View{Style: plate, Children: []core.Node{h.legibility(plate.CornerRadius, .4, .56)}}, mark, bar, toggle, needs)
+		core.View{Style: plate, Children: []core.Node{h.legibility(plate.CornerRadius, .4, .56)}}, mark, bar, toggle, pin, needs)
 	h.hover.bind(&body)
 	return core.View{Class: "flex-row items-center gap-[16px]", Style: core.Style{Height: rowHeight}, Children: []core.Node{
 		body, h.orb("add", "添加项目", lucide.Plus, plus, false),
@@ -432,9 +448,9 @@ func (h hud) rail() core.Node {
 	}
 	if h.skin == SkinRing {
 		items[2] = h.orb("orbit", "步骤星环", lucide.Orbit, railButton, h.page == "orbit")
-	}
-	for i, item := range items {
-		items[i] = h.menu.stage(fmt.Sprintf("orb-%d", i), item, float64(i)*.075, 4, -19, .79)
+		for i, item := range items {
+			items[i] = h.menu.stage(fmt.Sprintf("orb-%d", i), item, float64(i)*.075, 4, -19, .79)
+		}
 	}
 	rail := core.Box("items-center", items...)
 	rail.Style.Width, rail.Style.Padding.Top, rail.Style.Gap = core.Pt(railButton), railTop, railGap

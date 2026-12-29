@@ -45,7 +45,14 @@ func TestOriginalMoonNativeHover(t *testing.T) {
 	widget.HoverOut()
 	widget.Hover("id:launcher-toggle")
 	check(false)
-	widget.Hover("id:launcher-chevron")
+	const pin = "id:launcher-pin"
+	widget.Hover(pin)
+	widget.Press(pin)
+	widget.HoverOut()
+	check(false)
+	widget.Hover(pin)
+	widget.Press(pin)
+	check(false)
 	widget.HoverOut()
 	check(true)
 }

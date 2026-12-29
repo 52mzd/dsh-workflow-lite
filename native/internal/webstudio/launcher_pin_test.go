@@ -65,6 +65,48 @@ func TestOriginalMonitorMoonAndTray(t *testing.T) {
 	}
 }
 
+func TestOriginalPinLastsOnlyUntilFold(t *testing.T) {
+	// An existing full-desktop pin must neither pin the original list
+	// nor be overwritten by its temporary pin.
+	const saved = `{"previewPinned":true,"manualExpand":true}`
+	const pin = "id:launcher-pin"
+	app, w := startPreviewMonitor(t, core.OSMacOS, saved)
+	widget := app.Surface("id:launcher")
+	preview := func() {
+		t.Helper()
+		widget.Hover("id:launcher-toggle")
+		app.Advance(300 * time.Millisecond)
+		widget.Resize(launcher.Size("list"))
+		widget.Hover(pin)
+		app.Advance(time.Second)
+		if widget.Find(pin).Props.Label != "固定展开" {
+			t.Fatal("a fresh hover inherited the previous pin")
+		}
+		widget.Press(pin)
+		widget.HoverOut()
+		app.Advance(time.Second)
+		if w.monitor.state.GetUntracked().Page != "list" || widget.Find(pin).Props.Label != "取消固定" {
+			t.Fatal("the pinned monitor did not stay open")
+		}
+	}
+	preview()
+	widget.Press("id:launcher-chevron")
+	app.Advance(time.Second)
+	widget.Resize(launcher.MonitorSize("compact", launcher.SkinOriginal))
+	preview()
+	raw, _ := w.cx.Storage().GetItem(launcherKey)
+	if raw != saved {
+		t.Fatalf("temporary pin changed saved settings: %s", raw)
+	}
+	w.monitor.stop()
+	app, w = startPreviewMonitor(t, core.OSMacOS, raw)
+	widget = app.Surface("id:launcher")
+	if w.monitor.state.GetUntracked().Page != "compact" || !widget.Exists("id:launcher-lunar-dial") {
+		t.Fatal("restarting with the original monitor pinned did not restore the moon")
+	}
+	preview()
+}
+
 func TestDesktopPreviewStartsFolded(t *testing.T) {
 	for _, tc := range []struct{ name, raw string }{
 		{"first use", ""},

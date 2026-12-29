@@ -17,16 +17,17 @@ const (
 )
 
 // The requested page changes immediately. Keep the outgoing panel and the
-// larger native window alive together until the last button has withdrawn.
+// larger native window alive together until the transition finishes.
 type menuMotion struct {
 	shown    *core.Signal[string]
 	progress *core.Signal[float64]
+	floating *core.Memo[bool]
 	// The desktop window must grow before its renderer can mount. Do not
 	// spend the preview animation waiting for either of those operations.
 	previewReady *core.Signal[bool]
 }
 
-func newMenuMotion(cx *core.Scope, page func() string) menuMotion {
+func newMenuMotion(cx *core.Scope, page func() string, skin func() Skin) menuMotion {
 	open := core.NewMemo(cx, func() bool { return page() != "compact" })
 	initial := 0.0
 	if open.GetUntracked() {
@@ -37,6 +38,16 @@ func newMenuMotion(cx *core.Scope, page func() string) menuMotion {
 		progress:     core.NewSignal(cx, initial),
 		previewReady: core.NewSignal(cx, false),
 	}
+	// Placement follows shown immediately. Keep the interactive dial and
+	// the full opening duration until the native content area has grown.
+	ready := core.NewMemo(cx, func() bool {
+		if skin() != SkinOriginal {
+			return true
+		}
+		size := cx.Env().Window()
+		return size.Width > moonFrame && size.Height > moonFrame
+	})
+	m.floating = core.NewMemo(cx, func() bool { return m.shown.Get() != "compact" && ready.Get() })
 	cx.Effect(func() {
 		if next := page(); next != "compact" {
 			m.shown.Set(next)
@@ -55,6 +66,9 @@ func newMenuMotion(cx *core.Scope, page func() string) menuMotion {
 		source := m.shown.GetUntracked()
 		if expanded {
 			source = core.Untracked(cx, page)
+			if start == 0 && !ready.Get() {
+				return
+			}
 		}
 		if source == preview {
 			duration = lunarClose

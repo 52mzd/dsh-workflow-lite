@@ -17,7 +17,8 @@ const (
 // The pointer may briefly leave the painted area between two glass surfaces.
 // Keep one hover owner around the whole menu, independent of panel rebuilds.
 type hoverMenu struct {
-	floatingPeek bool
+	originalPeek *core.Signal[bool]
+	ringPeek     bool
 	overSurface  bool
 	overMoon     bool
 	active       *core.Scope
@@ -75,6 +76,16 @@ func (m *hoverMenu) bindPreview(cx *core.Scope, surface *core.View) {
 }
 
 func (m *hoverMenu) bindMoon(dial *core.View) {
+	if m.originalPeek != nil {
+		// Leave the outgoing pin unchanged until the moon replaces it.
+		m.originalPeek.Set(false)
+		press := dial.OnPress
+		dial.OnPress = func(e core.PressEvent) {
+			// A hover can have requested the larger frame already.
+			m.originalPeek.Set(false)
+			press(e)
+		}
+	}
 	// A window folding under a stationary pointer produces an enter alone.
 	// A real move can start the next hover immediately, even mid-resize.
 	waitForMove := m.overSurface
@@ -113,6 +124,10 @@ func (m *hoverMenu) init(cx *core.Scope, v View, skin Skin) {
 	page := "list"
 	if skin == SkinDesktop {
 		page = preview
+	} else if skin == SkinOriginal {
+		// A manual open stays up. Only a hover or an explicit unpin opts
+		// this expansion into auto-close, across pages and data refreshes.
+		m.originalPeek = core.NewSignal(cx, false)
 	}
 	manual := func(s State) bool { return skin == SkinRing && s.ManualExpand }
 	// AfterFunc normally belongs to the event's surface. A refresh can
@@ -124,10 +139,13 @@ func (m *hoverMenu) init(cx *core.Scope, v View, skin Skin) {
 	}
 	autoClose := func() bool {
 		s := v.State()
-		if page == preview {
+		switch skin {
+		case SkinOriginal:
+			return s.Page != "compact" && m.originalPeek.GetUntracked()
+		case SkinDesktop:
 			return s.Page == preview && !s.PreviewPinned
 		}
-		return s.Page == page && m.floatingPeek
+		return s.Page == page && m.ringPeek
 	}
 	m.enter = func(moon bool) {
 		m.cancel()
@@ -141,7 +159,10 @@ func (m *hoverMenu) init(cx *core.Scope, v View, skin Skin) {
 		schedule(hoverOpen, func() {
 			s := v.State()
 			if s.Page == "compact" && !manual(s) && (v.placement == nil || v.placement.drag == nil) {
-				m.floatingPeek = page == "list"
+				if skin == SkinOriginal {
+					m.originalPeek.Set(true)
+				}
+				m.ringPeek = skin == SkinRing
 				v.Act(page, "")
 			}
 		})
@@ -159,7 +180,7 @@ func (m *hoverMenu) init(cx *core.Scope, v View, skin Skin) {
 		}
 		schedule(hoverClose, func() {
 			if autoClose() && (v.placement == nil || v.placement.drag == nil) {
-				m.floatingPeek = false
+				m.ringPeek = false
 				v.Act("compact", "")
 			}
 		})
@@ -175,7 +196,7 @@ func (m *hoverMenu) init(cx *core.Scope, v View, skin Skin) {
 			m.overMoon = false
 		}
 		if v.State().Page != page {
-			m.floatingPeek = false
+			m.ringPeek = false
 		}
 	})
 }
@@ -184,9 +205,13 @@ func (m *hoverMenu) init(cx *core.Scope, v View, skin Skin) {
 // The desktop preview keeps the explicit pin preference across navigation.
 func (m *hoverMenu) action(act Action) Action {
 	return func(command, target string) {
-		m.cancel()
-		pin := m.floatingPeek && command == "toggle-pin"
-		m.floatingPeek = false
+		// Keyboard navigation outside an unpinned panel gets no second
+		// MouseLeave. Preserve its deadline until the pointer returns.
+		if m.originalPeek == nil || m.overSurface || !m.originalPeek.GetUntracked() {
+			m.cancel()
+		}
+		pin := m.ringPeek && command == "toggle-pin"
+		m.ringPeek = false
 		if pin {
 			return
 		}

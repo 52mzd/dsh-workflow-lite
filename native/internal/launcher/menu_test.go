@@ -17,7 +17,7 @@ func TestMenuStaggersAndReversesWithoutReplayingOnUpdates(t *testing.T) {
 		page = core.NewSignal(cx, "compact")
 		tick = core.NewSignal(cx, 0)
 		return View{
-			State: func() State { return State{Page: page.Get(), Selected: tick.Get()} },
+			State: func() State { return State{Page: page.Get(), Selected: tick.Get(), Skin: SkinRing} },
 			Drag:  DragHandle, Act: func(cmd, root string) { page.Set(cmd) },
 		}.Content(cx)
 	}, nsgotest.Size(Size("list")))
@@ -68,7 +68,7 @@ func TestMenuReducedMotionInterruptsAnActiveTransition(t *testing.T) {
 	env := core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		target = core.NewSignal(cx, "compact")
-		m = newMenuMotion(cx, target.Get)
+		m = newMenuMotion(cx, target.Get, func() Skin { return SkinOriginal })
 		return core.View{}
 	}, nsgotest.Environment(env))
 	target.Set("list")

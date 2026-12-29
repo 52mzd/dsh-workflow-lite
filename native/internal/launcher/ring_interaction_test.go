@@ -92,7 +92,10 @@ func TestOriginalMoonHover(t *testing.T) {
 
 			// The ring's manual setting must not disable the original moon.
 			app.Hover(lunarButton)
-			app.Advance(hoverOpen + menuOpen)
+			// Finish the hover timer before advancing the animation clock.
+			// A single advance can deliver the timer on the next display frame.
+			app.Advance(hoverOpen)
+			app.Advance(menuOpen)
 			check("list")
 			app.Hover("id:launcher-toggle")
 			app.Advance(hoverClose)

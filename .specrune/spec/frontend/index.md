@@ -102,6 +102,10 @@ file that no row links is reported as an `index-orphan`.
 
 来源：holiday-turn-and-monitor-pin（2026-12-25）。补充 req:frontend/index#studio-appearance，独立于窗口层级。
 
+原版的图钉只固定本次展开。切页和刷新保留当前状态，收起或重启后恢复月相。原版不读写全桌面星环的固定偏好，避免切换外观时把一次临时操作带到下一次启动。回归见 `native/internal/launcher/floating_pin_test.go` 和 `native/internal/webstudio/launcher_pin_test.go`。
+
+来源：12-29-lunar-motion-pin（2026-12-29）。补充 req:frontend/index#studio-appearance，沿用全桌面星环的保存规则。
+
 ## 经典与符文星环功能同步 {#studio-mode-parity}
 
 **Trigger** 修改桌面工作区的导航、项目管理、工具栏动作、执行与权限，或增加用户功能。

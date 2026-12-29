@@ -14,10 +14,15 @@ import (
 const moonFrame core.Points = 64
 
 func (h hud) moon(cx *core.Scope, open string) core.Node {
-	b := h.button("toggle", "", h.command(open), core.Box("w-[60px] h-[60px]", lunarDial(cx)))
+	b := h.button("toggle", "", h.command(open), h.moonArt(cx)...)
 	b.Style.Width, b.Style.Height, b.Style.CornerRadius = core.Pt(moonFrame), core.Pt(moonFrame), moonFrame/2
 	b.Style.Hover = nil
 	b.OnFileDrop = h.Drop
+	if h.skin == SkinOriginal {
+		// Reposition without remounting: bindMoon must distinguish the
+		// shrink under a stationary pointer from the next mouse move.
+		b.StyleFunc = func() core.Style { return moonAt(h.floatingOrigin(cx)) }
+	}
 	h.hover.bindMoon(&b)
 	hint := "移入预览或按住拖动"
 	if h.placement.canDrag() {
@@ -44,7 +49,13 @@ func (h hud) moon(cx *core.Scope, open string) core.Node {
 			start(e)
 		}
 	}
-	b.Children = append(b.Children, core.Show{When: func() bool {
+	v := core.Box("w-full h-full items-center justify-center", b)
+	v.TestID = "launcher"
+	return v
+}
+
+func (h hud) moonArt(cx *core.Scope) []core.Node {
+	waiting := core.Show{When: func() bool {
 		s := h.State()
 		if s.Waiting != "" {
 			return true
@@ -61,10 +72,8 @@ func (h hud) moon(cx *core.Scope, open string) core.Node {
 			Class:  "absolute top-[2px] right-[2px] w-[13px] h-[13px] rounded-full",
 			Style:  core.Style{Background: h.danger, BorderWidth: 1, BorderColor: h.ink, PointerEvents: core.PointerEventsNone},
 		}
-	}})
-	v := core.Box("w-full h-full items-center justify-center", b)
-	v.TestID = "launcher"
-	return v
+	}}
+	return []core.Node{core.Box("w-[60px] h-[60px]", lunarDial(cx)), waiting}
 }
 
 // Recheck the wall clock on the hour, independently of session activity.
