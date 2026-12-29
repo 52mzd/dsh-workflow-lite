@@ -12,6 +12,7 @@ import {
   INPUT_KIND_OPTIONS,
   legacyTasksStarterGraph,
   PRESETS,
+  presetCliCommands,
   presetData,
   STARTERS,
   type StepSource,
@@ -94,6 +95,21 @@ describe('内置步骤与词典', () => {
 
   it('中英文词典键完全一致', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  })
+
+  it('仅四个任务预设有直接指令，调研、普通步骤和未识别的步骤均不标记', () => {
+    const direct = PRESETS.map((preset) => [preset.id, presetCliCommands(preset)] as const)
+    expect(direct.filter(([, commands]) => commands.length)).toEqual([
+      ['tasks-create-task', ['specrune task create']],
+      ['tasks-context', ['specrune task add-context']],
+      ['tasks-activate', ['specrune task start']],
+      [
+        'tasks-archive',
+        ['specrune task finish', 'specrune session record', 'specrune task archive'],
+      ],
+    ])
+    expect(presetCliCommands(null)).toEqual([])
+    expect(presetCliCommands(undefined)).toEqual([])
   })
 
   it('只读图用核实过的角色匹配预设，包括汇总外观的归档步骤。标识不进入工作流', () => {
@@ -220,6 +236,14 @@ describe.each([
   const analysis = analyzeGraph(document)
   const prompts = new Map(document.nodes.filter(isStep).map((step) => [step.id, step.data.prompt]))
 
+  it('保存重开示例后按底稿识别指令，需求中提及命令不改变分类', () => {
+    const marked = document.nodes.filter(isStep).filter(({ id, data }) => {
+      const prompt = need(taskRequest(data, id)).withText('specrune task start <task>')
+      return presetCliCommands(stepDetails({ ...data, prompt }, id).preset).length
+    })
+    expect(marked.map(({ id }) => id)).toEqual(['1.0', '1.3', '1.4', '3.4'])
+  })
+
   it('任务流示例只编辑需求，基础预设、相同编号、同名步骤和已改写的正文不受影响', () => {
     for (const { id, data } of document.nodes.filter(isStep)) {
       const empty = need(taskRequest(data, id))
@@ -253,6 +277,7 @@ describe.each([
         viewport: { x: 0, y: 0, zoom: 1 },
       } satisfies WorkflowDocument
       const saved = need(readDocument(writeDocument(doc)).document)
+      expect(writeDocument(saved)).not.toMatch(/specrune (task|session|dispatch) /)
       const step = need(saved.nodes.find(isStep))
       const first = need(taskRequest(step.data, id))
       expect(first.preset).toBe(preset)
@@ -272,6 +297,7 @@ describe.each([
         expect(text.split(original)).toHaveLength(2)
         expect(text.split(request)).toHaveLength(2)
         expect(text).not.toContain('第一版')
+        expect(text).not.toMatch(/specrune (task|session|dispatch) /)
       }
       step.data.prompt = next.withText('')
       expect(step.data.prompt).toBe(original)

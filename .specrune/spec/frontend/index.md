@@ -179,3 +179,7 @@ file that no row links is reported as an `index-orphan`.
 需求区隐藏内置指令时，产物说明仍单独可见，留空或重开不影响说明。说明里的文件可能按需生成，实际已存在的资源另列。只读图依据项目指南确认步骤含义，同一编号在不同项目中可能代表不同操作。验证见 `tests/client/libraryRender.spec.ts` 和 `desktop/workflow-host/taskDefinition.test.mjs`。
 
 来源：12-29-specrune-step-details（2026-12-29）。
+
+步骤库、画布和历史详情共用产物说明所确认的步骤身份。只有能直接完成该步骤的命令才显示 CLI 标记。调研时的派发命令仅辅助记录，放在详情中说明，避免让人误以为它能完成调研。指令示例只供查阅，不拼入需求或执行提示，也不作为历史执行凭据。验证见 `tests/client/cliBadges.spec.tsx` 和 `tests/client/libraryRender.spec.ts`。
+
+来源：12-29-specrune-command-labels（2026-12-29）。

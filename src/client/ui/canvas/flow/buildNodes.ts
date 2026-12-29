@@ -30,10 +30,11 @@ import { executorTip } from '../../../model/executorTip.ts'
 import { tabExt } from '../../../model/fileKind.ts'
 import { isCompactResource, RES_SHOWN } from '../../../model/layout.ts'
 import { samePlain } from '../../../model/samePlain.ts'
-import { taskRequest } from '../../../model/taskRequest.ts'
+import { stepDetails } from '../../../model/taskRequest.ts'
 import { triggerGlance } from '../../../model/triggerGlance.ts'
 import { presentTriggerSource, sourceFace } from '../../../model/triggerText.ts'
 import { RUN_TEXT } from '../../faces/runFace.ts'
+import { cliTip } from '../../kit/CliTitle.tsx'
 import { itemText } from '../../kit/resourceUi.ts'
 import { lookOf } from '../../kit/StepMark.tsx'
 import { resourceTint } from '../../resources/ResourcePresets.tsx'
@@ -61,13 +62,15 @@ const ROLE_TEXT: Record<ResourceRole, LocaleKey> = {
 
 const NO_HANDLES: readonly string[] = []
 
-/** 优先显示描述，没写时才摘录可编辑的内容。 */
-function excerptOf(node: StepNode, t: T): string {
-  if (node.data.description?.trim()) return node.data.description
-  const request = taskRequest(node.data, node.id)
-  const text = request?.text ?? node.data.prompt ?? ''
-  if (request && !text.trim()) return t('step.requestPlaceholder')
-  return text.replace(/\s+/gu, ' ').trim().slice(0, 160)
+/** 摘要和标记共用一次身份判断，只在重建卡片时计算。 */
+function stepText(node: StepNode, t: T, readOnly: boolean) {
+  const { request, preset, text } = stepDetails(node.data, node.id, readOnly)
+  const excerpt = node.data.description?.trim()
+    ? node.data.description
+    : request && !text?.trim()
+      ? t('step.requestPlaceholder')
+      : (text ?? '').replace(/\s+/gu, ' ').trim().slice(0, 160)
+  return { excerpt, cli: cliTip(t, preset) }
 }
 
 export interface CacheEntry {
@@ -88,6 +91,7 @@ const NODE_SKIP: ReadonlySet<string> = new Set(['onFocusFile', 'onView'])
 
 export interface NodesInput {
   doc: WorkflowDocument
+  readOnly?: boolean
   /** 大图裁剪后只为这些 idKey 构造节点；`null` / 缺省 = 全图。 */
   mounted?: ReadonlySet<string> | null
   selection: Selection
@@ -123,6 +127,7 @@ export interface NodesInput {
 
 export function buildNodes({
   doc,
+  readOnly = false,
   mounted,
   selection,
   tones,
@@ -347,7 +352,7 @@ export function buildNodes({
       const memoryText = memoryOn ? texts.memOff : texts.memOn
       const pause = node.data.pauseAfter === true ? texts.pauseText : null
       const executor = executorTip(t, agents, node.data, executorIdle)
-      signature = `${selected}|${tone}|${note}|${texts.addText}|${texts.fileText}|${role}|${dim}|${used.join(',')}|${memoryOn}|${memoryText}|${memoryToggle}|${pause}|${executor}|${executorIdle}|${stepRun === null ? '' : `${stepRun.status}/${stepRun.round}/${stepRun.edited}/${stepRun.label}/${stepRun.mark}`}`
+      signature = `${selected}|${readOnly}|${tone}|${note}|${texts.addText}|${texts.fileText}|${role}|${dim}|${used.join(',')}|${memoryOn}|${memoryText}|${memoryToggle}|${pause}|${executor}|${executorIdle}|${stepRun === null ? '' : `${stepRun.status}/${stepRun.round}/${stepRun.edited}/${stepRun.label}/${stepRun.mark}`}`
       build = () => ({
         id: node.id,
         type: 'wfNode',
@@ -358,7 +363,7 @@ export function buildNodes({
           title:
             node.data.label === undefined || node.data.label === '' ? node.id : node.data.label,
           look: lookOf(node.id, node.data),
-          excerpt: excerptOf(node, t),
+          ...stepText(node, t, readOnly),
           tone,
           note,
           noPromptText: texts.noPromptText,

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { HostAccess } from '../../src/client/app/host.ts'
 import type { Run } from '../../src/client/app/useRuns.ts'
 import type { Workflow } from '../../src/client/app/useWorkflow.ts'
-import { en, type T, zh } from '../../src/client/i18n.ts'
+import { en, type LocaleKey, type T, zh } from '../../src/client/i18n.ts'
 import { PRESETS, presetData } from '../../src/client/model/library.ts'
 import { taskRequest } from '../../src/client/model/taskRequest.ts'
 import { QuickAdd } from '../../src/client/ui/canvas/QuickAdd.tsx'
@@ -177,6 +177,36 @@ function artifactsOf(view: string) {
   return need(view.split('data-testid="wl-step-artifacts"')[1]).split('</section>')[0]
 }
 
+function commandsOf(view: string) {
+  return view
+    .split('data-testid="wl-step-commands"')[1]
+    ?.split('</section>')[0]
+    .replaceAll('&quot;', '"')
+}
+
+const commandExamples = new Map<string, [string, LocaleKey][]>([
+  [
+    'create-task',
+    [
+      [
+        'specrune task create "<title>" --slug <slug> --description "<description>"',
+        'step.cliCreate',
+      ],
+    ],
+  ],
+  ['research', [['specrune dispatch <slug> [--codex]', 'step.cliDispatch']]],
+  ['context', [['specrune task add-context <task> <implement|check> <file>', 'step.cliContext']]],
+  ['activate', [['specrune task start <task>', 'step.cliStart']]],
+  [
+    'archive',
+    [
+      ['specrune task finish', 'step.cliFinish'],
+      ['specrune session record --title "<title>"', 'step.cliRecord'],
+      ['specrune task archive <task>', 'step.cliArchive'],
+    ],
+  ],
+])
+
 describe.each([
   ['中文', zh, 'specrune任务流步骤'],
   ['英文', en, 'SpecRune workflow steps'],
@@ -254,8 +284,10 @@ describe.each([
     const request = '核对🧪'
     const data = { ...original, prompt: need(taskRequest(original)).withText(request) }
     const step: StepNode = { id: 'copy', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
-    const artifacts = artifactsOf(panel(t, preset.id))
+    const builtin = panel(t, preset.id)
+    const artifacts = artifactsOf(builtin)
     for (const view of [panel(t, step.id, data), ...stepViews(t, step)]) {
+      expect(commandsOf(view)).toEqual(commandsOf(builtin))
       expect(artifactsOf(view)).toEqual(artifacts)
       expect(artifactsOf(view)).not.toContain(request)
       expect(view).toContain(`>${t('step.request')}<`)
@@ -263,6 +295,21 @@ describe.each([
       expect(view).toContain(request)
       expect(view).not.toContain(source[preset.promptKey])
       expect(view).not.toContain(source['step.requestHeading'])
+    }
+  })
+
+  it('只读图按角色展示指令，同号的自定义步骤和正文中的指令保持原样', () => {
+    const data = { label: '1.2 配置上下文', prompt: 'specrune task start <task>' }
+    const step: StepNode = { id: '1.2', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
+    const verified = { ...data, taskPreset: 'context' }
+    for (const view of stepViews(t, { ...step, data: verified }, true)) {
+      expect(commandsOf(view)).toContain('specrune task add-context')
+      expect(view).not.toContain('specrune dispatch')
+      expect(view).not.toContain(data.prompt)
+    }
+    for (const view of [...stepViews(t, step), ...stepViews(t, step, true)]) {
+      expect(commandsOf(view)).toBeUndefined()
+      expect(view).toContain(data.prompt)
     }
   })
 
@@ -342,6 +389,18 @@ describe.each([
       expect(view).not.toContain('wl-step-prompt')
       expect(view).not.toContain('wl-output-item')
       const artifacts = artifactsOf(view)
+      const commands = commandsOf(view)
+      const examples = commandExamples.get(slug)
+      if (examples) {
+        expect(view.indexOf('wl-step-commands')).toBeLessThan(view.indexOf('wl-step-artifacts'))
+        expect(commands).toContain(t(slug === 'research' ? 'step.cliHelper' : 'step.cliCommands'))
+        expect(commands?.match(/<code>/g)).toHaveLength(examples.length)
+        for (const [usage, purpose] of examples) {
+          expect(commands).toContain(`<code>${usage}</code>`)
+          expect(commands).toContain(t(purpose))
+        }
+        expect(commands).not.toMatch(/<button|<input|<textarea/)
+      } else expect(commands).toBeUndefined()
       const preset = need(PRESETS.find((preset) => preset.id === id))
       const data = presetData(preset, t)
       expect(view).toContain(data.description)
@@ -352,6 +411,7 @@ describe.each([
       expect(mine).not.toContain(t(preset.promptKey))
       const step: StepNode = { id: 'copy', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
       for (const detail of [mine, ...stepViews(t, step)]) {
+        expect(commandsOf(detail)).toEqual(commands)
         expect(artifactsOf(detail)).toEqual(artifacts)
         expect(detail).not.toContain(t(preset.promptKey))
         expect(detail).not.toContain(t('out.unsetHint'))

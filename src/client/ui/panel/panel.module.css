@@ -126,6 +126,30 @@
   font-size: var(--wl-fs-meta);
 }
 
+.command {
+  margin: 0;
+  color: var(--wl-text-2);
+  font-size: var(--wl-fs-meta);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.command code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--wl-r-control);
+  background: var(--wl-fill);
+  color: var(--wl-accent-text);
+  font-family: var(--wl-mono);
+  font-size: inherit;
+  white-space: normal;
+}
+
+.command dd {
+  margin: 6px 0 0;
+}
+
 .label {
   display: flex;
   gap: 8px;
@@ -431,4 +455,10 @@
 :global([data-look="swiss"]) .required {
   border-width: 0 0 1px;
   border-color: var(--wl-line-strong);
+}
+
+:global([data-look="swiss"]) .command code {
+  padding-inline: 0;
+  border-block: 1px solid var(--wl-line-strong);
+  background: transparent;
 }

@@ -1,0 +1,28 @@
+.row {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+}
+
+/* 标记紧跟短标题。空间不足时只收窄名字，保留两侧图标和操作。 */
+.row > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.badge {
+  flex: none;
+  padding: 0 3px;
+  border: 1px solid color-mix(in srgb, var(--wl-accent) 35%, transparent);
+  border-radius: calc(5px * var(--wl-round, 1));
+  background: light-dark(
+    color-mix(in srgb, var(--wl-accent) 8%, var(--wl-panel)),
+    color-mix(in srgb, var(--wl-accent) 18%, var(--wl-panel))
+  );
+  color: var(--wl-accent-text);
+  font: 700 var(--wl-fs-micro) / 14px var(--wl-mono);
+  letter-spacing: normal;
+  white-space: nowrap;
+}

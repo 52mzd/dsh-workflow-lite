@@ -643,6 +643,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
               <Canvas
                 t={t}
                 doc={held.doc}
+                readOnly={held.readOnly}
                 workflows={props.workflows}
                 agents={catalog}
                 analysis={held.analysis}

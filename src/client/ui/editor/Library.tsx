@@ -27,6 +27,7 @@ import {
   type StepSource,
   TASK_PRESETS,
 } from '../../model/library.ts'
+import { CliTitle, cliTip } from '../kit/CliTitle.tsx'
 import { cx } from '../kit/cx.ts'
 import { Icon } from '../kit/Icon.tsx'
 import { StepMark } from '../kit/StepMark.tsx'
@@ -87,6 +88,7 @@ function Item(props: {
   /** 左边的图标块。 */
   mark: React.ReactNode
   title: string
+  cli?: string | null
   desc: string
   active: boolean
   /** 坏了的模板拖不进图，但还能点开来看、来改。 */
@@ -107,7 +109,9 @@ function Item(props: {
     >
       {props.mark}
       <span className={css.itemText}>
-        <FadeText className={css.itemTitle} text={props.title} on={props.active} />
+        <CliTitle tip={props.cli}>
+          <FadeText className={css.itemTitle} text={props.title} on={props.active} />
+        </CliTitle>
         <span className={css.itemDesc}>{props.desc}</span>
       </span>
       <span className={css.grip} aria-hidden="true">
@@ -211,6 +215,7 @@ export function Library(props: {
         source={source}
         mark={<StepMark look={summary} />}
         title={summary.label}
+        cli={cliTip(t, preset)}
         desc={summary.description}
         active={focus?.kind === 'preset' && focus.id === preset.id}
         testId={`wl-lib-preset-${preset.id}`}

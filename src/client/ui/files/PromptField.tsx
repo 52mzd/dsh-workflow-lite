@@ -1,6 +1,6 @@
 /** 步骤、个人模板和实例共用同一份预览、复制与编辑内容。 */
 import type { T } from '../../i18n.ts'
-import { presetPathNote, type StepPreset } from '../../model/library.ts'
+import { presetCliDetails, presetPathNote, type StepPreset } from '../../model/library.ts'
 import type { stepDetails } from '../../model/taskRequest.ts'
 import { cx } from '../kit/cx.ts'
 import ins from '../panel/panel.module.css'
@@ -18,14 +18,30 @@ export function TaskArtifacts({
   readOnly?: boolean
 }): React.JSX.Element | null {
   if (!preset.task) return null
+  const cli = presetCliDetails(preset, t)
   const pathNote = presetPathNote(preset, t)
   return (
-    <section className={cx(ins.field, ins.artifacts)} data-testid="wl-step-artifacts">
-      <div className={ins.label}>{t('step.taskArtifacts')}</div>
-      <Markdown t={t} text={t(preset.task.artifactsKey)} className={ins.artifactText} />
-      {pathNote && <p className={ins.help}>{pathNote}</p>}
-      {readOnly && <p className={ins.help}>{t('step.taskGuide')}</p>}
-    </section>
+    <>
+      {cli && (
+        <section className={ins.field} data-testid="wl-step-commands" aria-label={cli.title}>
+          <div className={ins.label}>{cli.title}</div>
+          {cli.entries.map(({ usage, purpose }) => (
+            <dl key={usage} className={ins.command}>
+              <dt>
+                <code>{usage}</code>
+              </dt>
+              <dd>{purpose}</dd>
+            </dl>
+          ))}
+        </section>
+      )}
+      <section className={cx(ins.field, ins.artifacts)} data-testid="wl-step-artifacts">
+        <div className={ins.label}>{t('step.taskArtifacts')}</div>
+        <Markdown t={t} text={t(preset.task.artifactsKey)} className={ins.artifactText} />
+        {pathNote && <p className={ins.help}>{pathNote}</p>}
+        {readOnly && <p className={ins.help}>{t('step.taskGuide')}</p>}
+      </section>
+    </>
   )
 }
 

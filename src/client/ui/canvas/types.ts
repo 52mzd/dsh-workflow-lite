@@ -44,6 +44,7 @@ export interface StepRun {
 
 export interface StepData extends Record<string, unknown> {
   title: string
+  cli: string | null
   /** 挂着读写线的连接点（这些点才显示出来）。 */
   used: readonly string[]
   look: Appearance

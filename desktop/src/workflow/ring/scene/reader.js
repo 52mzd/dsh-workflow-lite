@@ -1,17 +1,27 @@
 import { zh } from '../../../../../src/client/i18n/library'
-import { presetPathNote, TASK_PRESETS } from '../../../../../src/client/model/library'
+import {
+  presetCliDetails,
+  presetPathNote,
+  TASK_PRESETS,
+} from '../../../../../src/client/model/library'
 import { currentStep } from '../selection'
 
 // The ring has its own plain-text detail pane. Use the same verified
-// guide role and the same file notes as the original canvas.
+// guide role, command references and file notes as the original canvas.
 export function stepGuidance(data, inferred = false) {
   const preset = TASK_PRESETS.find(({ task }) => task?.appearance === data?.taskPreset)
   const description = data?.description || data?.desc
   if (!preset) return { description, section: ['步骤提示词', data?.prompt] }
-  const paths = presetPathNote(preset, (key) => zh[key])
+  const t = (key) => zh[key]
+  const cli = presetCliDetails(preset, t)
+  const paths = presetPathNote(preset, t)
   const notes = [zh[preset.task.artifactsKey], paths, zh['step.taskGuide']]
   return {
     description: inferred ? zh[preset.descKey] : description,
+    commands: cli && [
+      cli.title,
+      cli.entries.map(({ usage, purpose }) => `${usage}\n${purpose}`).join('\n\n'),
+    ],
     section: [zh['step.taskArtifacts'], notes.filter(Boolean).join('\n').replaceAll('`', '')],
   }
 }
@@ -272,6 +282,7 @@ export function createTaskReader(state) {
           ),
         )
     }
+    if (guidance.commands) section(...guidance.commands)
     section(...guidance.section)
     const vs = t.visits.filter((v) => v.id === state.activeStep)
     if (vs.length) blocks.push(el('h3', '执行记录'))

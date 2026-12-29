@@ -119,6 +119,65 @@ export const TASK_PRESETS: readonly StepPreset[] = TASK_STEPS.map(([number, appe
 /** 添加、拖放、复制和就地添加都用同一个预设标识。 */
 export const PRESETS: readonly StepPreset[] = [...BASIC_PRESETS, ...TASK_PRESETS]
 
+// 只用于已识别预设的展示。命令名供库和画布复用，参数占位与用途仅在详情中展开。
+function cliGroup(
+  kind: 'direct' | 'helper',
+  ...entries: [command: string, args: string, purpose: LocaleKey][]
+) {
+  return { entries, commands: kind === 'direct' ? entries.map(([command]) => command) : [] }
+}
+
+const TASK_CLI = new Map([
+  [
+    'tasks-create-task',
+    cliGroup('direct', [
+      'specrune task create',
+      '"<title>" --slug <slug> --description "<description>"',
+      'step.cliCreate',
+    ]),
+  ],
+  [
+    'tasks-research',
+    cliGroup('helper', ['specrune dispatch', '<slug> [--codex]', 'step.cliDispatch']),
+  ],
+  [
+    'tasks-context',
+    cliGroup('direct', [
+      'specrune task add-context',
+      '<task> <implement|check> <file>',
+      'step.cliContext',
+    ]),
+  ],
+  ['tasks-activate', cliGroup('direct', ['specrune task start', '<task>', 'step.cliStart'])],
+  [
+    'tasks-archive',
+    cliGroup(
+      'direct',
+      ['specrune task finish', '', 'step.cliFinish'],
+      ['specrune session record', '--title "<title>"', 'step.cliRecord'],
+      ['specrune task archive', '<task>', 'step.cliArchive'],
+    ),
+  ],
+])
+const NO_COMMANDS: readonly string[] = []
+
+/** 只标记直接完成该步的命令。调研的派发底单不代表执行了调研。 */
+export function presetCliCommands(preset: StepPreset | null | undefined): readonly string[] {
+  return (preset?.task && TASK_CLI.get(preset.id)?.commands) ?? NO_COMMANDS
+}
+
+export function presetCliDetails(preset: StepPreset, t: T) {
+  const group = preset.task && TASK_CLI.get(preset.id)
+  if (!group) return null
+  return {
+    title: t(group.commands.length ? 'step.cliCommands' : 'step.cliHelper'),
+    entries: group.entries.map(([command, args, purpose]) => ({
+      usage: args ? `${command} ${args}` : command,
+      purpose: t(purpose),
+    })),
+  }
+}
+
 /** 默认示例只摆这条主线（新增的预设不进示例，免得示例跟着步骤库变）。 */
 const STARTER_STEPS: readonly string[] = ['scan', 'implement', 'review', 'fix', 'report']
 

@@ -966,8 +966,24 @@ async function run(session) {
   )
   await session.evaluate(clickTestId('wl-lib-section-tasks'))
   await waitFor(session, exists('wl-lib-preset-tasks-create-task'))
+  const cliSteps = await session.evaluate(`
+    [...document.querySelectorAll('[data-testid^="wl-lib-preset-tasks-"]')]
+      .filter(el => el.querySelector('[data-testid="wl-step-cli"]')?.textContent === 'CLI')
+      .map(el => el.dataset.testid.slice('wl-lib-preset-tasks-'.length))
+  `)
+  check(
+    cliSteps.join() === 'create-task,context,activate,archive',
+    `步骤库只标注四个有直接指令的步骤，实际为 ${cliSteps.join()}`,
+  )
+  await session.evaluate(clickTestId('wl-lib-preset-tasks-research'))
+  await waitFor(
+    session,
+    `document.querySelector('[data-testid="wl-step-commands"] code')?.textContent.startsWith('specrune dispatch ')`,
+  )
   await session.evaluate(clickTestId('wl-lib-preset-tasks-create-task'))
-  await waitFor(session, exists('wl-step-artifacts'))
+  const createCommand = `document.querySelector('[data-testid="wl-step-commands"] code')?.textContent`
+  await waitFor(session, `${createCommand}?.startsWith('specrune task create ')`)
+  const usage = await session.evaluate(createCommand)
   const creation = await session.evaluate(
     `document.querySelector('[data-testid="wl-step-artifacts"]').textContent`,
   )
@@ -983,8 +999,14 @@ async function run(session) {
   const creationPrompt = (doc) =>
     doc.nodes.find((node) => node.id === 'tasks-create-task')?.data.prompt
   const original = creationPrompt(await onDisk(NAME, creationPrompt, '创建任务的执行指令'))
+  check(!original.includes(usage), '指令说明不应写入步骤的执行内容')
   const checkCreationArtifacts = async () => {
     await waitFor(session, exists('wl-ins-prompt-card-edit'))
+    await waitFor(
+      session,
+      `document.querySelector('.react-flow__node[data-id="tasks-create-task"] [data-testid="wl-step-cli"]')?.textContent === 'CLI'`,
+    )
+    check((await session.evaluate(createCommand)) === usage, '画布和步骤库应显示相同的指令')
     check(
       (await session.evaluate(
         `document.querySelector('[data-testid="wl-step-artifacts"]')?.textContent`,
@@ -1039,6 +1061,7 @@ async function run(session) {
   // 10b) 点内置步骤：右侧只读展示提示词，没有任何输入框，也没有"连接"。
   await session.evaluate(clickTestId('wl-lib-preset-review'))
   await waitFor(session, exists('wl-step-panel'))
+  check(!(await session.evaluate(exists('wl-step-commands'))), '基础步骤不应沿用 SpecRune 指令')
   check(!(await session.evaluate(exists('wl-step-artifacts'))), '基础步骤不应沿用任务产物说明')
   check(
     await session.evaluate(

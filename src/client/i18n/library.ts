@@ -136,12 +136,22 @@ export const zh = {
   'lib.resourceDesc': '文件、文件夹、网址、Skill 或一段自定义提示词，连到步骤上',
 
   // ── 步骤库条目的详情 ────────────────────────────────────────
+  'step.cliLabel': 'SpecRune CLI 指令',
+  'step.cliCommands': 'SpecRune 指令',
+  'step.cliHelper': 'SpecRune 辅助指令',
+  'step.cliCreate': '按标题、标识和交付说明创建任务。',
+  'step.cliDispatch': '仅记录调研派发信息。Codex 使用 --codex 核对会话与任务的绑定。',
+  'step.cliContext': '将规范或调研报告加入实现或检查清单。',
+  'step.cliStart': '确认计划后，激活指定任务并绑定当前会话。',
+  'step.cliFinish': '将当前任务标为已完成，保留会话绑定。',
+  'step.cliRecord': '保存本次会话的工作记录。',
+  'step.cliArchive': '归档指定任务，清理相关会话绑定。',
   'step.taskArtifacts': 'SpecRune 任务产物',
   'step.taskGuide': '项目流程见 .specrune/workflow.md',
   'step.taskPaths':
     '路径默认相对 .specrune/tasks/<MM-DD-slug>/，以 .specrune/ 开头的路径相对项目根目录。',
   'step.onlineDocs': '在线任务的需求、设计和计划见关联 issue。',
-  'step.taskNote': '添加或复制时会保留以上说明，不会自动添加写入文件的资源卡。',
+  'step.taskNote': '添加或复制时会保留产物说明，不会自动添加写入文件的资源卡。',
   'step.request': '需求',
   'step.requestPlaceholder': '这一步需要做什么？（可选）',
   'step.requestHint': '需求可留空，执行时会保留这一步的内置规则。',
@@ -401,13 +411,24 @@ export const en: Record<keyof typeof zh, string> = {
   'lib.resourceDesc': 'Files, folders, URLs, skills or custom text, linked to steps',
 
   // ── 步骤库条目的详情 ────────────────────────────────────────
+  'step.cliLabel': 'SpecRune CLI commands',
+  'step.cliCommands': 'SpecRune commands',
+  'step.cliHelper': 'SpecRune helper command',
+  'step.cliCreate': 'Creates a task with a title, slug and description of the deliverables.',
+  'step.cliDispatch':
+    'Only records the research assignment. In Codex, --codex checks that the session is bound to the task.',
+  'step.cliContext': 'Adds a spec or research report to the implementation or review manifest.',
+  'step.cliStart': 'After plan approval, activates the task and binds it to the current session.',
+  'step.cliFinish': 'Marks the current task as complete and keeps the session binding.',
+  'step.cliRecord': 'Saves a record of the work done in this session.',
+  'step.cliArchive': 'Archives the specified task and clears its session bindings.',
   'step.taskArtifacts': 'SpecRune task artifacts',
   'step.taskGuide': 'See .specrune/workflow.md for the project workflow.',
   'step.taskPaths':
     'Paths are relative to .specrune/tasks/<MM-DD-slug>/ unless they start with .specrune/ at the project root.',
   'step.onlineDocs': 'Online tasks keep requirements, design and plan in the linked issue.',
   'step.taskNote':
-    'Adding or copying this step keeps the guidance above without adding file output cards.',
+    'Adding or copying this step keeps the artifact notes without adding file output cards.',
   'step.request': 'Request',
   'step.requestPlaceholder': 'What should this step do? (optional)',
   'step.requestHint': 'The request is optional. This step’s built-in instructions always apply.',

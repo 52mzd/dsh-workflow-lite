@@ -113,6 +113,8 @@ export interface AddRequest {
 export interface CanvasProps {
   t: T
   doc: WorkflowDocument
+  /** 跟随和历史图的步骤身份由宿主确认，与布局是否固定无关。 */
+  readOnly?: boolean
   analysis: GraphAnalysis
   /** 换了一份基线（打开 / 重新加载）就变：据此重新定视口。 */
   loadKey: string
@@ -458,6 +460,7 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
     () =>
       buildNodes({
         doc,
+        readOnly: props.readOnly,
         mounted: mountedNodes,
         selection,
         tones,
@@ -486,6 +489,7 @@ export const Canvas = memo(function Canvas(props: CanvasProps): React.JSX.Elemen
     [
       doc.nodes,
       doc.settings?.mode,
+      props.readOnly,
       mountedNodes,
       selection,
       tones,

@@ -803,6 +803,7 @@ const ShowCanvasInner = memo(function ShowCanvasInner(props: ShowCanvasProps): R
               <ShowScene
                 t={t}
                 doc={doc}
+                readOnly={props.readOnly}
                 layout={layout}
                 desc={pick.desc}
                 run={run}

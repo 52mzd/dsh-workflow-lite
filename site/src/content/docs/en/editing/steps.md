@@ -13,7 +13,7 @@ A workflow is made of **steps** and **connections**. A step says what to do; con
 - Right-click an empty spot on the canvas and choose the step to add.
 - Select a step and click **Add next step**.
 
-![Expand SpecRune workflow steps to choose a numbered step from task creation through archiving.](../../../../assets/shots/en/library.webp)
+![The CLI badge beside Create task, Configure context, Activate task and Record and archive identifies steps with a direct SpecRune command.](../../../../assets/shots/en/library.webp)
 
 - **Basics** includes blank steps, resources, user input, memory and triggers, along with the general-purpose Recon, Implement, Review, Fix and Summarise steps.
 - The **SpecRune workflow steps** group follows the default SpecRune workflow. After adding or copying a step, describe what it should do in **Request**, or leave it blank. The step keeps its built-in instructions when it runs.
@@ -29,6 +29,7 @@ Select a step and edit it in the right panel.
 |---|---|
 | Name | Shown on the canvas and in the plan. |
 | Prompt | Tells the executor what to do and what to produce; handed over word for word. |
+| SpecRune commands | Select a step marked CLI to see the commands and what they do. The badge does not indicate that a command ran. The helper command for Research only records the dispatch, so it appears in the details alone. |
 | SpecRune task artifacts | The library, canvas, saved templates and runs show which files a step uses, where they live and when they are created. For example, review and fix share `review.md`. These notes do not add resource cards that write files. |
 | Description | A one-line summary, for people only. |
 | Icon and color | Click **Change icon and color** to choose. |

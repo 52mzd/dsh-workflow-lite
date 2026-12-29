@@ -86,6 +86,7 @@ function dockMcp(
 export interface ShowSceneProps {
   t: T
   doc: WorkflowDocument
+  readOnly?: boolean
   layout: ShowLayout
   desc: boolean
   run: RunDecor | undefined
@@ -554,6 +555,7 @@ const Scene = memo(function Scene(
             t={t}
             step={step}
             node={node}
+            readOnly={props.readOnly}
             state={run?.nodes[step.id]}
             desc={props.desc}
             lit={lit.has(step.id)}

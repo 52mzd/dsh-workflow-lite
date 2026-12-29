@@ -745,6 +745,7 @@ function Shell(props: {
                           <Canvas
                             t={t}
                             doc={shown.doc}
+                            readOnly={shown.readOnly}
                             {...(shown.progress && { run: shown.progress })}
                             workflows={wf.catalog?.workflows}
                             agents={catalog}

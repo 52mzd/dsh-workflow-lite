@@ -441,6 +441,18 @@ path.line[data-lit="true"] {
   padding-right: 22px;
 }
 
+/* 标记和状态都在标题旁时，沿用定义图的两行高度，长名称只截断文字。 */
+.stepHead .cliTitle {
+  display: -webkit-box;
+  font-size: var(--wl-fs-meta);
+  line-height: 15px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 /* 实例比模板多一枚状态按钮，给带步骤编号的短标题留出完整一行。 */
 .step[data-run] {
   padding-inline: 5px 6px;
