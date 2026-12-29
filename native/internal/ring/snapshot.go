@@ -48,7 +48,7 @@ type cached struct {
 
 func hash(v any) [32]byte { b, _ := json.Marshal(v); return sha256.Sum256(b) }
 
-func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, dir *os.Root, entries []follow.Entry) (snapshot, error) {
+func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, dir *os.Root, entries []follow.Entry) (snapshot, func() bool, error) {
 	id, e, root := s.ID, s.entry, s.project.Path
 	z := db.cache[id]
 	if z == nil {
@@ -69,52 +69,38 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 	var only []string
 	if s.temporary {
 		if len(s.sessions) == 0 {
-			return snapshot{}, missing
+			return snapshot{}, nil, missing
 		}
 		only = s.sessions
 	}
 	versions := make(map[string]evidence.LogVersion)
 	found, rows, err := s.project.feed.ReadSnapshot(ctx, root, e.Generation, only, versions)
 	if err != nil || len(found) != 1 || found[0].Generation != e.Generation {
-		return snapshot{}, missing
+		return snapshot{}, nil, missing
 	}
 	if found[0] != e {
-		return snapshot{}, changedSnapshot
+		return snapshot{}, nil, changedSnapshot
 	}
 	s.Live = s.Live && !e.Archived && e.Status != "completed"
 	s.Title = strings.ReplaceAll(e.Title, root, ".")
 	s.Status = e.Status
 	s.Archived = e.Archived
 	s.Updated = max(s.Updated, e.Updated)
-	owners := map[string]int64{}
-
-	for _, row := range rows {
-		if key, ok := strings.CutPrefix(row.ID, "external:"); ok {
-			owners[key] = 0
-		}
-	}
+	owners := sessionOwners(rows)
+	var current func() bool
 	if !s.temporary {
-		for key, until := range s.project.sessionRecords(ctx, base, entries)[e.ID] {
-			if ctx.Err() != nil {
-				return snapshot{}, missing
-			}
-			if _, exists := owners[key]; exists {
-				continue
-			}
-			if row, ok := follow.RecordedSession(ctx, db.logs, root, e, key, until, versions); ok {
-				owners[key] = until
-				rows = append(rows, row)
-			}
-		}
+		var extra []upstream.Session
+		extra, current = s.project.recordedRows(ctx, base, entries, e, db.logs, owners, versions)
+		rows = append(rows, extra...)
 		// A canceled final scan is indistinguishable from an absent record.
 		// Never project or cache that incomplete set of sessions.
 		if ctx.Err() != nil {
-			return snapshot{}, missing
+			return snapshot{}, nil, missing
 		}
 		if scope.Managed != nil {
 			rows, err = scope.Managed(root, e, rows)
 			if err != nil {
-				return snapshot{}, unavailable
+				return snapshot{}, nil, unavailable
 			}
 		}
 	}
@@ -131,7 +117,7 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 	if fp != z.fp || time.Since(z.refreshed) > 30*time.Second {
 		g, err := db.projectGraph(ctx, root, e, rows, s.Live)
 		if err != nil {
-			return snapshot{}, err
+			return snapshot{}, nil, err
 		}
 
 		z.graph = g
@@ -202,11 +188,11 @@ func (db *Service) snapshot(ctx context.Context, scope Scope, s source, base, di
 	}
 	h := hash([]any{a.Title, a.Steps, a.Edges, a.Visits, a.Current, a.Live, a.Status, a.Archived, e.Ref, stamps, z.canvasHash})
 	a.Revision = opaque(string(h[:]))
-	return a, nil
+	return a, current, nil
 }
 
 func artifactStamps(base, task *os.Root) []any {
-	var out []any
+	out := []any{evidence.HasResearch(task)}
 	for _, name := range []string{"workflow.md", "task.json", "prd.md", "review.md", "implement.md", "design.md", "record.md", "check.jsonl", "implement.jsonl"} {
 		dir := task
 		if name == "workflow.md" {

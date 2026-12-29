@@ -4,7 +4,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -366,6 +366,73 @@ describe('graph/list：派生图的 running（暂停 / 继续按钮的启用条�
 })
 
 describe('graph/load', () => {
+  it.each([
+    { recorded: '7.1', taken: [] },
+    { recorded: '2.1', taken: ['task-prd->2.1'] },
+  ])('恢复归档时仅有 $recorded 真实记录，旧图与文档只补展示', async ({ recorded, taken }) => {
+    const dir = await realpath(taskDir)
+    const task = followTask()
+    task.fact = { ...task.fact, taskDir: dir, status: 'completed', phase: 'finish' }
+    task.steps = [
+      { id: '1.0', title: '项目自定义动作' },
+      { id: '1.1', title: 'Requirement exploration' },
+      { id: '1.2', title: 'Research' },
+      { id: '1.3', title: 'Configure context' },
+      { id: '1.5', title: 'Completion criteria' },
+      { id: '2.1', title: 'Implement' },
+      { id: '2.2', title: 'Review' },
+      { id: '7.1', title: '' },
+    ]
+    index = { tasks: [task], byName: new Map([[task.name, task]]) }
+    await mkdir(join(dir, 'research'))
+    await writeFile(join(dir, 'research', 'notes.md'), '# Notes')
+    await writeFile(join(dir, 'prd.md'), 'a'.repeat(850))
+    await writeFile(join(dir, 'check.jsonl'), '{}')
+    await writeFile(join(dir, 'review.md'), 'review')
+    const document = deriveDocument({
+      task: task.fact,
+      steps: task.steps.filter(
+        (step) => step.id === '1.0' || (['7.1', '2.1'].includes(step.id) && step.id !== recorded),
+      ),
+    })
+    await saveProjection(dataDir, {
+      task: task.fact,
+      document,
+      steps: [
+        { id: recorded, title: '旧标题', at: 1000 },
+        { id: '1.5', title: 'Completion criteria', inferred: true },
+      ],
+      savedAt: new Date(2000).toISOString(),
+      cursor: { seq: 2, time: 1000 },
+    })
+    const preview = createSpecruneSource(derivedDeps())
+    const [entry] = await preview.list()
+    expect(entry?.nodeCount).toBe(8)
+    const graph = await preview.graphOf(task.name)
+    // 重启后直接打开实例列表，详情不能依赖之前打开过同名的图。
+    const source = createSpecruneSource({ ...derivedDeps(), restoreAsHistory: true })
+    const [summary] = (await source.instances?.(undefined, true)) ?? []
+    const run = source.instance?.(summary.id)
+    if (!run?.state) throw new Error('缺少历史实例')
+    expect(run.document).toEqual(graph?.document)
+    const nodes = run.document.nodes.filter(isStep)
+    expect(nodes.map((node) => node.id)).toEqual(task.steps.map((step) => step.id))
+    expect(nodes[2]?.data).toMatchObject({ taskPreset: 'research' })
+    expect(nodes[0]?.data).toMatchObject({ label: '1.0 项目自定义动作' })
+    expect(nodes[0]?.data).not.toHaveProperty('taskPreset')
+    expect(nodes[7]?.data.label).toBe('7.1')
+    expect(summary?.done).toBe(1)
+    expect(run.state.nodes[recorded]?.status).toBe('done')
+    for (const { id } of nodes.filter((node) => node.id !== recorded)) {
+      expect(run.state.nodes[id]).toEqual({ status: 'pending' })
+    }
+    expect(new Set(run.state.log.map((entry) => entry.node))).toEqual(new Set([recorded]))
+    expect([...takenEdges(run.document, run.state)]).toEqual(taken)
+    expect(JSON.stringify(derived.documentOf(task.name))).not.toContain('taskPreset')
+    const after = await readProjection(dataDir, task.fact)
+    expect(after?.document).toEqual(document)
+  })
+
   it('派生图现场生成：只画有证据的步骤、资源、产出根目录', async () => {
     const result = await dispatchGraph(makeDeps(), 'graph/load', { name: '演示任务' })
     expect(result.ok).toBe(true)
@@ -1160,7 +1227,49 @@ describe('graph/load', () => {
     }
   })
 
-  it('旧投影恢复：已完成任务按 phase 把投影的 steps 全标 done（不再是「未开始」）', async () => {
+  it.each([
+    { proof: '仅有标题', timed: [] },
+    { proof: '只有评审有回执', timed: ['2.2'] },
+  ])('恢复 signals 6 的归档旧图，$proof，保存时间不能作为执行依据', async ({ timed }) => {
+    const task = followTask()
+    task.fact = { ...task.fact, status: 'completed', phase: 'finish' }
+    task.steps = [
+      { id: '1.1', title: 'Requirement exploration' },
+      { id: '1.3', title: 'Configure context' },
+      { id: '2.2', title: 'Review' },
+      { id: '3.4', title: 'Finish' },
+    ]
+    index = { tasks: [task], byName: new Map([[task.name, task]]) }
+    const steps = task.steps.map((s) => (timed.includes(s.id) ? { ...s, at: 1000 } : s))
+    await mkdir(join(dataDir, 'projections'), { recursive: true })
+    await writeFile(
+      join(dataDir, 'projections', '12-01-demo.json'),
+      JSON.stringify({
+        task: task.fact,
+        version: 6,
+        signals: 6,
+        cursor: { seq: 4, time: 3500 },
+        steps,
+        document: deriveDocument({ task: task.fact, steps }),
+        savedAt: new Date(3500).toISOString(),
+      }),
+    )
+    const source = createSpecruneSource({ ...derivedDeps(), restoreAsHistory: true })
+    const [summary] = (await source.instances?.(undefined, true)) ?? []
+    const view = source.instance?.(summary.id)
+    if (!view?.state) throw new Error('旧图应可回看')
+    expect(view.document.nodes.filter(isStep).map((s) => s.id)).toEqual(task.steps.map((s) => s.id))
+    expect(summary.done).toBe(timed.length)
+    expect(view.state.log.map((entry) => entry.node)).toEqual(timed.flatMap((id) => [id, id]))
+    for (const { id } of task.steps) {
+      if (timed.includes(id))
+        expect(view.state.nodes[id]?.finishedAt).toBe(new Date(1000).toISOString())
+      else expect(view.state.nodes[id]).toEqual({ status: 'pending' })
+    }
+    expect([...takenEdges(view.document, view.state)]).toEqual([])
+  })
+
+  it('旧投影恢复：无版本或执行来源时，完成阶段仅恢复图结构', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'wl-restore-finish-'))
     try {
       const base = followTask()
@@ -1169,7 +1278,7 @@ describe('graph/load', () => {
         fact: { ...base.fact, status: 'completed', phase: 'finish' },
       }
       index = { tasks: [task], byName: new Map([[task.name, task]]) }
-      // 旧投影：没有 version、steps 没有 at（历史数据仍完整，只是推不了甘特时间）。
+      // 只有编号和标题时，旧步骤表可能混有文档和预览卡。
       const steps = [
         { id: '1.1', title: '需求' },
         { id: '2.1', title: '实施' },
@@ -1190,16 +1299,14 @@ describe('graph/load', () => {
       const deps = makeDeps({ dataDir: () => dir })
       await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 'viewer' })
       const state = fresh.view(derivedId(task.name))?.state
-      // 旧投影不再全 pending：已完成任务的步骤都是 done（用户看到「完成 3/3」）。
-      expect(state?.nodes['1.1']?.status).toBe('done')
-      expect(state?.nodes['2.1']?.status).toBe('done')
-      expect(state?.nodes['3.4']?.status).toBe('done')
+      expect(state?.log).toEqual([])
+      for (const step of steps) expect(state?.nodes[step.id]).toEqual({ status: 'pending' })
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
   })
 
-  it('旧投影恢复：进行中任务按 phase 推状态（之前的 done、当前的 running）', async () => {
+  it('旧投影恢复：无版本或执行来源时，进行中的阶段也不能补出活动游标', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'wl-restore-progress-'))
     try {
       const task = followTask()
@@ -1223,10 +1330,8 @@ describe('graph/load', () => {
       const deps = makeDeps({ dataDir: () => dir })
       await dispatchRun(withRestored(deps, fresh), 'run/list', { session: 'viewer' })
       const state = fresh.view(derivedId(task.name))?.state
-      // 传 `inferred: false`：执行阶段的第一步 running，之前的 done（不是全部 done）。
-      expect(state?.nodes['1.1']?.status).toBe('done')
-      expect(state?.nodes['2.1']?.status).toBe('running')
-      expect(state?.nodes['2.2']?.status).toBe('pending')
+      expect(state?.log).toEqual([])
+      for (const step of steps) expect(state?.nodes[step.id]).toEqual({ status: 'pending' })
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -1885,9 +1990,10 @@ describe('派生实例的文件读取（run/file / run/lines / run/dir / run/ima
         latest as { ok: true; value: { latest: ({ instance: string; item: number } | null)[] } }
       ).value.latest
       expect(got[0]).toMatchObject({ instance: id, item: 0 })
-      // 现场建的实例：触发集合都是做过的步骤 → done（不是 phase 第一步 running）。
+      // 现场预览缺少执行证据，阶段首步只供展示。
       const view = derived.view(id)
-      expect(view?.state?.nodes['2.1']?.status).toBe('done')
+      expect(view?.state?.nodes['2.1']?.status).toBe('pending')
+      expect(view?.state?.log).toEqual([])
       expect(view?.state?.nodes['1.1']).toBeUndefined()
 
       // 随后的 run/file 用同一个 id 能读：实例已经在内存里。
@@ -2886,7 +2992,7 @@ describe('派生实例只在内存里（R1-3 / R1-4 集成）', () => {
               time: 1796000000000,
               data: {
                 name: 'bash',
-                arguments: JSON.stringify({ command: 'specrune task create --title 演示任务' }),
+                arguments: JSON.stringify({ command: 'specrune context --mode phase --step 2.1' }),
               },
             },
           ],
@@ -3384,7 +3490,7 @@ describe('派生图的结构告警：分支边语义与资源终态', () => {
   ): WorkflowDocument =>
     deriveDocument({
       task: { ...followTask().fact, phase },
-      steps: ids.map((id) => ({ id, title: id })),
+      steps: ids.map((id) => ({ id, title: id === '2.2' ? 'Review' : id })),
     })
 
   it('2.1/2.2/2.3/2.4 都在：环 2.1→2.2→2.3 有带条件的出口，不报 loop_without_exit', () => {

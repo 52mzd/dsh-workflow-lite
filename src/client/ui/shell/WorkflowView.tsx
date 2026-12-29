@@ -221,6 +221,7 @@ function Shell(props: {
           name: state.name,
           viewKey: state.sourceKey ? JSON.stringify([state.sourceKey, state.view]) : state.name,
           definition: state.view === 'definition',
+          readOnly: state.readOnly,
           progress,
           doc: state.doc,
           analysis,
@@ -699,6 +700,7 @@ function Shell(props: {
                           <ShowCanvas
                             t={t}
                             doc={shown.doc}
+                            readOnly={shown.readOnly}
                             run={shown.progress}
                             analysis={shown.analysis}
                             pick={show.pick}

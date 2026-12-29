@@ -277,6 +277,7 @@ type externalStep struct {
 	At       int64  `json:"at,omitempty"`
 	Via      string `json:"via,omitempty"`
 	Inferred bool   `json:"inferred,omitempty"`
+	Signal   bool   `json:"signal,omitempty"`
 }
 type externalProjection struct {
 	Steps   []externalStep `json:"steps"`
@@ -400,7 +401,7 @@ func externalReport(generation, ref string, input evidence.Evidence) (json.RawMe
 		if s.Inferred || (s.At == 0 && s.Via == "" && input.Cursor != s.ID) {
 			continue
 		}
-		out.Steps = append(out.Steps, externalStep{ID: s.ID, At: s.At, Via: s.Via})
+		out.Steps = append(out.Steps, externalStep{ID: s.ID, At: s.At, Via: s.Via, Signal: s.Signal})
 	}
 	for _, e := range input.Events {
 		call := externalCall{At: e.At, Tool: e.Tool}

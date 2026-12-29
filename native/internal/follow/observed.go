@@ -163,6 +163,25 @@ func (f *Feed) ReadSnapshot(ctx context.Context, root, generation string, only [
 	return f.readLive(ctx, root, generation, nil, only, nil, versions)
 }
 
+// RecordedTaskUnique rechecks only the directory names. A new task can
+// claim a short name during a slow history read without replacing its owner.
+func RecordedTaskUnique(spec *os.Root, id string) bool {
+	name := filepath.Base(id)
+	short := taskDate.ReplaceAllString(name, "")
+	found, unique := false, true
+	walkTasks(spec, func(_ *os.Root, other, path string, _ bool) {
+		if path == id {
+			found = true
+			return
+		}
+		alias := taskDate.ReplaceAllString(other, "")
+		if other == name || other == short || alias == name || alias == short {
+			unique = false
+		}
+	})
+	return found && unique
+}
+
 // RecordedSession recovers a detached client's observations only after the
 // reader confirms a matching task activation. A session record is an upper
 // bound, never permission to claim the remainder of that conversation.
@@ -179,21 +198,35 @@ func RecordedSession(ctx context.Context, reader *evidence.Reader, root string, 
 		id = "session-" + id
 	}
 	name := filepath.Base(entry.ID)
-	input := reader.ReadContext(ctx, evidence.Query{Root: root, Dir: filepath.Join(root, entry.Ref), Ref: entry.Ref, Host: host, Session: id, Created: entry.Created, ArchiveTitle: entry.Title})
+	alias := taskDate.ReplaceAllString(name, "")
+	matches := func(target string) bool { return target != "" && (target == name || target == alias) }
+	input := reader.ReadContext(ctx, evidence.Query{
+		Root: root, Dir: filepath.Join(root, entry.Ref), Ref: entry.Ref, Host: host, Session: id,
+		Created: entry.Created, ArchiveTitle: entry.Title, ArchiveRecord: entry.Archived,
+	})
 	var scoped evidence.Evidence
+	var prepared int64
 	for _, e := range input.Events {
 		if ctx.Err() != nil {
 			return upstream.Session{}, false
 		}
-		if e.At <= 0 || e.At > until {
+		if e.At <= 0 || e.At > until || entry.Archived && e.Unconfirmed {
 			continue
 		}
 		if len(scoped.Events) == 0 {
-			target, ok := strings.CutPrefix(e.Command, "specrune task start ")
-			if !ok {
-				target, ok = strings.CutPrefix(e.Command, "specrune task create --slug ")
+			if target, ok := strings.CutPrefix(e.Command, "specrune task create --no-start --slug "); ok {
+				if entry.Archived && entry.Created > 0 && e.At >= entry.Created && matches(target) {
+					prepared = e.At
+				}
+				continue
 			}
-			if !ok || (target != name && target != taskDate.ReplaceAllString(name, "")) {
+			if target, ok := strings.CutPrefix(e.Command, "specrune task start "); ok && matches(target) {
+				// A matching start verifies the earlier creation, but cannot
+				// open a dialogue or attribute other work before activation.
+				if prepared > 0 && prepared < e.At {
+					scoped.Steps = []evidence.Step{{ID: "1.0", Via: "main", Signal: true}}
+				}
+			} else if target, ok := strings.CutPrefix(e.Command, "specrune task create --slug "); !ok || !matches(target) {
 				continue
 			}
 		}

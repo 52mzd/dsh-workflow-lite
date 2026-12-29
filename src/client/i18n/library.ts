@@ -137,6 +137,7 @@ export const zh = {
 
   // ── 步骤库条目的详情 ────────────────────────────────────────
   'step.taskArtifacts': 'SpecRune 任务产物',
+  'step.taskGuide': '项目流程见 .specrune/workflow.md',
   'step.taskPaths':
     '路径默认相对 .specrune/tasks/<MM-DD-slug>/，以 .specrune/ 开头的路径相对项目根目录。',
   'step.onlineDocs': '在线任务的需求、设计和计划见关联 issue。',
@@ -401,6 +402,7 @@ export const en: Record<keyof typeof zh, string> = {
 
   // ── 步骤库条目的详情 ────────────────────────────────────────
   'step.taskArtifacts': 'SpecRune task artifacts',
+  'step.taskGuide': 'See .specrune/workflow.md for the project workflow.',
   'step.taskPaths':
     'Paths are relative to .specrune/tasks/<MM-DD-slug>/ unless they start with .specrune/ at the project root.',
   'step.onlineDocs': 'Online tasks keep requirements, design and plan in the linked issue.',

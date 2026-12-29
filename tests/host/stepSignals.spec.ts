@@ -385,6 +385,48 @@ describe('inferCompletionCriteria', () => {
 
   const prd = (checkbox: string): string => `# 任务\n\n## 验收标准\n\n- [ ] ${checkbox}\n`
 
+  it.each([
+    '## 验收标准\n- [x] 成功',
+    '## Acceptance Criteria\r\n- [X] Works',
+    '## Acceptance criteria\n  * [x] Passed',
+    '## 验收标准\n### 细节\n+ [ ] 待验收',
+  ])('勾选状态不改变验收项的含义 %s', async (text) => {
+    const dir = await make(text, { implement: true, check: true })
+    expect(await inferCompletionCriteria(dir)).toBe(true)
+    await writeFile(join(dir, 'check.jsonl'), '  \r\n')
+    expect(await inferCompletionCriteria(dir)).toBe(false)
+  })
+
+  it.each([
+    '- [x] 其他\n## 验收标准',
+    '## 验收标准\n- [x] TBD\n## 交付物\n- [x] 其他',
+    '## Acceptance Criteria\n# Other\n- [X] Other',
+    '## 验收标准\n- [ ]\n内容写在另一行',
+    '## 验收标准\n- [x] tbd',
+    '## 验收标准\n- [y] 不合法',
+    '## 验收标准补充\n- [x] 不在验收小节',
+    '## 验收标准\n~~~md\n- [x] 示例\n~~~',
+    '```md\n## 验收标准\n- [x] 示例\n```',
+  ])('不跨章节或从占位和示例推断 %s', async (text) => {
+    expect(await inferCompletionCriteria(await make(text, { implement: true, check: true }))).toBe(
+      false,
+    )
+  })
+
+  it('只读宿主撤销授权时不会绕过文件接口去读任务目录', async () => {
+    const dir = await make(prd('已通过'), { implement: true, check: true })
+    const revoked = { size: () => 100 } as never
+    expect(await inferCompletionCriteria(dir, revoked)).toBe(false)
+    expect(
+      await inferCompletionCriteria(dir, {
+        size() {
+          throw new Error('访问已撤销')
+        },
+        readText: async () => '',
+      }),
+    ).toBe(false)
+  })
+
   it('验收标准 + 非 TBD checkbox + 两份 manifest 非空 → true', async () => {
     expect(
       await inferCompletionCriteria(await make(prd('能跑通'), { implement: true, check: true })),

@@ -3,7 +3,6 @@
 import { join } from 'node:path'
 import { isStep } from '../../src/shared/model.ts'
 import { readProjection } from '../../src/sources/specrune/cache.ts'
-import { artifactEvidence } from '../../src/sources/specrune/graph.ts'
 import { currentDirectory, refreshScanCache } from '../../src/sources/specrune/tasks.ts'
 import { displayStepTitle } from '../shared/specRuneSteps.ts'
 import {
@@ -18,6 +17,7 @@ import { recentEvents } from './launcherVisits.ts'
 import { previewProgress, ringCanvas } from './ring/canvas.ts'
 import { ringTask } from './ring/task.ts'
 import { confirmedObservation, ringVisits, tiedLatest } from './ring/visits.ts'
+import { artifactSteps } from './taskArtifacts.ts'
 import { inside, Workspaces, type Context } from './workspaces.ts'
 
 async function monitorTask(observer: Workspaces, root: string, ref: string, generation: string) {
@@ -59,39 +59,36 @@ export async function launcherGraph(
   }
   if (ring) history.observations = history.observations.map(confirmedObservation)
   const saved = await readProjection(dataDir, fact, undefined, task.identity)
-  const observed = await observedProgress(
-    task,
-    history,
-    [],
-    saved
-      ? {
-          steps: saved.steps,
-          savedAt: Date.parse(saved.savedAt),
-        }
-      : undefined,
-  )
+  const observed = await observedProgress(task, history, saved)
   if (!observed && !ring) return { steps: [], edges: [], recent: [] }
   const progress = observed ?? previewProgress(task)
+  // An old diagram may include numbers no longer defined by the project.
+  // Only the sanitized current guide can supply labels to the ring.
+  if (ring && saved) {
+    const titles = new Map(task.steps.map((step) => [step.id, step.title]))
+    progress.steps = progress.steps.map((step) => ({ ...step, title: titles.get(step.id) ?? '' }))
+  }
 
   // The instance, its control state and raw history are private to this request.
   const run = applyObservedProgress(task, progress)
   const { state, document } = run
   const evidence = ring && {
     recorded: new Set(progress.records.map((step) => step.id)),
-    inferred: new Set(artifactEvidence(fact, task.files, progress.roles).map((step) => step.id)),
+    inferred: new Set(artifactSteps(task)),
   }
   const timeline =
     progress.receiptTimeline ??
     (evidence && (await ringVisits(task, progress.recent, history.observations, evidence.recorded)))
   const taken = observedEdges(document, state, progress.loop, timeline?.conflicts)
+  // A legacy diagram alone is neither a receipt nor a document hint.
+  if (evidence && progress.criteriaInferred) evidence.inferred.add('1.5')
   const steps = progress.steps.map((step) => ({
     id: step.id,
     title: displayStepTitle(step, progress.roles),
     status: state.nodes[step.id]?.status ?? 'pending',
     ...(evidence && {
       recorded: evidence.recorded.has(step.id),
-      inferred:
-        !!step.inferred || (!evidence.recorded.has(step.id) && evidence.inferred.has(step.id)),
+      inferred: !evidence.recorded.has(step.id) && evidence.inferred.has(step.id),
       via: step.via,
     }),
   }))

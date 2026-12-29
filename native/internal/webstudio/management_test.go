@@ -95,6 +95,7 @@ func TestManagementRequiresDefinedSteps(t *testing.T) {
 		{"third-level heading", strings.Replace(managementGuide, "#### 2.1", "### 2.1", 1), false},
 		{"missing title", strings.Replace(managementGuide, "2.2 Review", "2.2", 1), false},
 		{"marker only", strings.Replace(managementGuide, "2.3 Fix", "2.3 [required]", 1), false},
+		{"attached title for display only", strings.Replace(managementGuide, "2.2 Review", "2.2审查", 1), false},
 		{"no implicit presets", "# Workflow\n", false},
 		{"title with marker", strings.Replace(managementGuide, "2.3 Fix", "2.3 修复 `[required · repeatable]`", 1), true},
 	} {

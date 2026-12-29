@@ -272,7 +272,7 @@ describe('followPatch', () => {
     })
   })
 
-  it('推断步骤（1.5）用前一步的时刻（零宽），不被摊出一段假区间', () => {
+  it('仅有文档推断的步骤（1.5）不参与执行状态和时间计算', () => {
     const steps = [
       { id: '1.4', title: '激活', at: 1000 },
       { id: '1.5', title: '推断', inferred: true as const },
@@ -281,8 +281,7 @@ describe('followPatch', () => {
     const patch = followPatch({ steps }, { phase: 'finish' }, null, true)
     if (patch?.nodes === undefined) throw new Error('应该有 patch.nodes')
     const nodes = patch.nodes
-    // 1.5 从没真跑过：时间 = 前一步（1.4 的 1000），零宽——不是 1.4→2.1 那段 4 秒的假区间。
-    expect(nodes['1.5']).toMatchObject({ status: 'done', at: 1000, from: 1000 })
+    expect(nodes['1.5']).toBeUndefined()
     // 2.1 自己的 at 不受影响。
     expect(nodes['2.1']).toMatchObject({ status: 'done', at: 5000, from: 1000 })
   })
@@ -746,6 +745,24 @@ describe('registerSpecruneFollow', () => {
     await flush()
     const planning = plan.derived.view(derivedId('演示任务'))
     expect(planning?.document.nodes.map((node) => node.id)).toEqual(['1.0'])
+  })
+
+  it('主会话启动和派发、子会话文件写入不能触发同号的项目操作', async () => {
+    const env = make({
+      fired: ['2.1'],
+      steps: [
+        { id: '1.0', title: '部署' },
+        { id: '1.4', title: '备份数据库' },
+        { id: '2.1', title: 'Implement' },
+        { id: '2.2', title: '更新说明' },
+      ],
+      dispatches: ['specrune_check'],
+      childWrites: { 'session-child': ['/repo/.specrune/tasks/12-01-demo/review.md'] },
+    })
+    fire(env, taskFact())
+    await flush()
+    await flush()
+    expect(nodesOf(env.derived, '演示任务')).toEqual({ '2.1': 'running' })
   })
 
   it('任务完成 + 全部步骤有证据：14 步都画，整张图 done', async () => {

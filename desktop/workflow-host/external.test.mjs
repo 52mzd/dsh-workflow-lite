@@ -382,7 +382,13 @@ test('same-task restarts preserve review context across redacted native events',
     const session = task(root)
     writeFileSync(
       join(root, '.specrune', 'workflow.md'),
-      ['1.3', '1.4', '2.1', '2.2', '2.3'].map((id) => `#### ${id} Task step`).join('\n'),
+      [
+        '#### 1.3 Configure context',
+        '#### 1.4 Activate task',
+        '#### 2.1 Implement',
+        '#### 2.2 Review',
+        '#### 2.3 Fix',
+      ].join('\n'),
     )
     const at = Date.now()
     session.external.scoped = true
@@ -489,6 +495,65 @@ test('managed completions suppress proposals from the same session only, includi
 
 const stepCards = (view) => view.document.nodes.filter((node) => node.type === 'wfNode')
 
+test('workbench preserves a partial disk diagram and picks up a new research report without a new visit', () =>
+  fixture(async ({ root, context, rpc, dir }) => {
+    const session = task(root)
+    const { generation } = session.external
+    const at = Date.now()
+    writeFileSync(
+      join(root, '.specrune', 'workflow.md'),
+      '#### 1.0 创建任务\n#### 1.2调研\n#### 2.1 Implement\n#### 2.2 Review\n#### 2.3 Fix',
+    )
+    writeFileSync(
+      join(dir('data/projections'), 'host.json'),
+      JSON.stringify({
+        task: { repoRoot: root, taskRef: ref },
+        generation,
+        cursor: { seq: 3, time: at },
+        savedAt: new Date(at).toISOString(),
+        document: {
+          nodes: ['1.0', '2.1'].map((id) => ({ type: 'wfNode', id, data: { label: id } })),
+          edges: [],
+        },
+        steps: [{ id: '2.1', at, via: 'subagent' }],
+      }),
+    )
+    session.external.calls = [call('2.2', at + 100)]
+    context.sessions = [session]
+    const first = await loadProgress(rpc)
+    assert.deepEqual(statuses(first), { '1.0': 'pending', 2.1: 'done', 2.2: 'running' })
+    const research = join(root, ref, 'research')
+    mkdirSync(research)
+    writeFileSync(join(research, 'decision.md'), 'Report')
+    const open = (view) =>
+      rpc('graph/load', { name: 'Build', sourceKey: first.summary.sourceKey, view })
+    const graph = await open('progress')
+    assert.deepEqual(
+      stepCards(graph).map((n) => n.id),
+      ['1.0', '1.2', '2.1', '2.2'],
+    )
+    assert.match(stepCards(graph)[1].data.description, /文档推断/u)
+    assert.equal(stepCards(graph)[1].data.taskPreset, 'research')
+    assert.equal(stepCards(graph)[2].data.via, 'subagent')
+    assert.equal(stepCards(await open('definition')).length, 5)
+    const refreshed = await rpc('run/load', { id: first.summary.id })
+    assert.deepEqual(statuses(refreshed), { ...statuses(first), 1.2: 'pending' })
+    assert.deepEqual(refreshed.state.log, first.state.log)
+    assert.deepEqual(stepCards(await open('progress')), stepCards(graph))
+    writeFileSync(join(research, 'decision.md'), '')
+    assert.deepEqual(
+      stepCards(await open('progress')).map((n) => n.id),
+      ['1.0', '2.1', '2.2'],
+    )
+    session.external.calls.unshift(call('1.2', at - 10))
+    writeFileSync(join(research, 'decision.md'), 'Report')
+    await open('progress')
+    writeFileSync(join(research, 'decision.md'), '')
+    const confirmed = await open('progress')
+    assert.equal(confirmed.progress.nodes['1.2'].status, 'done')
+    assert.doesNotMatch(stepCards(confirmed)[1].data.description, /文档推断/u)
+  }))
+
 test('archived DSH snapshot restores the same nine cards in the graph and the run after detaching', () =>
   fixture(async ({ root, context, rpc, restart, dir }) => {
     const session = task(root)
@@ -519,11 +584,10 @@ test('archived DSH snapshot restores the same nine cards in the graph and the ru
       '3.3',
       '3.4',
     ]
+    const titles = { 1.1: 'Explore', 2.2: 'Review — fresh check' }
     writeFileSync(
       join(root, '.specrune', 'workflow.md'),
-      standard
-        .map((id) => `#### ${id} ${id === '2.2' ? 'Review — fresh check' : 'Custom title'}`)
-        .join('\n'),
+      standard.map((id) => `#### ${id} ${titles[id] ?? 'Custom title'}`).join('\n'),
     )
     const savedAt = Date.parse('2026-12-01T11:45:00.000Z')
     session.host = 'dsh'
@@ -1028,10 +1092,18 @@ for (const host of ['codex', 'dsh']) {
       const row = task(root)
       row.host = host
       context.sessions = [row]
-      const ids = ['1.0', '1.1', '1.3', '1.4', '1.5', '2.1', '2.2', '3.4']
       writeFileSync(
         join(root, '.specrune', 'workflow.md'),
-        ids.map((id) => `#### ${id} Task step`).join('\n'),
+        [
+          '#### 1.0 Create task',
+          '#### 1.1 Explore',
+          '#### 1.3 Configure context',
+          '#### 1.4 Activate task',
+          '#### 1.5 Completion criteria',
+          '#### 2.1 Implement',
+          '#### 2.2 Review',
+          '#### 3.4 Finish',
+        ].join('\n'),
       )
       writeFileSync(join(root, ref, 'prd.md'), '## Acceptance Criteria\n- [ ] Ready\n')
       writeFileSync(join(root, ref, 'implement.jsonl'), '{}\n')

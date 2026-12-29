@@ -678,7 +678,7 @@ export function mount(host, SR, api, navigate) {
         const hostName = last
           ? client(last.host)
           : s.inferred
-            ? '文档推断'
+            ? '暂无会话记录'
             : s.recorded
               ? '已有步骤证据'
               : '尚无执行记录'

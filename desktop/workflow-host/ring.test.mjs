@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   linkSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   renameSync,
   statSync,
@@ -321,4 +322,250 @@ test('ring never treats aliases as workflow, metadata, resource or completion-cr
     unlinkSync(workflow)
     writeFileSync(workflow, guide + '\n' + ' '.repeat(2 << 20))
     assert.deepEqual((await read()).steps, [])
+  }))
+
+test('ring restores saved diagram cards alongside a new receipt without treating them as visits', () =>
+  fixture(async ({ root, request, dir }) => {
+    const { read, source } = task(root, request)
+    const session = source([phase('2.3', 205)])
+    const { generation } = session.external
+    const path = join(dir('data/projections'), 'sample.json')
+    const saved = {
+      task: { repoRoot: root, taskRef: ref },
+      generation,
+      savedAt: new Date(200).toISOString(),
+      cursor: { seq: 1, time: 150 },
+      document: {
+        nodes: ['1.0', '1.4', '2.1', '2.2'].map((id) => ({
+          id,
+          type: 'wfNode',
+          data: { label: id + ' archived', prompt: 'private instructions' },
+        })),
+        edges: [],
+      },
+      steps: [{ id: '2.2', title: 'Review', via: 'subagent', at: 150 }],
+    }
+    writeFileSync(path, JSON.stringify(saved))
+    for (const sessions of [[], [session]]) {
+      const graph = await read(sessions)
+      const live = sessions.length > 0
+      assert.deepEqual(ids(graph.steps), ['1.0', '1.4', '2.1', '2.2', ...(live ? ['2.3'] : [])])
+      assert.deepEqual(
+        ids(graph.steps.filter((step) => step.recorded)),
+        live ? ['2.2', '2.3'] : ['2.2'],
+      )
+      assert.equal(graph.visits.length, live ? 1 : 0)
+      assert.equal(graph.steps.find((s) => s.id === '2.2').via, 'subagent')
+      for (const step of graph.steps.slice(0, 3)) {
+        assert.equal(step.status, 'pending')
+        assert.equal(step.inferred, false)
+        assert(!graph.edges.some((e) => e.taken && (e.from === step.id || e.to === step.id)))
+      }
+      assert.doesNotMatch(JSON.stringify(graph), /private instructions/u)
+    }
+    // A diagram alone retains its structure, never the old cursor or timestamp.
+    writeFileSync(path, JSON.stringify({ ...saved, steps: [] }))
+    const diagram = await read()
+    assert.deepEqual(ids(diagram.steps), ['1.0', '1.4', '2.1', '2.2'])
+    assert.ok(diagram.steps.every((s) => !s.recorded && s.status === 'pending'))
+    assert.deepEqual(diagram.visits, [])
+    assert.deepEqual(diagram.canvas.progress.taken, [])
+    // Old IDs survive changes to the guide without exporting arbitrary
+    // text or control data cached in a previous display.
+    const unknown = { id: '7.1', type: 'wfNode', data: { label: root + '/private-label' } }
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...saved,
+        steps: [null, ...saved.steps],
+        document: { ...saved.document, nodes: [...saved.document.nodes, unknown] },
+      }),
+    )
+    const legacy = await read()
+    assert.equal(legacy.steps.at(-1).id, '7.1')
+    assert.doesNotMatch(JSON.stringify(legacy), /private-label|private instructions/u)
+    writeFileSync(path, JSON.stringify({ ...saved, generation: generation + '-other' }))
+    assert.deepEqual(ids((await read([session])).steps), ['2.3'])
+  }))
+
+test('a confirmed activation receipt can support checked criteria without a raw call or a second visit', () =>
+  fixture(async ({ root, request, rpc, dir }) => {
+    const { read, source, folder } = task(root, request)
+    writeFileSync(join(folder, 'prd.md'), '## 验收标准\n- [x] 已验证')
+    for (const name of ['check.jsonl', 'implement.jsonl']) writeFileSync(join(folder, name), '{}')
+    const at = Date.now()
+    const activation = { id: '1.4', via: 'main', at }
+    const receipt = source([], 'pi', { steps: [activation] })
+    const graph = await read([receipt])
+    assert.deepEqual(ids(graph.visits), ['1.4'])
+    assert.ok(
+      graph.steps.some(
+        (s) => s.id === '1.5' && s.inferred && !s.recorded && s.status === 'pending',
+      ),
+    )
+    const path = join(dir('data/projections'), 'sample.json')
+    const saved = {
+      task: { repoRoot: root, taskRef: ref },
+      generation: receipt.external.generation,
+      savedAt: new Date(at).toISOString(),
+      cursor: { seq: 1, time: at },
+      document: { nodes: [{ id: '1.4', type: 'wfNode' }], edges: [] },
+    }
+    writeFileSync(path, JSON.stringify({ ...saved, steps: [] }))
+    assert.ok(!ids((await read()).steps).includes('1.5'))
+    const description = (view, id) => view.document.nodes.find((n) => n.id === id)?.data.description
+    const diagram = await rpc('graph/load', { name: 'Build', view: 'progress' })
+    assert.match(description(diagram, '1.4'), /历史图 · 暂无执行记录/u)
+    assert.equal(description(diagram, '1.5'), undefined)
+    writeFileSync(path, JSON.stringify({ ...saved, steps: [activation] }))
+    const stored = await read()
+    assert.ok(stored.steps.some((s) => s.id === '1.5' && s.inferred && !s.recorded))
+    assert.deepEqual(stored.visits, [])
+    const [entry] = (await rpc('graph/list')).workflows
+    const classic = await rpc('graph/load', {
+      name: entry.name,
+      sourceKey: entry.sourceKey,
+      view: 'progress',
+    })
+    assert.match(description(classic, '1.5'), /文档推断/u)
+    assert.match(description(classic, '1.4'), /历史记录 · 把会话绑到这个任务上/u)
+    assert.deepEqual(
+      ids(classic.document.nodes.filter((n) => n.type === 'wfNode')),
+      ids(stored.steps),
+    )
+    assert.equal(entry.nodeCount, stored.steps.length)
+    const [run] = (await rpc('run/list')).instances
+    const reopened = await rpc('run/load', { id: run.id })
+    for (const id of ['1.4', '1.5'])
+      assert.equal(description(reopened, id), description(classic, id))
+    assert.equal(reopened.state.nodes['1.5'].status, 'pending')
+    assert.ok(!reopened.state.log.some((event) => event.node === '1.5'))
+    writeFileSync(join(folder, 'check.jsonl'), '')
+    assert.ok(!ids((await read()).steps).includes('1.5'))
+    const withdrawn = await rpc('run/load', { id: run.id })
+    assert.equal(withdrawn.state.nodes['1.5'], undefined)
+    assert.ok(!ids(withdrawn.document.nodes).includes('1.5'))
+    writeFileSync(join(folder, 'check.jsonl'), '{}')
+    const refreshed = await rpc('graph/load', { name: entry.name, sourceKey: entry.sourceKey })
+    assert.ok(ids(refreshed.document.nodes).includes('1.5'))
+    assert.deepEqual((await rpc('run/load', { id: run.id })).state.log, reopened.state.log)
+  }))
+
+test('managed progress withdraws document hints without replaying visits or dropping old cards', () =>
+  fixture(async ({ root, request, context, dir, rpc }) => {
+    const { folder, workflow, read } = task(root, request)
+    const write = (file, value) => writeFileSync(join(folder, file), value)
+    writeFileSync(workflow, guide.replace('#### 1.3', '#### 1.2 Research\n#### 1.3'))
+    write('task.json', '{"title":"Build","status":"completed"}')
+    context.sessions = [
+      {
+        id: 'managed',
+        cwd: root,
+        host: 'dsh',
+        task: 'sample',
+        steps: ['2.1'],
+        updated: Date.now(),
+      },
+    ]
+    const [{ name, sourceKey }] = (await rpc('graph/list')).workflows
+    const graph = () => rpc('graph/load', { name, sourceKey, view: 'progress' })
+    const cards = (view) => ids(view.document.nodes.filter((n) => n.type === 'wfNode'))
+    assert.deepEqual(cards(await graph()), ['2.1'])
+    const [run] = (await rpc('run/list')).instances
+    const load = () => rpc('run/load', { id: run.id })
+    const first = await load()
+    const projection = () =>
+      readFileSync(join(dir('data/projections'), sourceKey + '.json'), 'utf8')
+    const initial = projection()
+    mkdirSync(join(folder, 'research'))
+    write('research/a.md', 'Report')
+    assert.deepEqual(cards(await graph()), ['1.2', '2.1'])
+    write('research/a.md', '')
+    assert.deepEqual(cards(await graph()), ['2.1'])
+    assert.deepEqual(ids((await read()).steps), ['2.1'])
+    write('research/a.md', 'Report')
+    assert.equal((await load()).state.nodes['1.2'].status, 'pending')
+    write('research/a.md', '')
+    const withdrawn = await load()
+    assert.deepEqual(cards(withdrawn), ['2.1'])
+    assert.deepEqual(withdrawn.state.log, first.state.log)
+    assert.equal(projection(), initial)
+  }))
+
+test('managed criteria follow the PRD and both manifests independently of the saved diagram', () =>
+  fixture(async ({ root, request, context, dir, rpc }) => {
+    const { folder, source } = task(root, request)
+    const at = Date.now()
+    writeFileSync(
+      join(dir('data/projections'), 'sample.json'),
+      JSON.stringify({
+        task: { repoRoot: root, taskRef: ref },
+        generation: source([]).external.generation,
+        cursor: { seq: 1, time: at },
+        savedAt: new Date(at).toISOString(),
+        document: { nodes: [{ id: '1.3', type: 'wfNode' }], edges: [] },
+        steps: [{ id: '1.4', title: 'Activate task', at }],
+      }),
+    )
+    context.sessions = [{ id: 'managed', cwd: root, host: 'dsh', task: 'sample', steps: ['2.1'] }]
+    const [run] = (await rpc('run/list')).instances
+    const load = () => rpc('run/load', { id: run.id })
+    const first = await load()
+    const files = {
+      'prd.md': '## 验收标准\n- [x] 已验证',
+      'implement.jsonl': '{}',
+      'check.jsonl': '{}',
+    }
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(folder, file), text)
+    for (const [file, text] of Object.entries(files)) {
+      assert.equal((await load()).state.nodes['1.5']?.status, 'pending', file)
+      writeFileSync(join(folder, file), '')
+      const withdrawn = await load()
+      assert.equal(withdrawn.state.nodes['1.5'], undefined, file)
+      assert.deepEqual(withdrawn.state.log, first.state.log)
+      writeFileSync(join(folder, file), text)
+    }
+    for (const file of Object.keys(files)) writeFileSync(join(folder, file), '')
+    const final = await load()
+    assert.equal(final.state.nodes['1.3'].status, 'pending')
+    assert.equal(final.state.nodes['1.4'].status, 'done')
+    assert.deepEqual(final.state.log, first.state.log)
+  }))
+
+test('research is a document hint only for a verified task report and a matching guide', () =>
+  fixture(async ({ root, request, other }) => {
+    const { folder, workflow, read } = task(root, request)
+    const research = join(folder, 'research')
+    mkdirSync(research)
+    const titles = guide.replace('#### 1.3', '#### 1.2 Research\n#### 1.3')
+    writeFileSync(workflow, titles)
+    const report = join(research, 'findings.md')
+    const unrelated = join(other, 'report.md')
+    writeFileSync(unrelated, 'unrelated')
+    symlinkSync(unrelated, report)
+    assert.deepEqual(ids((await read()).steps), ['2.1'])
+    unlinkSync(report)
+    linkSync(unrelated, report)
+    assert.deepEqual(ids((await read()).steps), ['2.1'])
+    unlinkSync(report)
+    writeFileSync(report, 'private research notes')
+    const graph = await read()
+    assert.deepEqual(ids(graph.steps), ['1.2', '2.1'])
+    const hint = graph.steps[0]
+    assert.equal(hint.inferred, true)
+    assert.equal(hint.recorded, false)
+    assert.equal(hint.status, 'pending')
+    assert.deepEqual(graph.visits, [])
+    assert.deepEqual(graph.canvas.progress.taken, [])
+    const card = graph.canvas.document.nodes.find((n) => n.id === '1.2')
+    assert.equal(card.data.taskPreset, 'research')
+    assert.match(card.data.description, /文档推断/u)
+    assert.doesNotMatch(JSON.stringify(graph), /private research notes|findings\.md/u)
+    writeFileSync(workflow, titles.replace('Research', 'Release review'))
+    const custom = await read()
+    assert.deepEqual(ids(custom.steps), ['2.1'])
+    assert.equal(
+      custom.canvas.definition.nodes.find((n) => n.id === '1.2').data.taskPreset,
+      undefined,
+    )
   }))

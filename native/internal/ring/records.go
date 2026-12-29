@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 )
 
@@ -63,7 +64,7 @@ func recordName(raw string) string {
 
 // A previous relay client may no longer have an active pointer. Identify
 // candidates from this project's record headers only, ignoring ambiguous slugs.
-func (p *project) sessionRecords(ctx context.Context, base *os.Root, entries []follow.Entry) map[string]map[string]int64 {
+func (p *project) sessionRecords(ctx context.Context, base *os.Root, entries []follow.Entry) map[string]map[string]recordRef {
 	dir := documentDir(base, "sessions")
 	if dir == nil {
 		p.headers = nil
@@ -82,7 +83,7 @@ func (p *project) sessionRecords(ctx context.Context, base *os.Root, entries []f
 		}
 	}
 	reader := documentReader{ctx: ctx, entriesLeft: 8192}
-	out := map[string]map[string]int64{}
+	out := map[string]map[string]recordRef{}
 	next := map[string]recordRef{}
 	for _, file := range reader.entries(dir) {
 		if ctx.Err() != nil || !strings.EqualFold(path.Ext(file.Name()), ".md") {
@@ -93,20 +94,22 @@ func (p *project) sessionRecords(ctx context.Context, base *os.Root, entries []f
 			continue
 		}
 		header, ok := p.headers[file.Name()]
-		if !ok || !os.SameFile(header.info, info) || header.info.Size() != info.Size() || !header.info.ModTime().Equal(info.ModTime()) {
-			header = recordRef{info: info}
+		if !ok || header.changed == 0 || !header.same(f, info) {
+			header = recordRef{file: file.Name(), info: info, changed: evidence.WorkflowFileChangeTime(f, info)}
 			header.read(f)
 		}
 		f.Close()
 		next[file.Name()] = header
 		id := names[header.task]
-		if id == "" || header.key == "" {
+		if id == "" || header.key == "" || header.archive != "" && header.archive != id {
 			continue
 		}
 		if out[id] == nil {
-			out[id] = map[string]int64{}
+			out[id] = map[string]recordRef{}
 		}
-		out[id][header.key] = max(out[id][header.key], header.until)
+		if header.until > out[id][header.key].until {
+			out[id][header.key] = header
+		}
 	}
 	p.headers = next
 	return out
@@ -115,15 +118,28 @@ func (p *project) sessionRecords(ctx context.Context, base *os.Root, entries []f
 // A poll may touch hundreds of records. Keep just the normalized owner and
 // cutoff, never the raw header, visible document or conversation.
 type recordRef struct {
-	info      os.FileInfo
-	task, key string
-	until     int64
+	info                     os.FileInfo
+	file, task, key, archive string
+	until, changed           int64
+}
+
+func (h recordRef) same(f *os.File, info os.FileInfo) bool {
+	if !os.SameFile(h.info, info) || h.info.Size() != info.Size() || !h.info.ModTime().Equal(info.ModTime()) {
+		return false
+	}
+	if h.changed != 0 {
+		return h.changed == evidence.WorkflowFileChangeTime(f, info)
+	}
+	// Without a change stamp, parse the bounded header again at publication.
+	var next recordRef
+	next.read(f)
+	return h.task == next.task && h.archive == next.archive && h.key == next.key && h.until == next.until
 }
 
 func (h *recordRef) read(f *os.File) {
 	data, _ := recordMetadata(f)
 	host, session, ok := strings.Cut(data["session"], "_")
-	if !ok || host != data["platform"] {
+	if !ok || host != data["platform"] || data["id"] == "" {
 		return
 	}
 	key, err := follow.SessionKey(host, session)
@@ -131,10 +147,13 @@ func (h *recordRef) read(f *os.File) {
 		return
 	}
 	created, err := time.Parse(time.RFC3339Nano, data["created"])
-	if err != nil || created.UnixMilli() <= 0 {
+	if err != nil || created.UnixMilli() <= 0 || created.After(time.Now()) {
 		return
 	}
 	h.task, h.key, h.until = recordName(data["task"]), key, created.UnixMilli()
+	if ref := strings.TrimPrefix(strings.TrimPrefix(data["task"], ".specrune/"), "tasks/"); strings.HasPrefix(ref, "archive/") {
+		h.archive = ref
+	}
 	// Old record timestamps have only whole-second precision.
 	if created.Nanosecond() == 0 {
 		h.until += 999

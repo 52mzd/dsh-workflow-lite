@@ -134,6 +134,7 @@ interface CardAt {
 export interface ShowCanvasProps {
   t: T
   doc: WorkflowDocument
+  readOnly?: boolean
   analysis: GraphAnalysis
   pick: ShowPick
   /** 换了一份图（打开 / 重新加载 / 换实例）就变：重新看全图。 */
@@ -855,6 +856,7 @@ const ShowCanvasInner = memo(function ShowCanvasInner(props: ShowCanvasProps): R
           <ShowCard
             t={t}
             doc={doc}
+            readOnly={props.readOnly}
             id={peekDock?.node ?? card.id}
             item={peekItem}
             run={run?.nodes[card.id]}

@@ -983,6 +983,16 @@ async function run(session) {
   const creationPrompt = (doc) =>
     doc.nodes.find((node) => node.id === 'tasks-create-task')?.data.prompt
   const original = creationPrompt(await onDisk(NAME, creationPrompt, '创建任务的执行指令'))
+  const checkCreationArtifacts = async () => {
+    await waitFor(session, exists('wl-ins-prompt-card-edit'))
+    check(
+      (await session.evaluate(
+        `document.querySelector('[data-testid="wl-step-artifacts"]')?.textContent`,
+      )) === creation,
+      '画布应在需求外保留步骤库中的产物说明、路径和条件',
+    )
+  }
+  await checkCreationArtifacts()
   const editRequest = async (before, after) => {
     await waitFor(session, exists('wl-ins-prompt-card-edit'))
     await session.evaluate(clickTestId('wl-ins-prompt-card-edit'))
@@ -1009,9 +1019,11 @@ async function run(session) {
     )) === request,
     '步骤卡只应显示填写的需求',
   )
+  await checkCreationArtifacts()
   await screenshot(session, 'ui-04c-specrune-request.png')
   await editRequest(request, '')
   await onDisk(NAME, (doc) => creationPrompt(doc) === original, '清空需求后保留原执行指令')
+  await checkCreationArtifacts()
   pass('SpecRune 步骤只编辑需求，写入与清空均保留执行指令')
   await session.evaluate(clickTestId('wl-lib-section-basic'))
   await waitFor(session, exists('wl-lib-memory'))
@@ -1027,6 +1039,7 @@ async function run(session) {
   // 10b) 点内置步骤：右侧只读展示提示词，没有任何输入框，也没有"连接"。
   await session.evaluate(clickTestId('wl-lib-preset-review'))
   await waitFor(session, exists('wl-step-panel'))
+  check(!(await session.evaluate(exists('wl-step-artifacts'))), '基础步骤不应沿用任务产物说明')
   check(
     await session.evaluate(
       `(document.querySelector('[data-testid="wl-step-prompt"]')?.textContent || '').includes('VERDICT')`,

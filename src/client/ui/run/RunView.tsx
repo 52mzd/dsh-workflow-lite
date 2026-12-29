@@ -50,7 +50,7 @@ import { type Edit, findNode } from '../../model/editor.ts'
 import { fileBaseName } from '../../model/fileKind.ts'
 import { NODE_H, NODE_W } from '../../model/layout.ts'
 import { downstreamOf, editedNodes, togglePin, withDraftLog } from '../../model/runDraft.ts'
-import { visibleRunProblems } from '../../model/runGraph.ts'
+import { isDerivedRun, visibleRunProblems } from '../../model/runGraph.ts'
 import type { WorkflowLiteRpc } from '../../rpc.ts'
 import { type AddRequest, Canvas, type RunDecor } from '../canvas/Canvas.tsx'
 import {
@@ -208,7 +208,13 @@ export function RunView(props: RunViewProps): React.JSX.Element {
   const swap = useCanvasSwitch(
     canvasRef,
     doc !== null && analysis !== null
-      ? { key: `run:${id}`, doc, analysis, workflow: summary?.workflow ?? null }
+      ? {
+          key: `run:${id}`,
+          doc,
+          analysis,
+          workflow: summary?.workflow ?? null,
+          readOnly: isDerivedRun(summary),
+        }
       : null,
     doc === null && current.error === null,
   )
@@ -588,6 +594,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
               <ShowCanvas
                 t={t}
                 doc={held.doc}
+                readOnly={held.readOnly}
                 analysis={held.analysis}
                 pick={show.pick}
                 loadKey={held.key}
@@ -703,6 +710,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
             <Inspector
               t={t}
               doc={panelDoc}
+              readOnly={held?.readOnly}
               analysis={panelAnalysis}
               selection={selection}
               focusPrompt={focusPrompt && selection.kind === 'node'}

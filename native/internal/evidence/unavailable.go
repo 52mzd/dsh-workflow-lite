@@ -11,4 +11,6 @@ func New() *Reader { return &Reader{} }
 
 func (*Reader) Read(Query) Evidence { return Evidence{} }
 
+func HasResearch(*os.Root) bool { return false }
+
 func directoryStats(*os.File) (uint64, uint64, int64) { return 0, 0, 0 }

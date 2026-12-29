@@ -13,6 +13,13 @@ import type { InstanceSummary, RunState } from '../../shared/runState.ts'
 import { hasHistory } from '../../shared/runSync.ts'
 import type { ValidationProblem, WorkflowDocument, WorkflowEdge } from '../../shared/types.ts'
 
+/** 旧宿主不给来源键。派生实例有运行状态但没有状态文件，普通实例两者同时存在或同时缺失。 */
+export function isDerivedRun(
+  summary: Pick<InstanceSummary, 'sourceKey' | 'tracked' | 'statePath'> | undefined,
+): boolean {
+  return summary?.statePath === undefined && (!!summary?.sourceKey || summary?.tracked === true)
+}
+
 /** 只读来源在运行中只画已走过的步骤，回环的出口可能还没出现。仅调整展示，不改保存校验。 */
 export function visibleRunProblems(
   problems: readonly ValidationProblem[],

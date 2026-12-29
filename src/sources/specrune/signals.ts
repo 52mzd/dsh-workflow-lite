@@ -437,12 +437,15 @@ export function collectStepSignals(
   via: SignalVia,
   taskDir?: string,
   onSignal?: (id: string, at: number) => void,
+  implicit?: ReadonlyMap<string, string>,
 ): StepSignal[] {
   const own = log.boundary < 0 ? null : eventTime(log.events[log.boundary])
   const floor = own === null ? since : since === null ? own : Math.max(own, since)
   const signals: StepSignal[] = []
   const seen = new Set<string>()
-  const add = (id: string, inferred?: true, at?: number): void => {
+  const add = (raw: string, inferred?: true, at?: number): void => {
+    const id = implicit ? implicit.get(raw) : raw
+    if (id === undefined) return
     if (!inferred && at !== undefined) onSignal?.(id, at)
     if (seen.has(id)) return
     seen.add(id)
@@ -487,7 +490,8 @@ export function collectStepSignals(
   let started = log.boundary < 0 && since !== null
   let finished = false
   let hadWork = log.boundary < 0 && since !== null
-  // 本任务是否已经过审查（review.md 写入或显式 --step 2.2）：此后的源码写入算 2.3 修复。
+  // 只有指南明确保留审查角色，review.md 写入才能让后续源码写入算作修复。
+  const hasReview = !implicit || implicit.has('2.2')
   let reviewed = false
   for (let index = Math.max(0, log.boundary); index < log.events.length; index += 1) {
     const event = log.events[index] as { type?: unknown; data?: unknown }
@@ -503,7 +507,7 @@ export function collectStepSignals(
       const tool = callId === null ? undefined : callTool.get(callId)
       if (path !== null && tool !== undefined && WRITE_TOOLS.has(tool) && taskDir !== undefined) {
         const step = fileStepOf(path, taskDir, log.cwd)
-        if (step === '2.2') reviewed = true
+        if (hasReview && step === '2.2') reviewed = true
         if (step !== null) {
           if (step === '2.1') hadWork = true
           // 只给子代理的文件证据补时间（主会话写 prd.md 是常规动作，不该压过 --step，R1-6）。
@@ -542,7 +546,7 @@ export function collectStepSignals(
       for (const path of writtenPaths(event)) {
         if (taskDir === undefined) continue
         const step = fileStepOf(path, taskDir, cmdCwd)
-        if (step === '2.2') reviewed = true
+        if (hasReview && step === '2.2') reviewed = true
         if (step !== null) {
           if (step === '2.1') hadWork = true
           // 只给子代理的文件证据补时间（主会话写 prd.md 是常规动作，不该压过 --step，R1-6）。
@@ -605,24 +609,41 @@ async function jsonlCount(path: string, read: ProjectFiles['readText']): Promise
   }
 }
 
-/**
- * 1.5 完成标准推断：`prd.md` 有「验收标准」/「Acceptance Criteria」小节、且有非 `TBD` 的
- * `- [ ]` 条目，且 `implement.jsonl` / `check.jsonl` 都非空。
- *
- * 任务还没开始（没有 1.0/1.4 信号）时调用方不该调它——规划期的空壳 prd 不该算完成标准。
- */
+/** 只认验收标准章节中的任务清单。代码示例和相邻章节的勾选项都不作数。 */
+function hasAcceptanceItem(prd: string): boolean {
+  let acceptance = false
+  let fence = ''
+  for (const line of prd.split(/\r?\n/u)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1]
+    if (fence) {
+      if (marker?.startsWith(fence) && marker === line.trim()) fence = ''
+      continue
+    }
+    if (marker) {
+      fence = marker
+      continue
+    }
+    if (/^ {0,3}#{1,2}(?:[ \t]|$)/u.test(line)) {
+      acceptance = /^ {0,3}##[ \t]+(?:验收标准|Acceptance Criteria)[ \t]*$/iu.test(line)
+    } else if (acceptance && /^[ \t]*[-*+][ \t]+\[[ x]\][ \t]+(?!TBD\b)\S/iu.test(line)) {
+      return true
+    }
+  }
+  return false
+}
+
+/** 仅在已激活（1.4）后，验收项和两份非空上下文清单才可辅助展示 1.5。 */
 export async function inferCompletionCriteria(
   taskDir: string,
   files?: ProjectFiles,
 ): Promise<boolean> {
   // 任务目录没有 prd.md（规划空壳 / 目录不存在）：同步跳过，不做一次注定失败的异步读。
   const path = join(taskDir, 'prd.md')
-  if (files ? files.size(path) === undefined : !existsSync(path)) return false
-  const read = files?.readText ?? readFile
   try {
+    if (files ? files.size(path) === undefined : !existsSync(path)) return false
+    const read = files ? files.readText.bind(files) : readFile
     const prd = await read(path, 'utf8')
-    if (!/^##\s+(?:验收标准|Acceptance Criteria)\s*$/mu.test(prd)) return false
-    if (!/^-\s*\[\s*\]\s*(?!TBD\b)\S/mu.test(prd)) return false
+    if (!hasAcceptanceItem(prd)) return false
     const [implement, check] = await Promise.all([
       jsonlCount(join(taskDir, 'implement.jsonl'), read),
       jsonlCount(join(taskDir, 'check.jsonl'), read),

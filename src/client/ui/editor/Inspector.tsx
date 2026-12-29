@@ -27,6 +27,7 @@ import type { EmbeddedView } from '../../app/embeddedView.ts'
 import type { HostAccess } from '../../app/host.ts'
 import type { T } from '../../i18n.ts'
 import { type Edit, type FocusFile, findNode, type Selection } from '../../model/editor.ts'
+import { stepDetails } from '../../model/taskRequest.ts'
 import { type WhenKind, whenKind } from '../../model/whenKind.ts'
 import { PromptField } from '../files/PromptField.tsx'
 import { cx } from '../kit/cx.ts'
@@ -61,6 +62,7 @@ export interface InspectorProps {
   doc: WorkflowDocument
   analysis: GraphAnalysis
   selection: NonNullable<Selection>
+  readOnly?: boolean
   /** 刚加进来的空白步骤：面板一出来就把光标放进提示词。 */
   focusPrompt: boolean
   onEdit(edit: Edit): void
@@ -229,8 +231,7 @@ function NodePanel(props: InspectorProps & { node: StepNode }): React.JSX.Elemen
         <PromptField
           t={t}
           resetKey={key}
-          id={node.id}
-          data={node.data}
+          details={stepDetails(node.data, node.id, props.readOnly)}
           name={titleOf(node, node.id)}
           badge={<StepMark look={lookOf(node.id, node.data)} size={15} />}
           desktop={undefined}

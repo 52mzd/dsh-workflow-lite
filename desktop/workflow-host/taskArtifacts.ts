@@ -1,5 +1,5 @@
 /** Resolve the stock task example's file slots without persisting a project in a template. */
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { en, zh } from '../../src/client/i18n/library.ts'
 import { dispatch } from '../../src/host/rpc/dispatch.ts'
@@ -7,6 +7,8 @@ import { asRecord, ok, type RpcDeps, requireString } from '../../src/host/rpc/sh
 import { isResource } from '../../src/shared/model.ts'
 import type { WorkflowDocument } from '../../src/shared/types.ts'
 import { RUN_STAT_MAX, type RunLatestResponse } from '../../src/shared/wire/run.ts'
+import { artifactEvidence } from '../../src/sources/specrune/graph.ts'
+import { reviewSteps } from '../../src/sources/specrune/reviewSteps.ts'
 import type { FollowTask } from '../../src/sources/specrune/tasks.ts'
 import { artifact, artifactSlots } from '../shared/taskArtifact.ts'
 import { inside } from './workspaces.ts'
@@ -24,9 +26,35 @@ function pathFor(task: FollowTask, file: string) {
   return path
 }
 
+// A report or a context manifest can appear without changing task.json
+// or any of the four files that get their own resource cards.
+export function artifactSteps(task: FollowTask) {
+  return artifactEvidence(task.fact, task.files, reviewSteps(task.steps), task.steps).map(
+    (step) => step.id,
+  )
+}
+
+// The contents of either manifest or the PRD can change the criteria hint
+// without changing which document cards exist. Avoid reading them on every poll.
+export function criteriaRevision(task: FollowTask) {
+  if (!task.steps.some(({ id }) => id === '1.5')) return
+  return ['prd.md', 'implement.jsonl', 'check.jsonl'].map((name) => {
+    try {
+      const info = lstatSync(join(task.fact.taskDir, name))
+      return info.isFile() ? [info.size, info.mtimeMs, info.ino] : null
+    } catch {
+      return null
+    }
+  })
+}
+
 // The derived instance only contains files that existed when it was built.
 // A new document need not change task.json or produce another step event.
-export function artifactsChanged(task: FollowTask, document: WorkflowDocument) {
+export function artifactsChanged(
+  task: FollowTask,
+  document: WorkflowDocument,
+  hints = artifactSteps(task),
+) {
   for (const stem of artifactSlots) {
     const file = stem + '.md'
     const expected = existsSync(pathFor(task, file))
@@ -35,7 +63,10 @@ export function artifactsChanged(task: FollowTask, document: WorkflowDocument) {
     if (node && (!isResource(node) || node.data.items[0]?.value !== join(task.fact.taskRef, file)))
       return true
   }
-  return false
+  return hints.some(
+    (id) =>
+      task.steps.some((step) => step.id === id) && !document.nodes.some((node) => node.id === id),
+  )
 }
 
 // Absolute paths are scoped to the snapshot. Changing outputRoot instead would

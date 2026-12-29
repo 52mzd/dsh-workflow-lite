@@ -2,18 +2,26 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import type { HostAccess } from '../../src/client/app/host.ts'
 import type { Run } from '../../src/client/app/useRuns.ts'
 import type { Workflow } from '../../src/client/app/useWorkflow.ts'
 import { en, type T, zh } from '../../src/client/i18n.ts'
 import { PRESETS, presetData } from '../../src/client/model/library.ts'
 import { taskRequest } from '../../src/client/model/taskRequest.ts'
 import { QuickAdd } from '../../src/client/ui/canvas/QuickAdd.tsx'
+import { Inspector } from '../../src/client/ui/editor/Inspector.tsx'
 import { Library } from '../../src/client/ui/editor/Library.tsx'
 import { StepPanel } from '../../src/client/ui/editor/StepPanel.tsx'
 import { RunStepDetail } from '../../src/client/ui/run/RunStep.tsx'
 import { ShowCard } from '../../src/client/ui/show/ShowCard.tsx'
 import { analyzeGraph } from '../../src/shared/graph.ts'
-import { NODE_TYPE, type NodeData, type StepNode } from '../../src/shared/types.ts'
+import { setStepOutputs } from '../../src/shared/resources.ts'
+import {
+  NODE_TYPE,
+  type NodeData,
+  type StepNode,
+  type WorkflowDocument,
+} from '../../src/shared/types.ts'
 import { need } from '../support/need.ts'
 
 const tasks = [
@@ -84,6 +92,89 @@ function panel(t: T, id: string, seed?: NodeData) {
   )
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+}
+
+function stepViews(
+  t: T,
+  step: StepNode,
+  readOnly = false,
+  doc: WorkflowDocument = { nodes: [step], edges: [], viewport: { x: 0, y: 0, zoom: 1 } },
+) {
+  const analysis = analyzeGraph(doc)
+  const canvas = renderToStaticMarkup(
+    createElement(Inspector, {
+      t,
+      doc,
+      readOnly,
+      analysis,
+      selection: { kind: 'node', id: step.id },
+      focusPrompt: false,
+      onEdit: () => {},
+      onSelect: () => {},
+      onSeal: () => {},
+      onDuplicate: () => {},
+      onRemoveNode: () => {},
+      onSaveTemplate: async () => false,
+      onFocusFile: () => {},
+      host: {} as HostAccess,
+    }),
+  )
+  const run = renderToStaticMarkup(
+    createElement(RunStepDetail, {
+      t,
+      current: { view: { summary: readOnly ? { sourceKey: 'task' } : {} } } as Run,
+      snapshot: doc,
+      analysis,
+      step,
+      state: null,
+      taken: null,
+      verdicts: undefined,
+      answers: undefined,
+      made: {},
+      desktop: undefined,
+      onRerun: () => {},
+      onSelectNode: () => {},
+      onSelectEdge: () => {},
+      onFocusFile: () => {},
+      onViewPath: () => {},
+      onEditPrompt: () => {},
+      onSeal: () => {},
+    }),
+  )
+  const show = renderToStaticMarkup(
+    createElement(ShowCard, {
+      t,
+      doc,
+      id: step.id,
+      item: null,
+      readOnly,
+      run: undefined,
+      state: undefined,
+      files: undefined,
+      memories: undefined,
+      answers: undefined,
+      workflows: undefined,
+      runOrigin: undefined,
+      host: undefined,
+      mcp: null,
+      desktop: undefined,
+      at: { left: 0, top: 0 },
+      origin: step.position,
+      side: 'right',
+      room: 400,
+      aim: { track: () => {}, toward: () => false },
+      cardRef: { current: null },
+      leaving: false,
+      onOpen: () => {},
+      onPoint: () => {},
+    }),
+  )
+  return [canvas, run, show].map((view) => view.replaceAll('&lt;', '<').replaceAll('&gt;', '>'))
+}
+
+function artifactsOf(view: string) {
+  return need(view.split('data-testid="wl-step-artifacts"')[1]).split('</section>')[0]
 }
 
 describe.each([
@@ -156,69 +247,87 @@ describe.each([
     expect(taskRequest(renamed, '2.1')).toBeNull()
   })
 
-  it('切换语言后，个人模板、实例与展示卡只显示需求及其字数', () => {
+  it('切换语言后按界面语言显示产物，需求及字数独立于产物', () => {
     const source = dictionary === zh ? en : zh
     const preset = need(PRESETS.find(({ id }) => id === 'tasks-create-task'))
     const original = presetData(preset, (key) => source[key])
     const request = '核对🧪'
     const data = { ...original, prompt: need(taskRequest(original)).withText(request) }
     const step: StepNode = { id: 'copy', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
-    const doc = { nodes: [step], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }
-    const run = renderToStaticMarkup(
-      createElement(RunStepDetail, {
-        t,
-        current: {} as Run,
-        snapshot: doc,
-        analysis: analyzeGraph(doc),
-        step,
-        state: null,
-        taken: null,
-        verdicts: undefined,
-        answers: undefined,
-        made: {},
-        desktop: undefined,
-        onRerun: () => {},
-        onSelectNode: () => {},
-        onSelectEdge: () => {},
-        onFocusFile: () => {},
-        onViewPath: () => {},
-        onEditPrompt: () => {},
-        onSeal: () => {},
-      }),
-    )
-    const show = renderToStaticMarkup(
-      createElement(ShowCard, {
-        t,
-        doc,
-        id: step.id,
-        item: null,
-        run: undefined,
-        state: undefined,
-        files: undefined,
-        memories: undefined,
-        answers: undefined,
-        workflows: undefined,
-        runOrigin: undefined,
-        host: undefined,
-        mcp: null,
-        desktop: undefined,
-        at: { left: 0, top: 0 },
-        origin: step.position,
-        side: 'right',
-        room: 400,
-        aim: { track: () => {}, toward: () => false },
-        cardRef: { current: null },
-        leaving: false,
-        onOpen: () => {},
-        onPoint: () => {},
-      }),
-    )
-    for (const view of [panel(t, step.id, data), run, show]) {
+    const artifacts = artifactsOf(panel(t, preset.id))
+    for (const view of [panel(t, step.id, data), ...stepViews(t, step)]) {
+      expect(artifactsOf(view)).toEqual(artifacts)
+      expect(artifactsOf(view)).not.toContain(request)
       expect(view).toContain(`>${t('step.request')}<`)
       expect(view).toContain(`3 ${t('ins.chars')}`)
       expect(view).toContain(request)
       expect(view).not.toContain(source[preset.promptKey])
       expect(view).not.toContain(source['step.requestHeading'])
+    }
+  })
+
+  it('只读图按宿主确认的角色显示产物，保留既有来源，替换过的编号不决定步骤含义', () => {
+    const data = {
+      label: '2.4 审查',
+      prompt: '内置执行文字',
+      description: '文档推断 · 暂无执行记录',
+      taskPreset: 'review',
+    }
+    const step: StepNode = { id: '2.4', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
+    for (const view of stepViews(t, step, true)) {
+      expect(view).toContain(data.description)
+      expect(artifactsOf(view)).toContain('review.md')
+      expect(artifactsOf(view)).toContain('.specrune/workflow.md')
+      expect(view).not.toContain(data.prompt)
+      expect(view).not.toContain(t('step.requestPlaceholder'))
+      expect(view).not.toContain(t('run.noFiles'))
+    }
+    const custom = { label: data.label, prompt: '保留项目原文' }
+    for (const view of stepViews(t, { ...step, data: custom }, true)) {
+      expect(view).not.toContain('wl-step-artifacts')
+      expect(view).toContain(custom.prompt)
+      expect(view).not.toContain('wl-ins-prompt-card-edit')
+      expect(view).not.toContain('wl-run-prompt-edit')
+    }
+    for (const view of stepViews(t, step)) {
+      expect(view).not.toContain('wl-step-artifacts')
+      expect(view).toContain(data.prompt)
+    }
+  })
+
+  it('用户额外配置的写入文件与任务产物单独列出', () => {
+    const preset = need(PRESETS.find(({ id }) => id === 'tasks-research'))
+    const data = presetData(preset, t)
+    const path = 'extra.md'
+    const step: StepNode = { id: preset.id, type: NODE_TYPE, position: { x: 0, y: 0 }, data }
+    const doc: WorkflowDocument = { nodes: [step], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }
+    setStepOutputs(doc, step.id, [{ path }])
+    const mine = panel(t, preset.id, { ...data, output: path })
+    expect(mine).toContain('wl-output-item')
+    expect(mine).toContain(t('out.additional'))
+    const views = stepViews(t, step, false, doc)
+    const [canvas, run] = views
+    expect(canvas).toContain('data-testid="wl-step-resource"')
+    expect(run).toContain('wl-run-step-outputs')
+    expect(run).not.toContain(t('run.noLinkedFiles'))
+    for (const view of [mine, ...views]) {
+      expect(view).toContain(path)
+      expect(artifactsOf(view)).toContain('research/<slug>.md')
+      expect(artifactsOf(view)).not.toContain(path)
+    }
+  })
+
+  it('改写的预设保留原文和普通产出提示', () => {
+    const preset = need(PRESETS.find(({ id }) => id === 'tasks-review'))
+    const data = presetData(preset, t)
+    data.prompt += ' 用户自行改写'
+    const mine = panel(t, preset.id, data)
+    expect(mine).toContain(t('out.unsetHint'))
+    const views = stepViews(t, { id: '2.2', type: NODE_TYPE, position: { x: 0, y: 0 }, data })
+    expect(views[1]).toContain(t('run.noFiles'))
+    for (const view of [mine, ...views]) {
+      expect(view).toContain('用户自行改写')
+      expect(view).not.toContain('wl-step-artifacts')
     }
   })
 
@@ -232,9 +341,7 @@ describe.each([
       expect(view).toContain('wl-step-copy')
       expect(view).not.toContain('wl-step-prompt')
       expect(view).not.toContain('wl-output-item')
-      const artifacts = need(view.split('data-testid="wl-step-artifacts"')[1]).split(
-        '</section>',
-      )[0]
+      const artifacts = artifactsOf(view)
       const preset = need(PRESETS.find((preset) => preset.id === id))
       const data = presetData(preset, t)
       expect(view).toContain(data.description)
@@ -243,6 +350,14 @@ describe.each([
       expect(mine).toContain(t('step.requestPlaceholder'))
       expect(mine).toContain(`0 ${t('ins.chars')}`)
       expect(mine).not.toContain(t(preset.promptKey))
+      const step: StepNode = { id: 'copy', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
+      for (const detail of [mine, ...stepViews(t, step)]) {
+        expect(artifactsOf(detail)).toEqual(artifacts)
+        expect(detail).not.toContain(t(preset.promptKey))
+        expect(detail).not.toContain(t('out.unsetHint'))
+        expect(detail).not.toContain(t('run.noFiles'))
+        expect(detail).not.toContain('wl-output-item')
+      }
       expect(data).not.toHaveProperty('output')
       expect(view).not.toMatch(/research-notes\.md|changes\.md|fix-notes\.md/)
       expect(data.prompt).not.toMatch(/research-notes\.md|changes\.md|fix-notes\.md/)

@@ -15,7 +15,9 @@
 
 import type { DerivedRuns } from '../../host/runs/derived.ts'
 import { listProjectionSlugs, readProjection } from './cache.ts'
-import { deriveDocument, resolveSteps, stepsFromDocument } from './graph.ts'
+import { deriveDocument, resolveHistorySteps, stepsFromDocument } from './graph.ts'
+import { recordedSteps } from './projection.ts'
+import { reviewSteps } from './reviewSteps.ts'
 import { readTriggeredSteps, type SessionQueryLike } from './steps.ts'
 import { followPatch } from './task.ts'
 import type { FollowIndex } from './tasks.ts'
@@ -41,14 +43,14 @@ export interface RestoreDeps {
 }
 
 /**
- * 按投影把派生实例建回来。
+ * 按投影把派生实例建回来，返回本次核实过的工作流定义供只读详情复用。
  *
  * 同一个数据目录里 30 秒最多扫一次：界面刷新列表时不该每次都全量扫任务目录。
  */
 export async function restoreDerivedInstances(
   deps: RestoreDeps,
   session: string | undefined,
-): Promise<void> {
+): Promise<FollowIndex | undefined> {
   if (session === undefined && !deps.restoreAsHistory) return
   const now = Date.now()
   const last = restoredAt.get(deps.derived)
@@ -83,17 +85,24 @@ export async function restoreDerivedInstances(
               // 只看主会话（不为几十个子代理会话再读一遍）；且**只信本任务的记录**。
               skipChildren: true,
               requireScoped: true,
+              defs: task.steps,
             })
           : []
       // 步骤集合统一走 `resolveSteps`（并集 + 按定义展示 + 产物证据兜底 + 按定义排序）。
-      const resolved = resolveSteps({
+      const { steps: resolved } = await resolveHistorySteps({
         defs: task.steps,
         phase: task.fact.phase,
         projection,
         fresh: triggered,
         taskDir: task.fact.taskDir,
+        files: task.files,
       })
-      const document = deriveDocument({ task: task.fact, steps: resolved })
+      const document = deriveDocument({
+        task: task.fact,
+        steps: resolved,
+        roles: reviewSteps(task.steps),
+        files: task.files,
+      })
       const owner = deps.restoreAsHistory ? undefined : projection.session
       deps.derived.ensure({
         workflow: task.name,
@@ -103,11 +112,14 @@ export async function restoreDerivedInstances(
         ...(owner === undefined ? { restored: true as const } : { session: owner }),
         cwd: task.fact.repoRoot,
       })
-      // 受管任务分开保存执行证据与展示顺序。旧投影和插件没有当前步骤时仍按阶段恢复。
-      const current = deps.restoreAsHistory ? projection.currentStep : undefined
-      let steps = current === undefined ? resolved : projection.steps
-      // 拿不到事件时间（会话里认不出这个任务，比如别的会话跑的）：用**投影自己记的写入时刻**兜底，
-      // 别回退 `now`——否则实例的「建立/更新」显示成「打开 app 的时刻」，像刚跑过一样。
+      // 只读历史没有当前步骤时不能以阶段首步冒充活动游标。
+      let steps = recordedSteps(resolved, projection, triggered)
+      if (steps.length === 0) continue
+      const current =
+        deps.restoreAsHistory && steps.some((step) => step.id === projection.currentStep)
+          ? projection.currentStep
+          : undefined
+      // 保存时间只为已核实但缺少事件时间的执行记录兜底，避免显示成打开实例的时刻。
       if (steps.every((step) => step.at === undefined)) {
         const saved = Date.parse(projection.savedAt)
         const fallback = Number.isNaN(saved) ? projection.cursor.time : saved
@@ -115,16 +127,15 @@ export async function restoreDerivedInstances(
           steps = steps.map((step) => ({ ...step, at: fallback }))
         }
       }
-      if (steps.length > 0) {
-        const patch = followPatch(
-          { steps, recorded: current !== undefined },
-          task.fact,
-          current ?? null,
-        )
-        if (patch !== null) deps.derived.apply(task.name, patch)
-      }
+      const patch = followPatch(
+        { steps, recorded: deps.restoreAsHistory },
+        task.fact,
+        current ?? null,
+      )
+      if (patch !== null) deps.derived.apply(task.name, patch)
     } catch {
       // 任务已删 / 投影读不出：跳过它，别让整个列表失败。
     }
   }
+  return index
 }

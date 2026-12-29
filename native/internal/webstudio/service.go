@@ -11,8 +11,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/follow"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/projects"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/ring"
 	"github.com/52mzd/dsh-workflow-lite/native/internal/upstream"
 )
 
@@ -37,6 +39,7 @@ type workspace struct {
 	life     context.Context
 	stop     context.CancelFunc
 	managed  managedHistory
+	archives ring.ArchiveHistory
 	mu       sync.Mutex
 	scanning *workspaceScan
 }
@@ -160,26 +163,57 @@ type service interface {
 }
 
 // Match the string and /api forms accepted by workflow-host/runtime.ts.
-// Only reads using a derived graph or instance can become stale here.
-// Never discard a write acknowledgement or replay the original request.
-func readsProjection(req upstream.Request) bool {
+func rpcEndpoint(req upstream.Request) string {
 	if req.Method != "rpc" {
-		return false
+		return ""
 	}
 	var target string
 	if json.Unmarshal(req.Target, &target) != nil {
 		var api struct{ Channel, Endpoint string }
 		if json.Unmarshal(req.Target, &api) != nil || api.Channel != "/api" {
-			return false
+			return ""
 		}
 		target = api.Endpoint
 	}
-	switch strings.TrimPrefix(target, "workflow-lite/") {
+	return strings.TrimPrefix(target, "workflow-lite/")
+}
+
+// Only reads using a derived graph or instance can become stale here.
+// Never discard a write acknowledgement or replay the original request.
+func readsProjection(req upstream.Request) bool {
+	switch rpcEndpoint(req) {
 	case "graph/list", "graph/load", "plan/build", "run/list", "run/load", "run/latest",
 		"run/file", "run/lines", "run/image", "run/stat", "run/dir", "run/history":
 		return true
 	}
 	return false
+}
+
+// Only the selected progress view may consult an archive. Resolve its
+// opaque source against this scan, never a renderer-supplied path or title.
+func selectedArchive(req upstream.Request, entries []follow.Entry) (follow.Entry, bool) {
+	var args struct{ Name, SourceKey, View, ID string }
+	endpoint := rpcEndpoint(req)
+	if (endpoint != "graph/load" && endpoint != "run/load") || json.Unmarshal(req.Args, &args) != nil {
+		return follow.Entry{}, false
+	}
+	key := args.SourceKey
+	if endpoint == "run/load" {
+		var derived bool
+		if key, derived = strings.CutPrefix(args.ID, "derived-"); !derived {
+			return follow.Entry{}, false
+		}
+	} else if strings.TrimSpace(args.Name) == "" || args.View != "" && args.View != "progress" {
+		return follow.Entry{}, false
+	}
+	if len(key) == 64 {
+		for _, e := range entries {
+			if e.Archived && !e.Recreated && e.Generation != "" && evidence.ProjectionKey(req.Root, e.Ref, e.Generation) == key {
+				return e, true
+			}
+		}
+	}
+	return follow.Entry{}, false
 }
 
 func (ws *workspace) request(ctx context.Context, h service, req upstream.Request) (json.RawMessage, error) {
@@ -192,6 +226,24 @@ func (ws *workspace) request(ctx context.Context, h service, req upstream.Reques
 	if err != nil {
 		return nil, err
 	}
+	var current func() bool
+	if entry, ok := selectedArchive(req, entries); ok {
+		// This scan is private to this selection. Either closing the
+		// workspace or cancelling the individual read should stop it.
+		scan, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(ws.context(), cancel)
+		defer stop()
+		var extra []upstream.Session
+		extra, current, err = ws.archives.Read(scan, ws.path, ws.identity, entries, entry, rows)
+		if err != nil {
+			return nil, err
+		}
+		if len(extra) != 0 {
+			// The base scan is shared with other concurrent requests.
+			rows = append(rows[:len(rows):len(rows)], extra...)
+		}
+	}
 	req.Sessions, err = ws.managedSessions(entries, rows)
 	if err != nil {
 		return nil, err
@@ -203,6 +255,9 @@ func (ws *workspace) request(ctx context.Context, h service, req upstream.Reques
 		}
 		if err := ws.validateRead(entries); err != nil {
 			return nil, err
+		}
+		if current != nil && !current() {
+			return nil, errors.New("任务的归档记录已变化，请刷新。")
 		}
 	}
 	return result, err

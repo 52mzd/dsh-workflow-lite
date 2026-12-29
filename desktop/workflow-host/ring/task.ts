@@ -3,7 +3,7 @@ import { lstat, open, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { workflowNameFor } from '../../../src/sources/specrune/graph.ts'
-import type { ProjectFiles } from '../../../src/sources/specrune/projectFiles.ts'
+import { hasResearchReport, type ProjectFiles } from '../../../src/sources/specrune/projectFiles.ts'
 import { readFollowTask } from '../../../src/sources/specrune/tasks.ts'
 import { artifactSlots } from '../../shared/taskArtifact.ts'
 
@@ -22,6 +22,8 @@ function projectFiles(root: string, dir: string): ProjectFiles {
     ...Array.from(artifactSlots, (stem) => join(dir, stem + '.md')),
   ])
   return {
+    // Only report existence is needed. Never admit research files to readText.
+    hasResearch: (taskDir) => taskDir === dir && hasResearchReport(dir),
     size(path) {
       if (!allowed.has(path)) return
       try {

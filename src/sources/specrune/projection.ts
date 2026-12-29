@@ -3,9 +3,8 @@
  * 仓库文件的访问由各宿主负责，这里只消费事实。
  */
 
-import { isStep } from '../../shared/model.ts'
-import type { WorkflowDocument } from '../../shared/types.ts'
-import { nativeReviewSteps, type ReviewSteps } from './reviewSteps.ts'
+import { NODE_TYPE, type WorkflowDocument } from '../../shared/types.ts'
+import { nativeReviewSteps, type ReviewSteps, reviewSteps } from './reviewSteps.ts'
 import type { TriggeredStep, WorkflowStep } from './stepDefinitions.ts'
 
 /** `specrune-task` 服务交过来的任务事实（字段与约束见 `SPECRUNE-BRIDGE.md`）。 */
@@ -57,16 +56,85 @@ export const SPECRUNE_STEP_PRESETS: Readonly<Record<string, SpecruneStepPreset>>
 }
 
 /** 同一个编号在不同指南里含义不同。非默认工作流只复用已知角色的预设。 */
+function standardId(id: string, roles: ReviewSteps): string | undefined {
+  if (id === roles.work) return nativeReviewSteps.work
+  if (id === roles.review) return nativeReviewSteps.review
+  if (id === roles.fix) return nativeReviewSteps.fix
+  if (id === roles.exit) return nativeReviewSteps.exit
+  if (id === roles.rollback) return '2.4'
+  if (roles.review === '2.4') return TDD_PRESETS[id]
+  return roles.review === nativeReviewSteps.review ? id : undefined
+}
+
 export function stepPreset(
   id: string,
   roles: ReviewSteps = nativeReviewSteps,
 ): SpecruneStepPreset | undefined {
-  if (id === roles.work) return SPECRUNE_STEP_PRESETS[nativeReviewSteps.work]
-  if (id === roles.review) return SPECRUNE_STEP_PRESETS[nativeReviewSteps.review]
-  if (id === roles.fix) return SPECRUNE_STEP_PRESETS[nativeReviewSteps.fix]
-  if (id === roles.exit) return SPECRUNE_STEP_PRESETS[nativeReviewSteps.exit]
-  if (id === roles.rollback) return SPECRUNE_STEP_PRESETS['2.4']
-  return roles.review === nativeReviewSteps.review ? SPECRUNE_STEP_PRESETS[id] : undefined
+  const original = standardId(id, roles)
+  return original ? SPECRUNE_STEP_PRESETS[original] : undefined
+}
+
+/** TDD 指南没有独立调研步骤，收尾的编号也比默认指南提前一项。 */
+const TDD_PRESETS: Readonly<Record<string, string>> = {
+  '1.0': '1.0',
+  '1.1': '1.1',
+  '1.2': '1.3',
+  '1.3': '1.4',
+  '3.2': '3.3',
+  '3.3': '3.4',
+}
+
+/** 内核指南和旧版短标题。编号与角色都相同的自定义操作仍须保留项目原文。 */
+const GUIDE_TITLES: Readonly<Record<string, RegExp>> = {
+  'create-task': /^Create task$/i,
+  explore: /^(?:Requirement exploration|Explore|需求)$/i,
+  research: /^Research$/i,
+  context: /^Configure context$/i,
+  activate: /^Activate task$/i,
+  criteria: /^(?:Completion|Done) criteria$/i,
+  implement: /^(?:Implement|Green\s*[-–—]\s*implement to pass|实施)$/i,
+  review: /^Review(?:\s*[-–—]\s*fresh check)?$/i,
+  fix: /^Fix(?: findings and re-review)?$/i,
+  rollback: /^Roll ?back$/i,
+  retrospective: /^(?:Debug )?retrospective$/i,
+  'spec-update': /^(?:Spec update|Update specs?)$/i,
+  commit: /^Commit(?: changes| and open the PR)?$/i,
+  report: /^(?:Summarise|Wrap-up reminder|Finish|Record and archive on the branch)$/i,
+}
+
+export function standardPreset(
+  { id, title }: WorkflowStep,
+  roles?: ReviewSteps,
+): SpecruneStepPreset | undefined {
+  const preset = stepPreset(id, roles)
+  if (preset && (title === preset.label || GUIDE_TITLES[preset.preset]?.test(title))) return preset
+  return undefined
+}
+
+/** 旧版短标题只用于核对已有会话信号，不能替换项目原文或凭文档推断进度。 */
+const SIGNAL_TITLES: Readonly<Record<string, RegExp>> = {
+  '1.0': /^(?:Create|创建)$/i,
+  '1.1': /^(?:PRD|Plan)$/i,
+  '1.2': /^研究$/,
+  '1.3': /^Context$/i,
+  '1.4': /^(?:Start|Activate|激活)$/i,
+  '2.1': /^Work$/i,
+  '2.2': /^(?:Check|评审|审核)$/i,
+  '2.3': /^Repair$/i,
+  '3.4': /^(?:Wrap up|归档)$/i,
+}
+
+/** 无显式编号的会话信号按标准角色查项目编号。没有相符标题时，编号相同也不能算执行过。 */
+export function implicitStepIds(defs: readonly WorkflowStep[]): Map<string, string> {
+  const roles = reviewSteps(defs)
+  const ids = new Map<string, string>()
+  for (const step of defs) {
+    const id = standardId(step.id, roles)
+    if (id && (standardPreset(step, roles) || SIGNAL_TITLES[id]?.test(step.title))) {
+      ids.set(id, step.id)
+    }
+  }
+  return ids
 }
 
 /**
@@ -101,7 +169,7 @@ function firstStep(steps: readonly WorkflowStep[], phase: TaskFact['phase']): Wo
 export interface ShownStep extends WorkflowStep {
   via?: 'subagent'
   active?: true
-  /** 推断步骤（1.5 / 2.4）：卡片上标「（推断）」/「（可能回滚）」。 */
+  /** 仅凭文档、旧图结构或操作推断的步骤，不能据此推进实例。 */
   inferred?: true
   /** 触发这一步的会话事件时间（epoch 毫秒）：派生实例据此给甘特条真实区间。 */
   at?: number
@@ -116,7 +184,9 @@ export interface ShownStep extends WorkflowStep {
  */
 export function markActiveStep(steps: readonly ShownStep[], id: string | null): ShownStep[] {
   if (id === null) return [...steps]
-  return steps.map((step) => (step.id === id ? { ...step, active: true as const } : step))
+  return steps.map((step) =>
+    step.id === id && !step.inferred ? { ...step, active: true as const } : step,
+  )
 }
 
 /**
@@ -154,22 +224,34 @@ export function shownSteps(
 }
 
 /**
- * 产物证据：任务目录里已有**实质内容**的任务文档 → 对应步骤一定做过。
- * 会话信号可能缺失（老投影没记 owner、会话记录被清、写入方式没被识别）——这是兜底。
+ * 任务目录中的文档只补展示，不能证明步骤执行。
  * 阈值 800 字节：`specrune task create` 的 prd 骨架远小于它（实测所有真实 prd ≥ 1KB）。
  */
 export function artifactEvidence(
   size: (name: string) => number,
   roles: ReviewSteps = nativeReviewSteps,
+  defs?: readonly WorkflowStep[],
+  hasResearch?: () => boolean,
 ): TriggeredStep[] {
+  // 有项目定义时只认已核实的语义，同一编号在 TDD 中可能对应其他步骤。
+  const ids = new Map<string, string>()
+  for (const step of defs ?? []) {
+    const preset = standardPreset(step, roles)
+    if (preset) ids.set(preset.preset, step.id)
+  }
+  const explore = defs ? ids.get('explore') : '1.1'
+  const research = ids.get('research')
+  const context = defs ? ids.get('context') : '1.3'
+  const review = defs ? ids.get('review') : roles.review
   const out: TriggeredStep[] = []
-  if (['prd.md', 'design.md', 'implement.md'].some((name) => size(name) > 800)) {
-    out.push({ id: '1.1', via: 'main' })
+  if (explore && ['prd.md', 'design.md', 'implement.md'].some((name) => size(name) > 800)) {
+    out.push({ id: explore, via: 'main' })
   }
-  if (['implement.jsonl', 'check.jsonl'].some((name) => size(name) > 0)) {
-    out.push({ id: '1.3', via: 'main' })
+  if (research && hasResearch?.()) out.push({ id: research, via: 'main', inferred: true })
+  if (context && ['implement.jsonl', 'check.jsonl'].some((name) => size(name) > 0)) {
+    out.push({ id: context, via: 'main' })
   }
-  if (size('review.md') > 0) out.push({ id: roles.review, via: 'main' })
+  if (review && size('review.md') > 0) out.push({ id: review, via: 'main' })
   return out
 }
 
@@ -191,7 +273,13 @@ export function unionSteps(
       ...(typeof step.at === 'number' ? { at: step.at } : {}),
     })
   }
-  for (const step of fresh) map.set(step.id, { ...map.get(step.id), ...step })
+  for (const step of fresh) {
+    const old = map.get(step.id)
+    // 推断不能覆盖已核实的执行，真记录也不能继承推断的标记或时间。
+    if (old && !old.inferred && step.inferred) continue
+    if (!old || old.inferred) map.set(step.id, step)
+    else map.set(step.id, { ...old, ...step, ...(old.via === 'subagent' && { via: old.via }) })
+  }
   return [...map.values()]
 }
 
@@ -201,7 +289,16 @@ export interface ResolveStepsInput {
   defs: readonly WorkflowStep[]
   phase: TaskFact['phase']
   /** 投影缓存；`null` 表示没有投影。 */
-  projection: { steps?: readonly ShownStep[]; document?: WorkflowDocument } | null
+  projection: {
+    version?: number
+    signals?: number
+    steps?: readonly ShownStep[]
+    document?: WorkflowDocument
+    currentStep?: string
+    task?: Pick<TaskFact, 'phase'>
+  } | null
+  /** 宿主已逐份校验多路缓存，合并后不能再根据某一份的版本认领其他卡片。 */
+  confirmed?: ReadonlySet<string>
   /** 本次重算出来的步骤（空 = 没重算）。 */
   fresh: readonly TriggeredStep[]
   artifacts: readonly TriggeredStep[]
@@ -209,38 +306,99 @@ export interface ResolveStepsInput {
 
 /**
  * 派生图的步骤集合**只能**从这里算（看图加载 / 实例恢复 / 跟随缓存 / 派发计划都调它）。
- * 四条规则（缺一条就会复现 2026-12-07 那批 bug）：
- * 1. **并集**：重算只认出几步时，不能丢掉投影已有的步骤；
- * 2. **按定义展示**：`shownSteps` 用任务定义补 title / 顺序；
- * 3. **产物证据兜底**：任务文档已有实质内容就算这一步做过（老投影没有 owner 会话时也能补）；
- * 4. **顺序由定义决定**：`withArtifactEvidence` 按 `defs` 重排，追加末尾会连错相邻链。
+ * 图、旧步骤和新记录均可能不完整。按当前定义补标题、排序，保留旧编号的相对顺序。
+ * 旧记录可用同号调用补时间，新调用与文档不能凭空引入未定义的编号。
  */
 export function resolveSteps(input: ResolveStepsInput): ShownStep[] {
   const { defs, phase, projection, fresh, artifacts } = input
-  let base: WorkflowStep[]
-  if (projection !== null && fresh.length === 0) {
-    // 没重算：投影的 `document` + `steps` 就是完整结构（保留定义外的历史 id，别过滤掉）。
-    base = mergeSteps(projection.document ?? EMPTY_DOCUMENT, projection.steps ?? [])
-  } else {
-    const union = projection === null ? fresh : unionSteps(projection.steps ?? [], fresh)
-    base = shownSteps(defs, union, phase)
+  const saved = mergeSteps(projection?.document, projection?.steps ?? [])
+  const confirmed = input.confirmed ?? recordedStepIds(projection)
+  const defined = new Set(defs.map((step) => step.id))
+  const previous = new Set(saved.filter((step) => !step.inferred).map((step) => step.id))
+  const current = fresh.filter((step) => defined.has(step.id) || previous.has(step.id))
+  // 早期版本会把单独的阶段预览一起存入 steps。没有来源、时间或游标时只保留展示。
+  const only = saved.length === 1 ? saved[0] : undefined
+  if (
+    current.length &&
+    only &&
+    !only.at &&
+    !only.via &&
+    !only.inferred &&
+    !confirmed.has(only.id) &&
+    only.id === firstStep(defs, projection?.task?.phase ?? phase)[0]?.id
+  ) {
+    saved.pop()
   }
-  // 补进来的步骤没有 `at`（不影响时间推断：拿不到时间时调用方有 `savedAt` 兜底）。
-  return withArtifactEvidence(defs, artifacts, base) as ShownStep[]
+  // 旧标题卡只提供结构。后到的实际回执仍能接管同号卡片。
+  for (const step of saved) {
+    if (!confirmed.has(step.id)) step.inferred = true
+  }
+  const combined = unionSteps(saved, current)
+  // 没有新增记录时，保留旧编号在原图中的位置；新记录到达后按定义排列，旧编号留在末尾。
+  const keep = new Set(combined.map((step) => step.id))
+  const order = keep.size ? defs.filter((step) => keep.has(step.id)) : [...defs]
+  for (const [index, { id, title }] of saved.entries()) {
+    if (defined.has(id)) continue
+    if (current.length) order.push({ id, title })
+    else order.splice(index, 0, { id, title })
+  }
+  const base = projection && combined.length === 0 ? [] : shownSteps(order, combined, phase)
+  if (!combined.length && base[0] && artifacts.some((item) => item.id === base[0]?.id)) {
+    base[0] = { ...base[0], inferred: true }
+  }
+  return withArtifactEvidence(defs, artifacts, base)
 }
 
-const EMPTY_DOCUMENT: WorkflowDocument = {
-  nodes: [],
-  edges: [],
-  viewport: { x: 0, y: 0, zoom: 1 },
+/**
+ * 非托管旧投影曾把文档卡和预览卡一起写入 steps。只认有来源或有效事件时间的记录。
+ * 有受管游标的步骤表及已知只保存执行记录的版本允许无时间回执。未知版本逐条核实。
+ */
+export function recordedStepIds(
+  projection: ResolveStepsInput['projection'] | undefined,
+): Set<string> {
+  const steps = projection?.steps ?? []
+  const cursor = projection?.currentStep
+  const receipts =
+    (projection?.version === 6 && projection.signals === 8) ||
+    (typeof cursor === 'string' &&
+      STEP_ID.test(cursor) &&
+      steps.some((step) => step?.id === cursor && !step.inferred))
+  const ids = new Set<string>()
+  for (const step of steps) {
+    if (typeof step?.id !== 'string' || !STEP_ID.test(step.id) || step.inferred) continue
+    // 旧缓存会显式保存 main。现在的展示类型只保留 subagent。
+    const via: unknown = step.via
+    if (
+      receipts ||
+      via === 'main' ||
+      via === 'subagent' ||
+      (typeof step.at === 'number' && step.at > 0 && Number.isFinite(new Date(step.at).getTime()))
+    ) {
+      ids.add(step.id)
+    }
+  }
+  return ids
+}
+
+/** 执行记录只能来自步骤表或本次调用。旧图、阶段预览和文档均可单独形成展示卡。 */
+export function recordedSteps(
+  shown: readonly ShownStep[],
+  projection: ResolveStepsInput['projection'],
+  fresh: readonly TriggeredStep[],
+): ShownStep[] {
+  const known = recordedStepIds(projection)
+  for (const step of fresh) {
+    if (!step.inferred) known.add(step.id)
+  }
+  return shown.filter((step) => !step.inferred && known.has(step.id))
 }
 
 /** 把产物证据补进步骤列表（缺的才补，标题用任务定义）。 */
 export function withArtifactEvidence(
   defs: readonly WorkflowStep[],
   artifacts: readonly TriggeredStep[],
-  steps: readonly WorkflowStep[],
-): WorkflowStep[] {
+  steps: readonly ShownStep[],
+): ShownStep[] {
   const have = new Set(steps.map((step) => step.id))
   const extra = artifacts.filter((entry) => !have.has(entry.id))
   // 没有要补的步骤就**原样返回**（尊重投影里已有的顺序）：重排只在「补了东西」时做，
@@ -249,17 +407,15 @@ export function withArtifactEvidence(
   const keep = new Set([...have, ...extra.map((entry) => entry.id)])
   const byId = new Map(steps.map((step) => [step.id, step]))
   // **按任务定义的步骤顺序重排**：追加到末尾会把 1.1 排到最后、还和 2.2 连成相邻链（实测事故）。
-  const ordered = defs.filter((step) => keep.has(step.id)).map((step) => byId.get(step.id) ?? step)
+  const ordered = defs
+    .filter((step) => keep.has(step.id))
+    .map((step) => byId.get(step.id) ?? { ...step, inferred: true as const })
   // 定义里没有的（测试哨兵、旧图遗留 id）保持原相对顺序，追加在末尾。
   const defined = new Set(defs.map((step) => step.id))
   const rest = steps.filter((step) => !defined.has(step.id))
   return [...ordered, ...rest]
 }
 
-/**
- * 从图里提取步骤（不带 `at`）：旧格式投影的 `steps` 被清空时，图里的步骤节点仍能用来重建结构——
- * 让资源路径按**当前** `taskDir` 重新算（任务归档后投影里记的还是旧目录）。
- */
 /** 步骤编号的形状（`1.1`、`2.4`）：任务占位节点（`task`）不算步骤。 */
 const STEP_ID = /^\d+\.\d+$/u
 
@@ -268,13 +424,21 @@ const STEP_ID = /^\d+\.\d+$/u
  * 旧格式投影的 `steps` 被清空时，图里的步骤节点仍能用来重建结构。
  */
 export function stepsFromDocument(document: WorkflowDocument): ShownStep[] {
-  return document.nodes
-    .filter((node) => isStep(node) && STEP_ID.test(node.id))
-    .map((node) => {
-      const data = node.data as { label?: unknown }
-      const title = typeof data.label === 'string' ? data.label : node.id
-      return { id: node.id, title }
-    })
+  const steps: ShownStep[] = []
+  for (const node of document.nodes) {
+    // 最初的投影省略 type 或写作 step，不能把其他类型（包括控制卡）当成步骤。
+    if (typeof node?.id !== 'string' || !STEP_ID.test(node.id)) continue
+    const type: unknown = node.type
+    if (type !== undefined && type !== NODE_TYPE && type !== 'step') continue
+    const data = node.data as { label?: unknown } | undefined
+    const label = typeof data?.label === 'string' ? data.label : ''
+    const title =
+      label === node.id || label.startsWith(`${node.id} `)
+        ? label.slice(node.id.length).trim()
+        : label
+    steps.push({ id: node.id, title, inferred: true })
+  }
+  return steps
 }
 
 /**
@@ -284,20 +448,18 @@ export function stepsFromDocument(document: WorkflowDocument): ShownStep[] {
  * 为什么不用单侧：旧格式投影的 `steps` 可能被清空、或与图对不上；只用 `steps` 会丢图里的步骤，
  * 只用图会丢 `via`（子代理）/ `inferred`（推断）标记。
  */
-export function mergeSteps(document: WorkflowDocument, steps: readonly ShownStep[]): ShownStep[] {
-  const docSteps = stepsFromDocument(document)
-  const byId = new Map(steps.map((step) => [step.id, step]))
-  const merged: ShownStep[] = []
-  const seen = new Set<string>()
-  for (const step of docSteps) {
-    const known = byId.get(step.id)
-    merged.push(known === undefined ? step : { ...step, ...known })
-    seen.add(step.id)
+export function mergeSteps(
+  document: WorkflowDocument | undefined,
+  steps: readonly ShownStep[],
+): ShownStep[] {
+  const byId = new Map<string, ShownStep>()
+  if (document) {
+    for (const step of stepsFromDocument(document)) byId.set(step.id, step)
   }
-  // 图里没画到的步骤（投影 `steps` 里有）：图会由 `deriveDocument` 按步骤表重新生成，补在后面。
   for (const step of steps) {
-    if (seen.has(step.id) || !STEP_ID.test(step.id)) continue
-    merged.push(step)
+    if (typeof step?.id !== 'string' || !STEP_ID.test(step.id)) continue
+    const title = typeof step.title === 'string' ? step.title : (byId.get(step.id)?.title ?? '')
+    byId.set(step.id, { ...step, title })
   }
-  return merged
+  return [...byId.values()]
 }

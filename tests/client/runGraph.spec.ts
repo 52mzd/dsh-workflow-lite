@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { initialState, reduce } from '../../src/client/model/editor.ts'
-import { lockedSteps, revertChange, visibleRunProblems } from '../../src/client/model/runGraph.ts'
+import {
+  isDerivedRun,
+  lockedSteps,
+  revertChange,
+  visibleRunProblems,
+} from '../../src/client/model/runGraph.ts'
 import { graphChanges } from '../../src/shared/graphDiff.ts'
 import { initialRunState } from '../../src/shared/runState.ts'
 import { NODE_TYPE, type WorkflowDocument, type WorkflowEdge } from '../../src/shared/types.ts'
@@ -28,6 +33,16 @@ const BASE: WorkflowDocument = {
 }
 
 describe('runGraph', () => {
+  it('只读实例兼容没有来源键的派生图，普通状态文件与未跟踪实例保留编辑能力', () => {
+    expect(isDerivedRun({ sourceKey: 'project/task' })).toBe(true)
+    expect(isDerivedRun({ tracked: true })).toBe(true)
+    expect(isDerivedRun({ tracked: true, statePath: 'state.yaml' })).toBe(false)
+    expect(isDerivedRun({ statePath: 'state.yaml' })).toBe(false)
+    expect(isDerivedRun({ tracked: false })).toBe(false)
+    expect(isDerivedRun({})).toBe(false)
+    expect(isDerivedRun(undefined)).toBe(false)
+  })
+
   it('仅在未编辑的实时派生图上略去尚未观察到出口的回环警告', () => {
     const loop = {
       ...BASE,

@@ -404,6 +404,34 @@ func TestArchivedVisitFromBoundedSessionRecord(t *testing.T) {
 	}
 }
 
+func TestArchivedVisitRevokedDuringProjection(t *testing.T) {
+	h := &mockHost{result: []byte(`{"steps":[],"owners":["codex_s"],"visits":[{"id":"1.4","at":20}],"canvas":{}}`)}
+	db, scope := fixture(t, h)
+	dir, item := documentFixture(t, db, &scope)
+	destination := filepath.Join(dir, "tasks/archive/2026-12/12-22-data")
+	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, docTask), destination); err != nil {
+		t.Fatal(err)
+	}
+	codexLog(t, scope.Current, "s", 20)
+	putDocument(t, dir, "sessions/r.md", "---\nid: r\ntask: data\nsession: codex_s\nplatform: codex\ncreated: 1970-01-01T00:00:00.025Z\n---\n")
+	h.beforeReturn = func() {
+		h.beforeReturn = nil
+		if err := os.Remove(filepath.Join(dir, "sessions/r.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh := read[any](t, db, scope, request{Route: "task-refresh", ID: item.ID})
+	if raw, _ := json.Marshal(refresh); string(raw) != `{"state":"unavailable"}` || len(h.requests) != 1 || len(h.requests[0].Sessions) != 1 {
+		t.Fatalf("unexpected refresh after record withdrawal: %s", raw)
+	}
+	if task := read[snapshot](t, db, scope, request{Route: "task", ID: item.ID}); !task.Archived || len(task.Visits) != 0 {
+		t.Fatal("revoked visit retained after refresh", task)
+	}
+}
+
 func TestRegistryIncludesRecentAndRemovesRevokedProjects(t *testing.T) {
 	db, scope := fixture(t, nil)
 	_, current := documentFixture(t, db, &scope)

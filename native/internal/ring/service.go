@@ -320,6 +320,7 @@ func (db *Service) readSource(ctx context.Context, scope Scope, s source, view s
 	}
 	defer dir.Close()
 	var response any
+	var recordsCurrent func() bool
 	if view == monitorWarmView {
 		response, err = db.warmBound(ctx, scope, s, e)
 	} else if view == documentsView || view == monitorFilesView {
@@ -346,7 +347,7 @@ func (db *Service) readSource(ctx context.Context, scope Scope, s source, view s
 		}
 		s.entry = e
 		var current snapshot
-		current, err = db.snapshot(ctx, scope, s, base, dir, entries)
+		current, recordsCurrent, err = db.snapshot(ctx, scope, s, base, dir, entries)
 		if err == changedSnapshot || view == refreshView && err == unavailable {
 			return stale()
 		}
@@ -389,7 +390,8 @@ func (db *Service) readSource(ctx context.Context, scope Scope, s source, view s
 			return stale()
 		}
 	}
-	if !sameTask(base, e) {
+	// A chat read or a receipt check can outlive an archive record.
+	if !sameTask(base, e) || recordsCurrent != nil && !recordsCurrent() {
 		return stale()
 	}
 	return response, nil

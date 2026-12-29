@@ -52,6 +52,7 @@ export interface OutputRequest {
  */
 export function OutputField(props: {
   t: T
+  additional?: boolean
   value: NodeData['output']
   /** 切到「写入文件」或新加一项时预填的文件名。 */
   suggest: string
@@ -65,6 +66,7 @@ export function OutputField(props: {
 }): React.JSX.Element {
   const { t, value } = props
   const mode = outputMode(value)
+  const label = t(props.additional ? 'out.additional' : 'ins.output')
   const specs = outputSpecs(value)
   /** 正在模态框里改哪一项。 */
   const [editing, setEditing] = useState<number | 'new' | null>(null)
@@ -104,7 +106,7 @@ export function OutputField(props: {
   return (
     <section className={ins.field}>
       <div className={ins.label}>
-        <span>{t('ins.output')}</span>
+        <span>{label}</span>
         {specs.length > 1 && (
           <span className={ins.count}>
             {specs.length} {t('out.files')}
@@ -112,7 +114,7 @@ export function OutputField(props: {
         )}
       </div>
       <Segmented<OutputMode>
-        label={t('ins.output')}
+        label={label}
         value={mode}
         onChange={choose}
         options={[
@@ -150,8 +152,9 @@ export function OutputField(props: {
           </button>
         </div>
       )}
-      {mode === 'none' && <p className={ins.help}>{t('out.noneHint')}</p>}
-      {mode === 'unset' && <p className={ins.help}>{t('out.unsetHint')}</p>}
+      {!props.additional && mode !== 'file' && (
+        <p className={ins.help}>{t(mode === 'none' ? 'out.noneHint' : 'out.unsetHint')}</p>
+      )}
 
       {editing !== null && (
         <OutputEditor

@@ -215,18 +215,18 @@ func relayShellSwitch(shell string, args []string, redirs []*syntax.Redirect, pi
 	return piped
 }
 
-// Same task boundaries as workflow-lite's COMMAND_SIGNALS. The workflow
-// service owns the valid step list, ordering and review/repair edges.
-func relayVisit(command string) string {
+// Task commands suggest a role for the workflow service to check against
+// the project guide. Only an explicit --step identifies a step directly.
+func relayVisit(command string) (id string, signal bool) {
 	switch {
 	case strings.HasPrefix(command, "specrune task create --slug "), strings.HasPrefix(command, "specrune task create --no-start --slug "):
-		return "1.0"
+		return "1.0", true
 	case strings.HasPrefix(command, "specrune task start "):
-		return "1.4"
+		return "1.4", true
 	case strings.HasPrefix(command, "specrune task archive "), command == "specrune task finish":
-		return "3.4"
+		return "3.4", true
 	}
-	return client.PhaseStep(command)
+	return client.PhaseStep(command), false
 }
 
 func relayWorkspace(root, cwd string) bool {
@@ -276,8 +276,8 @@ func (r *Reader) relayEvidence(ctx context.Context, q Query) Evidence {
 	out := Evidence{Source: client.Lookup(q.Host).Name + " 会话", Version: l.file, Started: l.started, Detached: detached}
 	latest := time.Now().Add(2 * time.Second).UnixMilli()
 	for _, e := range scoped {
-		if id := relayVisit(e.Command); id != "" && e.At <= latest {
-			out.Steps = append(out.Steps, Step{ID: id, At: e.At, Via: "main"})
+		if id, signal := relayVisit(e.Command); id != "" && e.At <= latest {
+			out.Steps = append(out.Steps, Step{ID: id, At: e.At, Via: "main", Signal: signal})
 			out.Updated = max(out.Updated, e.At)
 		}
 	}

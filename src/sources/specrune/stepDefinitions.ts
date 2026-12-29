@@ -28,22 +28,28 @@ export interface TriggeredStep {
   at?: number
 }
 
-/** `#### 1.1 标题 [required · once]`。 */
-const STEP_HEADING = /^####\s+(\d+\.\d+)\s+(.+?)\s*$/u
+/** 与内核一致，编号后只需单词边界，允许无标题、中文和标点。 */
+const STEP_HEADING = /^####[ \t\f\r]+(\d+\.\d+)\b(.*)$/su
+/** 托管派发沿用原规则，必须有空格分隔的非空标题。 */
+const MANAGED_HEADING = /^####\s+(\d+\.\d+)\s+(.+?)\s*$/u
 
 /** 步骤标题里的方括号标记（`[required · once]`、`[optional]`）不是标题的一部分。 */
 const STEP_MARKER = /\s*`?\[[^\]]*\]`?\s*$/u
 
 /** 解析 `workflow.md` 里的 `#### N.N 标题`。没有步骤时回空数组。 */
-export function parseWorkflowSteps(markdown: string): WorkflowStep[] {
+export function parseWorkflowSteps(
+  markdown: string,
+  purpose: 'display' | 'managed' = 'display',
+): WorkflowStep[] {
   const steps: WorkflowStep[] = []
   const seen = new Set<string>()
+  const heading = purpose === 'managed' ? MANAGED_HEADING : STEP_HEADING
   for (const line of markdown.split(/\r?\n/u)) {
-    const match = STEP_HEADING.exec(line)
+    const match = heading.exec(line)
     if (match === null) continue
     const id = match[1] as string
     const title = (match[2] as string).replace(STEP_MARKER, '').trim()
-    if (title === '' || seen.has(id)) continue
+    if ((purpose === 'managed' && !title) || seen.has(id)) continue
     seen.add(id)
     steps.push({ id, title })
   }

@@ -110,6 +110,12 @@ func (m *Monitor) refresh(spec *os.Root, s *Snapshot) error {
 	workflowText, _, _ := m.index.file(spec, "workflow.md", 2<<20)
 	input := projection.Input{Root: s.Root, Dir: dir, Ref: ".specrune/tasks/" + t.ID, Title: t.Title, Phase: t.Phase, Status: t.Status, Markdown: string(workflowText),
 		Sizes: map[string]int64{}, Previous: m.previous[t.Key], Full: s.Selection.Full}
+	if task, err := spec.OpenRoot(rel); err == nil {
+		if info, err := task.Stat("."); err == nil && os.SameFile(info, m.index.previous[t.ID].info) {
+			input.HasResearch = evidence.HasResearch(task)
+		}
+		task.Close()
+	}
 	files := map[string]Artifact{}
 	for _, name := range []string{"prd.md", "design.md", "implement.md", "review.md", "implement.jsonl", "check.jsonl"} {
 		file := filepath.Join(rel, name)
@@ -197,7 +203,9 @@ func (m *Monitor) collect(s *Snapshot, in *projection.Input) (string, int64) {
 			cursor, at = result.Cursor, result.Updated
 		}
 		for _, step := range result.Steps {
-			in.Fresh = append(in.Fresh, projection.Step{ID: step.ID, Title: step.Title, At: step.At, Via: step.Via, Inferred: step.Inferred})
+			in.Fresh = append(in.Fresh, projection.Step{
+				ID: step.ID, Title: step.Title, At: step.At, Via: step.Via, Inferred: step.Inferred, Signal: step.Signal,
+			})
 		}
 		for _, e := range result.Events {
 			in.Events = append(in.Events, projection.Event{Session: b.Key, Command: e.Command, At: e.At, Via: e.Via, Tool: e.Tool, Path: e.Path, Skill: e.Skill})

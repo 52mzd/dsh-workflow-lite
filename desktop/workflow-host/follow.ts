@@ -4,9 +4,15 @@ import { basename, join, resolve } from 'node:path'
 import { DerivedRuns, derivedId } from '../../src/host/runs/derived.ts'
 import { takenEdges, type RunState } from '../../src/shared/runState.ts'
 import type { WorkflowDocument } from '../../src/shared/types.ts'
-import { readProjection } from '../../src/sources/specrune/cache.ts'
-import { deriveDocument, resolveSteps, type ShownStep } from '../../src/sources/specrune/graph.ts'
-import { createSpecruneSource } from '../../src/sources/specrune/index.ts'
+import { readProjection, type DerivedProjection } from '../../src/sources/specrune/cache.ts'
+import {
+  deriveDocument,
+  resolveHistorySteps,
+  type ShownStep,
+} from '../../src/sources/specrune/graph.ts'
+import { createSpecruneSource, type GraphHistory } from '../../src/sources/specrune/index.ts'
+import { recordedStepIds } from '../../src/sources/specrune/projection.ts'
+import { reportedSteps } from '../../src/sources/specrune/reportedSteps.ts'
 import { resetRestoreThrottle } from '../../src/sources/specrune/restore.ts'
 import { reviewSteps } from '../../src/sources/specrune/reviewSteps.ts'
 import {
@@ -33,7 +39,8 @@ import {
 } from './reviewLoop.ts'
 import { replayReviews } from './reviewReplay.ts'
 import { filterTiedEdges, ringVisits, tiedLatest, type TiedTransitions } from './ring/visits.ts'
-import { artifactsChanged } from './taskArtifacts.ts'
+import { artifactsChanged, artifactSteps, criteriaRevision } from './taskArtifacts.ts'
+import { taskCards } from './taskDefinition.ts'
 import {
   inside,
   receiptStates,
@@ -124,16 +131,18 @@ function savedHistory(history: History, prior?: Snapshot): Snapshot | undefined 
 export async function observedProgress(
   task: FollowTask,
   history: History,
-  previous: ShownStep[],
+  saved: DerivedProjection | null,
   prior?: Snapshot,
   previousPhases?: ReceiptWindows,
 ) {
   const { fact } = task
   const roles = reviewSteps(task.steps)
   const defined = new Map(task.steps.map((step) => [step.id, step.title]))
+  // Keep the local diagram separate from external snapshots. Only the
+  // latter can survive clipping of a still-authorized observation window.
   const snapshot = savedHistory(history, prior)
   const historical =
-    (!!snapshot || history.observations.some(({ data }) => data.detached)) &&
+    (!!saved || !!snapshot || history.observations.some(({ data }) => data.detached)) &&
     !history.steps.length &&
     !history.observations.some(
       ({ data }) =>
@@ -160,7 +169,7 @@ export async function observedProgress(
     }
   }
   const base = new Map<string, ShownStep>()
-  const known = new Set(previous.filter((step) => !step.inferred).map((step) => step.id))
+  const known = recordedStepIds(saved)
   for (const step of snapshot?.steps ?? []) {
     if (!step.inferred && (step.via || step.at !== undefined)) known.add(step.id)
     base.set(step.id, {
@@ -171,7 +180,18 @@ export async function observedProgress(
       ...(step.at !== undefined && { at: step.at }),
     })
   }
-  for (const step of previous) base.set(step.id, { ...base.get(step.id), ...step })
+  for (const step of saved?.steps ?? []) {
+    if (typeof step?.id !== 'string' || !/^\d+\.\d+$/u.test(step.id)) continue
+    const old = base.get(step.id)
+    const at = validTime(step.at) && !step.inferred ? step.at : old?.at
+    base.set(step.id, {
+      id: step.id,
+      title: defined.get(step.id) ?? (typeof step.title === 'string' ? step.title : ''),
+      ...((step.via === 'subagent' || old?.via === 'subagent') && { via: 'subagent' as const }),
+      ...((step.inferred || old?.inferred) && { inferred: true as const }),
+      ...(at !== undefined && { at }),
+    })
+  }
   const evidence = new Map<string, TriggeredStep>()
   const add = (step: TriggeredStep) => {
     if (!defined.has(step.id)) return
@@ -240,26 +260,18 @@ export async function observedProgress(
     // Keep the original order for logs whose task boundaries still need parsing.
     if (data.scoped && events.every((event) => validTime(event.time)))
       events.sort((a, b) => a.time - b.time)
-    // The scoped native reader marks legacy requests. Each dispatch yields
-    // one callback in parser order, even when two share a timestamp. Keep
-    // the original events intact for step attribution, routing and cursors.
-    const requests = events.some((event) => event.unconfirmed)
-      ? events.filter(({ data }) =>
-          ['specrune_implement', 'specrune_check', 'specrune_research'].includes(data.name),
-        )
-      : undefined
-    let dispatchIndex = 0
+    // An unrelated dispatch can be filtered out by the project guide.
+    // Keep the confirmation marker with its event instead of counting callbacks.
     const calls = await readObservedSteps(
-      { cwd: task.workspace, events, scoped: data.scoped, files: task.files },
+      { cwd: task.workspace, events, scoped: data.scoped, files: task.files, defs: task.steps },
       fact.taskDir,
-      (id, at, explicit, via) => {
+      (id, at, explicit, via, unconfirmed) => {
         // Preserve the parser's callback order before phases, task commands and
         // dispatches split into different inputs for the review loop. Inferred
         // signals and file writes have no execution provenance here.
         const step = { id, at }
         const timed = validTime(at)
         const visible = !data.detached && timed && defined.has(id)
-        const unconfirmed = via === 'subagent' && requests?.[dispatchIndex++]?.unconfirmed
         if (visible && via && !explicit && !unconfirmed) {
           const kind = via === 'subagent' ? 'dispatch' : 'command'
           visits.push({ ...step, kind })
@@ -290,8 +302,13 @@ export async function observedProgress(
     if (confirmed.size) {
       // A relay supersedes raw proposals. A corrected response to a
       // delegated repair also supersedes the old target at that instant.
+      // An archived session is re-read up to its verified cutoff. A
+      // shortened window revokes later phases, even for the same source.
       const prior =
-        current || (receipts && data.receipt) || (history.managedSnapshot && data.calls?.length)
+        current ||
+        (receipts && data.receipt) ||
+        (history.managedSnapshot && data.calls?.length) ||
+        (task.archived && data.scoped && data.calls?.length)
           ? undefined
           : previousPhases?.get(source)
       for (const step of prior ?? []) {
@@ -328,7 +345,7 @@ export async function observedProgress(
   // A saved diagram can reopen even when the original session is gone.
   // Only explicit evidence enters the execution log; keep inferred cards pending.
   const fresh = [...evidence.values()].filter((step) => !step.inferred || !known.has(step.id))
-  if (!snapshot && !fresh.some((step) => !step.inferred)) return
+  if (!snapshot && !saved && !fresh.some((step) => !step.inferred)) return
   for (const step of fresh) {
     if (!step.inferred) known.add(step.id)
   }
@@ -338,25 +355,37 @@ export async function observedProgress(
   // With no live calls, resolveSteps preserves the snapshot order, including
   // legacy IDs. A union of partial snapshots can have acquired an earlier card.
   const projected = [...base.values()]
-  if (prior && !fresh.length) {
+  if ((prior || saved) && !fresh.length) {
     const order = new Map(task.steps.map((step, index) => [step.id, index]))
     projected.sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size))
   }
-  const steps = resolveSteps({
-    defs: task.steps,
-    phase: fact.phase,
-    projection: base.size ? { steps: projected } : null,
-    fresh,
-    taskDir: fact.taskDir,
-    files: task.files,
-  })
+  const { steps, criteriaInferred } = await resolveHistorySteps(
+    {
+      defs: task.steps,
+      phase: fact.phase,
+      projection:
+        base.size || saved
+          ? {
+              steps: projected,
+              document: saved?.document,
+              currentStep: saved?.currentStep,
+              task: saved?.task,
+            }
+          : null,
+      fresh,
+      taskDir: fact.taskDir,
+      files: task.files,
+    },
+    known,
+  )
+  if (!steps.length) return
   const records = steps.filter((step) => known.has(step.id) && !step.inferred)
   // Match upstream history recovery. savedAt is a fallback for the state
   // only, never a tool event or a candidate for the active cursor.
   let patchSteps = records
-  if (snapshot && records.every((step) => step.at === undefined)) {
-    const saved = snapshot.savedAt
-    if (saved !== undefined) patchSteps = records.map((step) => ({ ...step, at: saved }))
+  if ((snapshot || saved) && records.every((step) => step.at === undefined)) {
+    const savedAt = snapshot?.savedAt ?? (saved ? Date.parse(saved.savedAt) : undefined)
+    if (validTime(savedAt)) patchSteps = records.map((step) => ({ ...step, at: savedAt }))
     else if (historical) patchSteps = []
   }
   // A newer ambiguous group has no cursor of its own. Check its actual
@@ -386,6 +415,7 @@ export async function observedProgress(
     roles,
     steps,
     records,
+    criteriaInferred,
     patchSteps,
     snapshot,
     recent,
@@ -566,10 +596,14 @@ export function taskHistory(workspaces: Workspaces, index: Pick<FollowIndex, 'ta
     if (row.external) {
       const { host } = row
       const source = JSON.stringify([host, row.id, row.started])
+      const steps = Array.isArray(row.external.steps)
+        ? reportedSteps(row.external.steps, task.steps)
+        : row.external.steps
+      const external = steps === row.external.steps ? row.external : { ...row.external, steps }
       const data =
         host === 'pi' || host === 'opencode'
-          ? receiptHistory(row.external, task, row.started)
-          : row.external
+          ? receiptHistory(external, task, row.started)
+          : external
       if (!data) continue
       if (row.id === 'managed:' + data.generation) history.managedSnapshot = true
       history.observations.push({ key, data, host, source })
@@ -633,8 +667,27 @@ export function managedFollow(
   let index: FollowIndex = { tasks: [], byName: new Map() }
   let byInstance = new Map<string, FollowTask>()
   const follow: FollowPort = { index: async () => index }
+  // A rebuilt document replaces the evidence from the previous read, even
+  // when the instance ID stays the same. Never write these hints to disk.
+  const details = new WeakMap<WorkflowDocument, GraphHistory & { revision?: string }>()
   const source = {
-    ...createSpecruneSource({ follow, derived, dataDir, sessions, warn, restoreAsHistory: true }),
+    ...createSpecruneSource({
+      follow,
+      derived,
+      dataDir,
+      sessions,
+      warn,
+      restoreAsHistory: true,
+      present(document, name, run, history) {
+        return taskCards(
+          document,
+          index.byName.get(name),
+          run?.state,
+          run?.summary.restored,
+          run ? details.get(run.document) : history,
+        )
+      },
+    }),
     // A preview uses the same scoped file ID as a future run. Only a report
     // or a saved projection can create a run, its log and its session.
     async ensureInstance(name: string) {
@@ -672,28 +725,46 @@ export function managedFollow(
 
   async function refreshArtifacts(task: FollowTask) {
     const document = derived.documentOf(task.name)
-    if (!document || !artifactsChanged(task, document)) return
-    // Refresh resources without replaying the viewer's session or changing
-    // progress, control or the on-disk history.
+    if (!document) return
     const { fact, name, identity } = task
     const stamp = stamps.get(name)
+    // Recheck just the selected managed task. A report may be emptied or
+    // removed without a visit, a task.json change or a new resource card.
+    const diskOnly = !stamp && derived.restoredOf(name)
+    const hints = artifactSteps(task)
+    const revision =
+      stamp && !stamp.records ? JSON.stringify([hints, criteriaRevision(task)]) : undefined
+    if (
+      !diskOnly &&
+      revision === details.get(document)?.revision &&
+      !artifactsChanged(task, document, hints)
+    )
+      return
+    // Refresh resources without replaying the viewer's session or changing
+    // progress, control or the on-disk history.
     const records = stamp?.records
     const projection = records
       ? { document, steps: records }
       : await readProjection(dataDir(), fact, undefined, identity)
-    const steps = resolveSteps({
-      defs: task.steps,
-      phase: fact.phase,
-      projection: projection ?? { document },
-      fresh: [],
-      taskDir: fact.taskDir,
-    })
-    derived.ensure({
+    const recorded = records ? new Set(records.map((step) => step.id)) : recordedStepIds(projection)
+    const { steps, criteriaInferred } = await resolveHistorySteps(
+      {
+        defs: task.steps,
+        phase: fact.phase,
+        projection: projection ?? { document },
+        fresh: [],
+        taskDir: fact.taskDir,
+        files: task.files,
+      },
+      recorded,
+    )
+    const instance = derived.ensure({
       workflow: name,
       sourceKey: identity?.key,
       document: deriveDocument({
         task: fact,
         steps,
+        files: task.files,
         roles: reviewSteps(task.steps),
         settings: document.settings,
         fixReturn: fixReturn(stamp?.loop),
@@ -701,6 +772,7 @@ export function managedFollow(
       }),
       ...(derived.restoredOf(name) ? { restored: true } : {}),
     })
+    details.set(instance.document, { revision, recorded, criteriaInferred })
   }
 
   async function sync(force = false, refreshRoot?: string) {
@@ -773,9 +845,20 @@ export function managedFollow(
         task.updatedAt,
         task.steps,
       ])
+      // When a document disappears, rebuild the observation from its real
+      // sources. Reusing the last rendered diagram would pin a stale hint.
+      const hints = observed ? artifactSteps(task) : []
       const value = observed
         ? createHash('sha256')
-            .update(JSON.stringify([managed, history.cursor, history.observations]))
+            .update(
+              JSON.stringify([
+                managed,
+                history.cursor,
+                history.observations,
+                hints,
+                criteriaRevision(task),
+              ]),
+            )
             .digest('hex')
         : managed
       const cached = stamps.get(name)
@@ -785,7 +868,7 @@ export function managedFollow(
         old?.value === value &&
         document &&
         !force &&
-        (!observed || !artifactsChanged(task, document))
+        (!observed || !artifactsChanged(task, document, hints))
       ) {
         seen.add(name)
         continue
@@ -817,8 +900,7 @@ export function managedFollow(
       let conflicts: TiedTransitions
       let receipts: ReceiptWindows | undefined
       if (observed) {
-        const previous =
-          (await readProjection(dataDir(), fact, undefined, task.identity))?.steps ?? []
+        const saved = await readProjection(dataDir(), fact, undefined, task.identity)
         // Receipts never contribute to a legacy display snapshot. Keep its
         // clipped history on revocation only while all its sources remain.
         const lostSnapshot = old?.snapshot?.sources?.some(
@@ -827,7 +909,7 @@ export function managedFollow(
         const progress = await observedProgress(
           task,
           history,
-          previous,
+          saved,
           lostSnapshot ? undefined : old?.snapshot,
           old?.receipts,
         )
@@ -873,6 +955,10 @@ export function managedFollow(
     source,
     sync,
     refreshArtifacts,
+    async refreshInstance(id: string) {
+      const task = byInstance.get(id)
+      if (task) await refreshArtifacts(task)
+    },
     observedEdges(name: string, document: WorkflowDocument, state: RunState) {
       const stamp = stamps.get(name)
       return observedEdges(document, state, stamp?.loop, stamp?.conflicts)

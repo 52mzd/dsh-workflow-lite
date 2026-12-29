@@ -77,6 +77,8 @@ test('guide titles use Chinese presets only with matching IDs, keeping custom ti
     const full = await open(rpc, entry)
     const data = (view, id) => view.document.nodes.find((n) => n.id === id).data
     assert.equal(data(full, '1.2').label, '1.2 Implement')
+    for (const id of ['1.2', '2.4', '3.1', '8.0'])
+      assert.equal(data(full, id).taskPreset, undefined)
     assert.equal(data(full, '1.3').description, '挑规范与技能，定注入内容')
     assert.equal(data(full, '2.3').label, '2.3 修复')
     assert.equal(data(full, '2.4').label, '2.4 Rollback policy')
@@ -85,6 +87,9 @@ test('guide titles use Chinese presets only with matching IDs, keeping custom ti
     const live = await rpc('graph/load', { name: entry.name, sourceKey: entry.sourceKey })
     const instance = await rpc('run/load', { id: run.id })
     for (const view of [full, live, instance]) {
+      assert.equal(data(view, '1.1').taskPreset, 'explore')
+      assert.equal(data(view, '2.1').taskPreset, 'implement')
+      assert.equal(data(view, '2.2').taskPreset, 'review')
       assert.equal(data(view, '1.1').label, '1.1 需求探索')
       assert.equal(data(view, '2.1').label, '2.1 实现')
       assert.equal(data(view, '2.2').label, '2.2 审查')
@@ -94,10 +99,44 @@ test('guide titles use Chinese presets only with matching IDs, keeping custom ti
     assert.equal(readFileSync(guide, 'utf8'), markdown)
   }))
 
+test('untitled steps keep their number through definition, progress and run loading', () =>
+  fixture(async ({ root, context, rpc }) => {
+    task(root, 'alpha', 'Shared', [])
+    const guide = join(root, '.specrune', 'workflow.md')
+    writeFileSync(guide, '#### 7.1\nCheck system\n#### 7.2 Integration\nCheck report')
+    context.sessions = [
+      {
+        cwd: root,
+        id: 'one',
+        host: 'dsh',
+        task: 'alpha',
+        controlledTask: 'alpha',
+        updated: 1,
+        steps: ['7.1', '7.2'],
+      },
+    ]
+    const [entry] = (await rpc('graph/list')).workflows
+    const [run] = (await rpc('run/list')).instances
+    const labels = (view) => view.document.nodes.map((node) => node.data.label)
+    const expected = ['7.1', '7.2 Integration']
+    assert.deepEqual(labels(await open(rpc, entry)), expected)
+    const live = await rpc('graph/load', { name: entry.name, sourceKey: entry.sourceKey })
+    assert.deepEqual(labels(live), expected)
+    const instance = await rpc('run/load', { id: run.id })
+    assert.deepEqual(labels(instance), expected)
+    writeFileSync(guide, '#### 7.1\nCheck system\n#### 7.2 [optional]\nCheck report')
+    const refreshed = await rpc('run/load', { id: run.id })
+    assert.deepEqual(labels(refreshed), ['7.1', '7.2'])
+    assert.notEqual(refreshed.summary.planId, instance.summary.planId)
+    assert.deepEqual(labels(await open(rpc, entry)), ['7.1', '7.2'])
+  }))
+
 test('a full definition uses the project steps, the review loop and only existing files without creating history', () =>
   fixture(async ({ root, rpc, dir, restart, events }) => {
     const folder = task(root)
     workflow(root)
+    const guide = join(root, '.specrune', 'workflow.md')
+    writeFileSync(guide, readFileSync(guide, 'utf8').replace('标题2.2', 'Review'))
     const progress = await rpc('graph/load', { name: 'Shared' })
     assert.deepEqual(steps(progress.document), ['2.1', '2.2'])
     const preview = (id) => progress.document.nodes.find((node) => node.id === id).data

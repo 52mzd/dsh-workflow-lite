@@ -3,8 +3,11 @@
 import { join } from 'pathe'
 
 const files = new Map()
+let researchDir
+export const hasResearchReport = dir => dir === researchDir
 export function mount(dir, input) {
   files.clear()
+  researchDir = input?.HasResearch ? dir : undefined
   if (!input) return
   // inferCompletionCriteria needs only "at least one nonblank line".
   // Represent this predicate without passing actual JSONL data to the VM.

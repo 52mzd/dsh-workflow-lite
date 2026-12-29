@@ -61,6 +61,12 @@ func slug(root, ref string, generation ...string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(bytes.TrimSuffix(b.Bytes(), []byte{'\n'})))
 }
 
+// ProjectionKey matches a desktop graph/load sourceKey for the canonical
+// workspace, catalog reference and physical task generation.
+func ProjectionKey(root, ref, generation string) string {
+	return slug(root, ref, generation)
+}
+
 // The directory's identity follows a task through an archive move. A
 // projection with generation is only valid for that exact physical directory,
 // even when an unrelated task has since claimed its old path.
@@ -86,9 +92,9 @@ func projectionKeys(root, ref, id string) []string {
 	active := ".specrune/tasks/" + taskName(ref)
 	var keys []string
 	if id != "" {
-		keys = append(keys, slug(root, ref, id))
+		keys = append(keys, ProjectionKey(root, ref, id))
 		if archive {
-			keys = append(keys, slug(root, active, id))
+			keys = append(keys, ProjectionKey(root, active, id))
 		}
 	}
 	keys = append(keys, slug(root, ref), strings.Trim(strings.ReplaceAll(rel, "/", "-"), "-"))

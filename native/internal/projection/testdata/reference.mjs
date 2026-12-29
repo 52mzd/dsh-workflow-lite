@@ -2,7 +2,7 @@
 // the temporary directory created by upstream_test.go. No bundling or shims.
 import { basename } from 'node:path'
 import { readFileSync } from 'node:fs'
-import { deriveDocument, resolveSteps } from '../../../../src/sources/specrune/graph.ts'
+import { deriveDocument, resolveHistorySteps } from '../../../../src/sources/specrune/graph.ts'
 import {
   parseWorkflowSteps, readCurrentStepAt, readTriggeredSteps,
 } from '../../../../src/sources/specrune/steps.ts'
@@ -20,11 +20,12 @@ const query = {
     })),
   }),
 }
-const steps = resolveSteps({
-  defs: parseWorkflowSteps(input.Markdown),
+const defs = parseWorkflowSteps(input.Markdown)
+const { steps } = await resolveHistorySteps({
+  defs,
   phase: input.Phase,
   projection: { steps: input.Previous },
-  fresh: await readTriggeredSteps(query, 'test', input.Dir),
+  fresh: await readTriggeredSteps(query, 'test', input.Dir, { defs }),
   taskDir: input.Dir,
 })
 const cursor = await readCurrentStepAt(query, 'test', input.Dir)

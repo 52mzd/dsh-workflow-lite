@@ -1,7 +1,7 @@
 import { makeEdgeId } from '../../../src/shared/model.ts'
 import type { WorkflowEdge } from '../../../src/shared/types.ts'
 import { commandStepOf, skillStepOf } from '../../../src/sources/specrune/signals.ts'
-import { readObservedSteps } from '../../../src/sources/specrune/steps.ts'
+import { implicitStepIds, readObservedSteps } from '../../../src/sources/specrune/steps.ts'
 import type { FollowTask } from '../../../src/sources/specrune/tasks.ts'
 import type { Observation, ObservedVisits } from '../follow.ts'
 import { commandBatches } from '../launcherVisits.ts'
@@ -88,7 +88,7 @@ async function orderBatch(task: FollowTask, group: Visit[]) {
       },
     }
     await readObservedSteps(
-      { cwd: task.workspace, events: [event], scoped: true, files: task.files },
+      { cwd: task.workspace, events: [event], scoped: true, files: task.files, defs: task.steps },
       task.fact.taskDir,
       (id) => {
         const index = pending.findIndex((step) => step.id === id)
@@ -121,18 +121,20 @@ export async function ringVisits(
   // A skill or add-context command can explain a missing visit once. Stronger
   // reports take precedence across the entire task, including other sessions.
   const hints = new Map<string, Visit>()
+  const implicit = implicitStepIds(task.steps)
   const batches = new Map<ExternalHistory, ReturnType<typeof commandBatches>>()
   for (const { key: owner, data } of observations) {
     if (!data.scoped || data.detached || !owner) continue
     batches.set(data, commandBatches(data))
     for (const { at, tool, skill, command, unconfirmed } of data.calls ?? []) {
       if (unconfirmed || !Number.isSafeInteger(at) || at <= 0) continue
-      const id =
+      const signal =
         tool === 'skill' && skill
           ? skillStepOf(skill)
           : tool === 'exec' && command
             ? commandStepOf(command)
             : null
+      const id = signal && implicit.get(signal)
       if (!id || !recorded.has(id) || strong.has(id)) continue
       const old = hints.get(id)
       if (!old || at < old.at) hints.set(id, { id, at, kind: 'signal', owner, data })

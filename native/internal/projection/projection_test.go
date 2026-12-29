@@ -190,12 +190,12 @@ func TestEngineDoesNotShareFacts(t *testing.T) {
 func TestCriteriaInference(t *testing.T) {
 	e := engine(t)
 	in := fixture()
-	in.PRD = "## 验收标准\n- [ ] 展示任务画布\n"
+	in.PRD = "## 验收标准\n- [X] 展示任务画布\n"
 	in.Sizes = map[string]int64{"prd.md": int64(len(in.PRD)), "implement.jsonl": 9, "check.jsonl": 8}
 	in.HasImplement, in.HasCheck = true, true
 	in.Events = []Event{{Command: "specrune task start 12-03-bridge", At: 10}}
 	got := project(t, e, in)
-	if !slices.Equal(ids(got.History), []string{"1.4", "1.5"}) || !got.History[1].Inferred || got.Cursor != "" {
+	if !slices.Equal(ids(got.History), []string{"1.4"}) || !slices.ContainsFunc(got.Evidence, func(s Step) bool { return s.ID == "1.5" && s.Inferred }) || got.Cursor != "" {
 		t.Fatalf("criteria inference: %+v", got)
 	}
 	for name, change := range map[string]func(*Input){
@@ -203,6 +203,7 @@ func TestCriteriaInference(t *testing.T) {
 		"blank check":     func(v *Input) { v.HasCheck = false },
 		"blank implement": func(v *Input) { v.HasImplement = false },
 		"placeholder":     func(v *Input) { v.PRD = "## 验收标准\n- [ ] TBD\n" },
+		"unrelated list":  func(v *Input) { v.PRD = "## 验收标准\n## 交付物\n- [x] other\n" },
 		"outside preview": func(v *Input) { v.PRD = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -212,6 +213,29 @@ func TestCriteriaInference(t *testing.T) {
 				t.Fatalf("false positive: %+v", actual.Evidence)
 			}
 		})
+	}
+}
+
+func TestResearchIsNotHistory(t *testing.T) {
+	e := engine(t)
+	in := fixture()
+	in.HasResearch = true
+	in.Markdown = "#### 1.2 Research\n#### 2.1\n#### 2.1 ignored"
+	got := project(t, e, in)
+	if !slices.Equal(ids(got.Evidence), []string{"1.2"}) || !got.Evidence[0].Inferred || len(got.History) != 0 || got.Cursor != "" || got.LatestAt != 0 {
+		t.Fatalf("research became progress: %+v", got)
+	}
+	if got.Nodes[1].Label != "2.1" {
+		t.Fatalf("untitled definition changed: %+v", got.Nodes)
+	}
+	in.Markdown = "#### 1.2部署\n#### 2.1 Implement"
+	if custom := project(t, e, in); len(custom.Evidence) != 0 {
+		t.Fatalf("custom step inherited research: %+v", custom)
+	}
+	in.Markdown = "#### 1.2 Research\n#### 2.1 Implement"
+	in.HasResearch = false
+	if next := project(t, e, in); len(next.Evidence) != 0 {
+		t.Fatalf("research from previous request leaked: %+v", next)
 	}
 }
 
@@ -271,6 +295,39 @@ func TestCursorRequiresLaterDifferentStep(t *testing.T) {
 	got = project(t, e, in)
 	if got.Cursor != "" || got.LatestID != "2.2" || got.LatestAt != 25 {
 		t.Fatalf("DSH evidence became an explicit step: %+v", got)
+	}
+}
+
+func TestLegacyDSHLabelsDoNotBecomeReceipts(t *testing.T) {
+	in := fixture()
+	in.Phase, in.Status = "finish", "completed"
+	in.Fresh = []Step{
+		{ID: "1.1", Title: "需求探索"}, {ID: "1.3", Title: "配置上下文"},
+		{ID: "2.2", Title: "审查"}, {ID: "3.4", Title: "汇总"},
+	}
+	e := engine(t)
+	got := project(t, e, in)
+	if !slices.Equal(ids(got.Steps), ids(in.Fresh)) || len(got.History)+len(got.Evidence) != 0 {
+		t.Fatalf("old labels became receipts: steps=%v history=%v evidence=%v", ids(got.Steps), ids(got.History), ids(got.Evidence))
+	}
+	in.Fresh[2].At = 150
+	in.Sizes = map[string]int64{"prd.md": 850}
+	got = project(t, e, in)
+	if !slices.Equal(ids(got.History), []string{"2.2"}) || !slices.Equal(ids(got.Evidence), []string{"1.1", "2.2"}) {
+		t.Fatalf("mixed evidence: history=%v evidence=%v", ids(got.History), ids(got.Evidence))
+	}
+	in.PRD, in.HasImplement, in.HasCheck = "## 验收标准\n- [x] 可重新打开", true, true
+	in.Sizes["implement.jsonl"], in.Sizes["check.jsonl"] = 2, 2
+	for _, marker := range []Step{{ID: "1.4", Title: "激活任务"}, {ID: "1.4", Inferred: true}} {
+		in.Fresh = []Step{marker}
+		if got = project(t, e, in); slices.Contains(ids(got.Steps), "1.5") {
+			t.Fatalf("activation label treated as confirmed: %+v", marker)
+		}
+	}
+	in.Fresh = []Step{{ID: "1.4", Via: "main"}}
+	got = project(t, e, in)
+	if !slices.Equal(ids(got.History), []string{"1.4"}) || !slices.ContainsFunc(got.Evidence, func(s Step) bool { return s.ID == "1.5" && s.Inferred }) {
+		t.Fatalf("confirmed activation: history=%v evidence=%v", ids(got.History), ids(got.Evidence))
 	}
 }
 

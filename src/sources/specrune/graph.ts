@@ -32,17 +32,19 @@ import {
   type WorkflowNode,
   type WorkflowSettings,
 } from '../../shared/types.ts'
-import type { ProjectFiles } from './projectFiles.ts'
+import { hasResearchReport, type ProjectFiles } from './projectFiles.ts'
 import {
   artifactEvidence as evidenceFromSizes,
   withArtifactEvidence as mergeArtifacts,
+  recordedStepIds,
   resolveSteps as resolveFromFacts,
   type ShownStep,
   type ResolveStepsInput as StepFacts,
-  stepPreset,
+  standardPreset,
   type TaskFact,
 } from './projection.ts'
 import { nativeReviewSteps, type ReviewSteps, reviewSteps } from './reviewSteps.ts'
+import { inferCompletionCriteria } from './signals.ts'
 import type { TriggeredStep, WorkflowStep } from './stepDefinitions.ts'
 
 export {
@@ -52,6 +54,7 @@ export {
   SPECRUNE_STEP_PRESETS,
   type SpecruneStepPreset,
   shownSteps,
+  standardPreset,
   stepPreset,
   stepsFromDocument,
   type TaskFact,
@@ -91,15 +94,28 @@ export function artifactEvidence(
   task: { taskDir: string },
   files?: ProjectFiles,
   roles?: ReviewSteps,
+  defs?: readonly WorkflowStep[],
 ): TriggeredStep[] {
-  return evidenceFromSizes((name) => {
-    try {
-      const path = join(task.taskDir, name)
-      return files ? (files.size(path) ?? 0) : statSync(path).size
-    } catch {
-      return 0
-    }
-  }, roles)
+  return evidenceFromSizes(
+    (name) => {
+      try {
+        const path = join(task.taskDir, name)
+        return files ? (files.size(path) ?? 0) : statSync(path).size
+      } catch {
+        return 0
+      }
+    },
+    roles,
+    defs,
+    () => {
+      try {
+        return files ? files.hasResearch?.(task.taskDir) === true : hasResearchReport(task.taskDir)
+      } catch {
+        // 只读宿主已撤销目录的访问权限。
+        return false
+      }
+    },
+  )
 }
 
 export interface ResolveStepsInput extends Omit<StepFacts, 'artifacts'> {
@@ -110,8 +126,36 @@ export interface ResolveStepsInput extends Omit<StepFacts, 'artifacts'> {
 export function resolveSteps(input: ResolveStepsInput): ShownStep[] {
   return resolveFromFacts({
     ...input,
-    artifacts: artifactEvidence(input, input.files, reviewSteps(input.defs)),
+    artifacts: artifactEvidence(input, input.files, reviewSteps(input.defs), input.defs),
   })
+}
+
+/**
+ * 旧投影和只回传步骤的客户端可能没有可供会话解析器检查的启动命令。
+ * 只有核实过的激活记录才能补查验收文档，不能用图上的 1.4 占位代替。
+ */
+export async function resolveHistorySteps(input: ResolveStepsInput, known?: ReadonlySet<string>) {
+  const { defs, projection, fresh, taskDir, files } = input
+  const confirmed = known ?? recordedStepIds(projection)
+  const reported = (id: string) =>
+    confirmed.has(id) || (!known && fresh.some((step) => step.id === id && !step.inferred))
+  const roles = reviewSteps(defs)
+  const preset = (id: string) => {
+    const step = defs.find((entry) => entry.id === id)
+    return step && standardPreset(step, roles)?.preset
+  }
+  const criteriaInferred =
+    reported('1.4') &&
+    !reported('1.5') &&
+    preset('1.4') === 'activate' &&
+    preset('1.5') === 'criteria' &&
+    (await inferCompletionCriteria(taskDir, files))
+  const steps = resolveSteps({
+    ...input,
+    confirmed,
+    fresh: criteriaInferred ? [...fresh, { id: '1.5', via: 'main', inferred: true }] : fresh,
+  })
+  return { steps, criteriaInferred }
 }
 
 /**
@@ -155,7 +199,7 @@ export function withArtifactEvidence(
   task: { taskDir: string },
   steps: readonly WorkflowStep[],
 ): WorkflowStep[] {
-  return mergeArtifacts(defs, artifactEvidence(task, undefined, reviewSteps(defs)), steps)
+  return mergeArtifacts(defs, artifactEvidence(task, undefined, reviewSteps(defs), defs), steps)
 }
 
 /**
@@ -233,8 +277,9 @@ export function workflowNameFor(
 
 /** 一个步骤的提示词：任务坐标 + 步骤标题 + 该看什么。 */
 function stepPrompt(task: TaskFact, step: WorkflowStep): string {
+  const title = step.title ? `：${step.title}` : ''
   return [
-    `你在跟随 SpecRune 任务 \`${task.taskRef}\`，现在是第 ${step.id} 步：${step.title}。`,
+    `你在跟随 SpecRune 任务 \`${task.taskRef}\`，现在是第 ${step.id} 步${title}。`,
     '',
     '先读任务目录下的 prd.md / design.md / implement.md（存在哪个读哪个），按 implement.md 的清单推进这一步；',
     '完成后把对应的 checkbox 勾上，并继续下一步。任务目录见资源卡（只读）。',
@@ -250,7 +295,7 @@ function stepPrompt(task: TaskFact, step: WorkflowStep): string {
  * 推断步骤（1.5 / 2.4）追加「（推断）」/「（可能回滚）」——用户知道这不是显式进度。
  */
 function stepNode(task: TaskFact, step: ShownStep, index: number, roles: ReviewSteps): StepNode {
-  const preset = stepPreset(step.id, roles)
+  const preset = standardPreset(step, roles)
   const look = preset === undefined ? undefined : presetAppearance(preset.preset)
   const base = preset?.description ?? `SpecRune 任务 ${task.taskRef} 的第 ${step.id} 步`
   const subagent = step.via === 'subagent' || step.active === true
@@ -265,7 +310,7 @@ function stepNode(task: TaskFact, step: ShownStep, index: number, roles: ReviewS
     type: NODE_TYPE,
     position: { x: STEP_X, y: STEP_Y + index * STEP_GAP },
     data: {
-      label: preset === undefined ? `${step.id} ${step.title}` : `${step.id} ${preset.label}`,
+      label: [step.id, preset?.label ?? step.title].filter(Boolean).join(' '),
       description,
       ...(subagent ? { via: 'subagent' as const } : {}),
       ...(look === undefined ? {} : { icon: look.icon, color: look.color }),
@@ -477,10 +522,11 @@ export function deriveDocument(input: {
 
   const artifacts = artifactNodes(task, input.files)
   nodes.push(...artifacts.nodes)
-  // 资源读写边只连已触发的步骤与存在的产物。
+  // 自定义步骤可以复用标准编号，额外文件卡仍可查看，但不据此关联读写。
+  const linked = new Set(steps.filter((step) => standardPreset(step, roles)).map((step) => step.id))
   for (const rule of resourceEdges(roles)) {
     const resource = artifacts.ids.get(rule.file)
-    if (resource === undefined || !stepIds.has(rule.step)) continue
+    if (resource === undefined || !linked.has(rule.step)) continue
     if (rule.read === true) addEdge(resource, rule.step)
     else addEdge(rule.step, resource)
   }

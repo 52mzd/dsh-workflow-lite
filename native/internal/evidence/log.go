@@ -45,6 +45,10 @@ func (l *sessionLog) refresh(ctx context.Context, root *os.Root, info os.FileInf
 	if err != nil || !os.SameFile(actual, info) {
 		return
 	}
+	l.readFile(ctx, f, info, key)
+}
+
+func (l *sessionLog) readFile(ctx context.Context, f *os.File, info os.FileInfo, key sessionKey) {
 	if l.stamp == nil || !os.SameFile(info, l.stamp) || info.Size() <= l.stamp.Size() ||
 		tailAt(f, l.offset) != l.tail {
 		*l = sessionLog{path: l.path}

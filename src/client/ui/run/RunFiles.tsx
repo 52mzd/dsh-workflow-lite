@@ -58,6 +58,7 @@ function Made(props: { t: T; made: boolean }): React.JSX.Element {
 
 export function StepResourceList(props: {
   t: T
+  hasTaskArtifacts: boolean
   snapshot: WorkflowDocument
   step: string
   /** 模型在状态文件里报告的产出（可能有图里没画出来的）。 */
@@ -128,7 +129,7 @@ export function StepResourceList(props: {
       <section className={run.section}>
         <p className={shared.groupTitle}>{t('res.title')}</p>
         <p className={shared.previewNote} style={{ padding: 0 }}>
-          {t('run.noFiles')}
+          {t(props.hasTaskArtifacts ? 'run.noLinkedFiles' : 'run.noFiles')}
         </p>
       </section>
     )

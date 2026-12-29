@@ -131,6 +131,7 @@ export function InspectorPanes({
           <Inspector
             t={t}
             doc={doc}
+            readOnly={state.readOnly}
             analysis={analysis}
             selection={shownSelection}
             focusPrompt={focusPrompt && liveSelection?.kind === 'node'}

@@ -24,6 +24,7 @@ import {
 } from '../../src/sources/specrune/cache.ts'
 import { deriveDocument } from '../../src/sources/specrune/graph.ts'
 import { createSpecruneSource } from '../../src/sources/specrune/index.ts'
+import { recordedStepIds } from '../../src/sources/specrune/projection.ts'
 import { ensureDerived } from '../../src/sources/specrune/task.ts'
 import type { FollowTask } from '../../src/sources/specrune/tasks.ts'
 
@@ -116,6 +117,100 @@ const makeDeps = (readSession: () => Promise<unknown>) => {
 }
 
 describe('projections', () => {
+  it('无时间回执只信已核实的受管游标或明确只保存执行记录的版本', () => {
+    const steps = [
+      { id: '1.4', title: 'Activate task' },
+      { id: '1.5', title: 'Completion criteria', inferred: true as const, at: 1500 },
+      { id: '2.1', title: 'Implement' },
+      { id: '2.2', title: 'Review', at: 2000 },
+      { id: '2.3', title: 'Fix', via: 'subagent' as const },
+    ]
+    const old = { version: 6, signals: 6, steps }
+    const proven = ['2.2', '2.3']
+    const managed = ['1.4', '2.1', ...proven]
+    expect([...recordedStepIds({ steps })]).toEqual(proven)
+    expect([...recordedStepIds(old)]).toEqual(proven)
+    expect([...recordedStepIds({ ...old, currentStep: '1.5' })]).toEqual(proven)
+    expect([...recordedStepIds({ ...old, currentStep: '7.7' })]).toEqual(proven)
+    expect([...recordedStepIds({ ...old, currentStep: '2.1' })]).toEqual(managed)
+    expect([...recordedStepIds({ ...old, signals: SIGNALS_REV })]).toEqual(managed)
+    expect([...recordedStepIds({ ...old, signals: SIGNALS_REV + 1 })]).toEqual(proven)
+    expect([...recordedStepIds({ ...old, version: 99, signals: SIGNALS_REV })]).toEqual(proven)
+    for (const at of [0, -1, Number.NaN, 1e18]) {
+      expect(recordedStepIds({ steps: [{ id: '1.4', title: '', at }] }).size).toBe(0)
+    }
+  })
+
+  it('旧受管任务能凭有效游标恢复无时间回执，保留图上独有的待执行步骤', async () => {
+    const old = projection()
+    await mkdir(join(dataDir, 'projections'), { recursive: true })
+    await writeFile(
+      projectionPath(dataDir, old.task),
+      JSON.stringify({
+        ...old,
+        version: 6,
+        signals: 6,
+        currentStep: '2.1',
+        steps: [...old.steps, { id: '2.1', title: '实现' }],
+      }),
+    )
+    const source = createSpecruneSource({
+      follow: { index: async () => index },
+      dataDir: () => dataDir,
+      derived: new DerivedRuns(),
+      restoreAsHistory: true,
+    })
+    const [summary] = (await source.instances?.(undefined, true)) ?? []
+    const view = source.instance?.(summary.id)
+    expect(view?.state?.nodes['1.0']?.status).toBe('done')
+    expect(view?.state?.nodes['2.1']?.status).toBe('running')
+    expect(view?.state?.nodes['2.2']).toEqual({ status: 'pending' })
+  })
+
+  it('首次加载只有文档和阶段预览，不能用会话末尾时间创建历史投影', async () => {
+    const { task } = projection()
+    await writeFile(join(taskDir, 'review.md'), 'review')
+    const deps = makeDeps(async () => [{ type: 'message', seq: 7, time: 3500 }])
+    const current = await ensureDerived(deps, task, 'session-preview', { owner: true })
+    expect(current?.steps.map((step) => step.id)).toEqual(['2.1', '2.2'])
+    expect(await readProjection(dataDir, task)).toBeNull()
+    expect(deps.derived.list(undefined, true)[0]?.done).toBe(0)
+  })
+
+  it('保存时保留旧图与真回执，撤回的文档卡不能变成历史节点', async () => {
+    const { task } = projection()
+    const old = [{ id: '1.0', title: '创建任务' }]
+    await saveProjection(dataDir, {
+      ...projection(),
+      steps: [],
+      document: deriveDocument({ task, steps: old }),
+    })
+    const report = join(taskDir, 'review.md')
+    await writeFile(report, 'review')
+    const deps = makeDeps(async () => [
+      {
+        type: 'tool/call',
+        seq: 42,
+        time: 2200,
+        data: { name: 'bash', arguments: { command: 'specrune context --mode phase --step 2.1' } },
+      },
+    ])
+    const current = await ensureDerived(deps, task, 'owner', {
+      owner: true,
+      history: 'session-f1-managed',
+    })
+    expect(current?.steps.map((step) => step.id)).toEqual(['1.0', '2.1', '2.2'])
+    const saved = await readProjection(dataDir, task)
+    expect(saved?.steps.map((step) => step.id)).toEqual(['2.1'])
+    expect(saved?.document.nodes.filter(isStep).map((step) => step.id)).toEqual(['1.0', '2.1'])
+    await rm(report)
+    const restored = await ensureDerived(deps, task, 'owner', {
+      owner: false,
+      history: 'session-f1-managed',
+    })
+    expect(restored?.steps.map((step) => step.id)).toEqual(['1.0', '2.1'])
+  })
+
   it('旧文件未记目录身份时只恢复无歧义的任务，同路径重建不套用旧投影', async () => {
     const value = projection()
     const { task } = value
@@ -312,13 +407,19 @@ describe('projections', () => {
       },
     ])
     const result = await ensureDerived(deps, value.task, 'session-a', { owner: true })
-    expect(result?.steps.map((step) => step.id)).toEqual(['1.0', '2.1'])
+    expect(result?.steps.map((step) => step.id)).toEqual(['1.0', '2.1', '2.2'])
+    expect(result?.steps.at(-1)).toEqual({ id: '2.2', title: '审查', inferred: true })
     expect(result?.steps.some((step) => step.at !== undefined)).toBe(true)
     expect(result?.steps.find((step) => step.id === '2.1')?.at).toBe(1796000000000)
     // 重算后写回新投影：下次打开走 fast path。
     const saved = await readProjection(dataDir, value.task)
     expect(saved?.version).toBe(PROJECTION_VERSION)
-    expect(saved?.steps).toEqual(result?.steps)
+    expect(saved?.steps).toEqual(result?.steps.filter((step) => !step.inferred))
+    expect(saved?.document.nodes.filter(isStep).map((node) => node.id)).toEqual([
+      '1.0',
+      '2.1',
+      '2.2',
+    ])
   })
 
   it('saveProjection 写的是新 slug 的文件名（R1-3）', async () => {

@@ -10,13 +10,13 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProjectFiles } from './projectFiles.ts'
+import { implicitStepIds } from './projection.ts'
 import {
   collectStepSignals,
   commandText,
   effectiveCwd,
   eventTime,
   fileStepOf,
-  inferCompletionCriteria,
   matchesTaskRef,
   runsCommand,
   toolName,
@@ -32,7 +32,7 @@ import {
 
 export type { StepVia, TriggeredStep, WorkflowStep }
 /** 保留原有步骤解析入口，供插件的会话查询与测试使用。 */
-export { effectiveCwd, parseWorkflowSteps, runsCommand, stepFromText }
+export { effectiveCwd, implicitStepIds, parseWorkflowSteps, runsCommand, stepFromText }
 
 /** 读 `<repoRoot>/.specrune/workflow.md` 的步骤；读不到回空数组。 */
 export async function readWorkflowSteps(
@@ -40,7 +40,7 @@ export async function readWorkflowSteps(
   files?: ProjectFiles,
 ): Promise<WorkflowStep[]> {
   try {
-    const read = files?.readText ?? readFile
+    const read = files ? files.readText.bind(files) : readFile
     return parseWorkflowSteps(await read(join(repoRoot, '.specrune', 'workflow.md'), 'utf8'))
   } catch {
     return []
@@ -421,16 +421,26 @@ function mainStepsFrom(
   since: number | null,
   taskDir?: string,
   onEvent?: StepEvent,
+  implicit?: ReadonlyMap<string, string>,
 ): TriggeredStep[] {
   const own = log.boundary < 0 ? null : eventTime(log.events[log.boundary])
   const floor = own === null ? since : since === null ? own : Math.max(own, since)
   const steps: TriggeredStep[] = []
   /** 本任务内派过审查没有：`specrune_implement` 在它之后是 2.3（修复）。 */
+  const review = implicit ? implicit.get('2.2') : '2.2'
   let reviewed = false
   /** 会话里能认出本任务：只有认得出才按任务切范围（SR-2）。 */
   const scoped = hasTaskCommand(log, taskDir)
-  const add = (id: string, via: StepVia, signal?: true, at?: number): void => {
-    onEvent?.(id, at ?? 0, signal !== true, via)
+  const add = (
+    raw: string,
+    via: StepVia,
+    signal?: true,
+    at?: number,
+    unconfirmed?: boolean,
+  ): void => {
+    const id = signal && implicit ? implicit.get(raw) : raw
+    if (id === undefined) return
+    onEvent?.(id, at ?? 0, signal !== true, via, unconfirmed)
     const index = steps.findIndex((entry) => entry.id === id)
     if (index >= 0) {
       // 同一步先被命令信号占住、后来真的跑了 `--step`：升级成显式进度，补全判据才准。
@@ -447,12 +457,13 @@ function mainStepsFrom(
     })
   }
   for (let index = Math.max(0, log.boundary); index < log.events.length; index += 1) {
-    const event = log.events[index] as { type?: unknown; data?: unknown }
+    const event = log.events[index] as { type?: unknown; data?: unknown; unconfirmed?: boolean }
     if (event?.type !== 'tool/call') continue
     const time = eventTime(event)
     if (floor !== null && (time === null || time < floor)) continue
     // review.md 写入（主会话写 Verdict / 子代理写报告）也是审查证据：之后 implement → 2.3。
     if (
+      review !== undefined &&
       taskDir !== undefined &&
       writtenPaths(event).some(
         (path) =>
@@ -464,8 +475,8 @@ function mainStepsFrom(
     const name = toolName(event.data)
     const delegated = name === null ? null : delegationStep(name, reviewed)
     if (delegated !== null) {
-      if (name === 'specrune_check') reviewed = true
-      add(delegated, 'subagent', true, time ?? undefined)
+      if (review !== undefined && name === 'specrune_check') reviewed = true
+      add(delegated, 'subagent', true, time ?? undefined, event.unconfirmed)
       continue
     }
     const text = commandText(event.data)
@@ -485,8 +496,8 @@ function mainStepsFrom(
     }
     const step = stepFromText(text)
     if (step !== null) {
-      // 显式 `--step 2.2` 也算审查过：之后 implement → 2.3。
-      if (step === '2.2') reviewed = true
+      // 显式编号按项目指南判断审查。TDD 的 2.2 是实现。
+      if (step === review) reviewed = true
       add(step, 'main', undefined, time ?? undefined)
     }
   }
@@ -624,34 +635,38 @@ function pushStep(steps: TriggeredStep[], step: TriggeredStep): void {
   // 先到的没有事件时间、后来的有：补上（甘特条要真实区间）。来源 / 信号标记保留先到的——
   // 主会话先命中时不该被子代理的 `--step` 改写成 `subagent`（R1-2 的另一半语义不变）。
   const known = steps[index] as TriggeredStep
+  if (known.inferred && !step.inferred) {
+    steps[index] = step
+    return
+  }
+  if (step.inferred) return
   if (known.at === undefined && step.at !== undefined) {
     steps[index] = { ...known, at: step.at }
   }
 }
 
 /** 去重前保留每次派发的来源。派发只证明调用顺序，只有显式阶段能推进游标。 */
-type StepEvent = (id: string, at: number, explicit?: boolean, via?: StepVia) => void
+type StepEvent = (
+  id: string,
+  at: number,
+  explicit?: boolean,
+  via?: StepVia,
+  unconfirmed?: boolean,
+) => void
 
-async function readMainSteps(
+function readMainSteps(
   main: SessionLog,
   since: number | null,
   taskDir?: string,
   onEvent?: StepEvent,
-  files?: ProjectFiles,
-): Promise<TriggeredStep[]> {
-  const steps = mainStepsFrom(main, since, taskDir, onEvent)
+  implicit?: ReadonlyMap<string, string>,
+): TriggeredStep[] {
+  const steps = mainStepsFrom(main, since, taskDir, onEvent, implicit)
   // 文件写入 / 技能 / add-context：agent 做事时必然留下的痕迹（不依赖 --step）。
-  for (const signal of collectStepSignals(main, since, 'main', taskDir, onEvent)) {
+  for (const signal of collectStepSignals(main, since, 'main', taskDir, onEvent, implicit)) {
     pushStep(steps, signal)
   }
-  // 1.5 完成标准：任务已 **task start**（1.4）才推断——planning 期（只有 task create）不报。
-  if (
-    taskDir !== undefined &&
-    steps.some((step) => step.id === '1.4') &&
-    (await inferCompletionCriteria(taskDir, files))
-  ) {
-    pushStep(steps, { id: '1.5', via: 'main', inferred: true })
-  }
+  // 文档推断由 resolveHistorySteps 核对项目指南和激活记录后统一处理。
   return steps
 }
 
@@ -659,21 +674,34 @@ async function readMainSteps(
  * 只读主会话快照，不经过会话服务或缓存。只有调用方已经按任务过滤、再精简过命令参数时
  * 才能传 scoped，否则仍由插件切分任务。已分好的日志再次按最后一条 start 切会丢掉前一轮。
  */
-export function readObservedSteps(
-  log: { events: readonly unknown[]; cwd: string; scoped?: boolean; files?: ProjectFiles },
+export async function readObservedSteps(
+  log: {
+    events: readonly unknown[]
+    cwd: string
+    scoped?: boolean
+    files?: ProjectFiles
+    defs?: readonly WorkflowStep[]
+  },
   taskDir: string,
   onEvent: StepEvent,
 ): Promise<TriggeredStep[]> {
   const boundary = log.scoped === true ? -1 : taskBoundary(log.events, taskDir)
   const since = boundary < 0 ? null : eventTime(log.events[boundary])
-  return readMainSteps({ ...log, boundary }, since, taskDir, onEvent, log.files)
+  const implicit = log.defs && implicitStepIds(log.defs)
+  return readMainSteps({ ...log, boundary }, since, taskDir, onEvent, implicit)
 }
 
 export async function readTriggeredSteps(
   query: SessionQueryLike | undefined,
   sessionId: string | undefined,
   taskDir?: string,
-  options: { skipChildren?: boolean; maxAgeMs?: number; requireScoped?: boolean } = {},
+  options: {
+    skipChildren?: boolean
+    maxAgeMs?: number
+    requireScoped?: boolean
+    files?: ProjectFiles
+    defs?: readonly WorkflowStep[]
+  } = {},
 ): Promise<TriggeredStep[]> {
   if (query === undefined || sessionId === undefined || sessionId === '') return []
   const main = await readSessionLog(query, sessionId, taskDir, options.maxAgeMs)
@@ -683,7 +711,8 @@ export async function readTriggeredSteps(
   // 调用方要「只信本任务的记录」时传 `requireScoped`：认不出就返回空。
   if (options.requireScoped === true && !hasTaskCommand(main, taskDir)) return []
   const since = main.boundary < 0 ? null : eventTime(main.events[main.boundary])
-  const steps = await readMainSteps(main, since, taskDir)
+  const implicit = options.defs && implicitStepIds(options.defs)
+  const steps = readMainSteps(main, since, taskDir, undefined, implicit)
   // 打开图（graph/load）只要主会话的信号：43 个子代理会话读起来要几秒，会把图卡在「加载中」。
   if (options.skipChildren === true) return steps
   const children = await childSessionIds(query, sessionId)
@@ -694,7 +723,7 @@ export async function readTriggeredSteps(
   for (const log of logs) {
     if (log === null) continue
     // 子代理的 write/edit/skill/bash 同样算（文件信号标 subagent）。
-    for (const signal of collectStepSignals(log, since, 'subagent', taskDir))
+    for (const signal of collectStepSignals(log, since, 'subagent', taskDir, undefined, implicit))
       pushStep(steps, signal)
     for (const step of stepsFrom(log, since, 'subagent')) pushStep(steps, step)
   }

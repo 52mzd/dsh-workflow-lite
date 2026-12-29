@@ -28,6 +28,8 @@ import type { Desktop } from '../../app/desktop.ts'
 import type { Run } from '../../app/useRuns.ts'
 import type { T } from '../../i18n.ts'
 import { findNode } from '../../model/editor.ts'
+import { isDerivedRun } from '../../model/runGraph.ts'
+import { stepDetails } from '../../model/taskRequest.ts'
 import files from '../files/files.module.css'
 import { PromptField } from '../files/PromptField.tsx'
 import { cx } from '../kit/cx.ts'
@@ -71,6 +73,7 @@ export function RunStepDetail(props: {
   const { t, step, state } = props
   const node = state?.nodes[step.id]
   const description = step.data.description?.trim() ?? ''
+  const details = stepDetails(step.data, step.id, isDerivedRun(props.current.view?.summary))
   return (
     <>
       {description !== '' && (
@@ -103,8 +106,7 @@ export function RunStepDetail(props: {
       <PromptField
         t={t}
         resetKey={idKey(step.id)}
-        id={step.id}
-        data={step.data}
+        details={details}
         name={stepName(step, step.id)}
         badge={<StepMark look={lookOf(step.id, step.data)} size={15} />}
         note={description}
@@ -125,6 +127,7 @@ export function RunStepDetail(props: {
       />
       <StepResourceList
         t={t}
+        hasTaskArtifacts={!!details.preset}
         snapshot={props.snapshot}
         step={step.id}
         reported={node?.outputs ?? []}

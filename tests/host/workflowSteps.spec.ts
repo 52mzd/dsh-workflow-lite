@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { resolveHistorySteps } from '../../src/sources/specrune/graph.ts'
 import {
   clearSessionCache,
   parseWorkflowSteps,
@@ -43,7 +44,27 @@ describe('parseWorkflowSteps', () => {
       { id: '1.1', title: 'Requirement exploration' },
       { id: '1.2', title: '研究' },
       { id: '2.1', title: 'Implement' },
+      { id: '3.1', title: '' },
       { id: '3.2', title: 'Debug retrospective' },
+    ])
+  })
+
+  it('与内核一样保留首个无标题编号，允许中文与标点紧随编号', () => {
+    const source = [
+      '#### 7.1',
+      '#### 7.1 覆盖',
+      '#### 7.2 `[required]`',
+      '#### 7.3中文 [optional]',
+      '#### 7.4: Build',
+      '#### 7.5ASCII',
+      '#### 7.6_suffix',
+      '####\u00a07.7 非 ASCII 空格',
+    ].join('\r\n')
+    expect(parseWorkflowSteps(source)).toEqual([
+      { id: '7.1', title: '' },
+      { id: '7.2', title: '' },
+      { id: '7.3', title: '中文' },
+      { id: '7.4', title: ': Build' },
     ])
   })
 
@@ -981,17 +1002,39 @@ describe('readTriggeredSteps：工具调用推断的信号', () => {
     try {
       const dir = join(root, '.specrune', 'tasks', '12-01-demo')
       await mkdir(dir, { recursive: true })
-      await writeFile(join(dir, 'prd.md'), '# 任务\n\n## 验收标准\n\n- [ ] 能跑通\n')
+      await writeFile(join(dir, 'prd.md'), '# 任务\n\n## 验收标准\n\n- [x] 能跑通\n')
       await writeFile(join(dir, 'implement.jsonl'), '{"file":"x"}\n')
       await writeFile(join(dir, 'check.jsonl'), '{"file":"y"}\n')
       const events = [
         command('specrune task create "演示任务" --slug demo'),
         command('specrune task start 12-01-demo'),
       ]
-      const steps = await readTriggeredSteps(query(events), 's', dir)
-      expect(steps).toContainEqual({ id: '1.5', via: 'main', inferred: true })
+      const fresh = await readTriggeredSteps(query(events), 's', dir)
+      expect(fresh).toEqual(sig('1.0', '1.4'))
+      const defs = parseWorkflowSteps(
+        '#### 1.0 Create task\n#### 1.4 Activate task\n#### 1.5 Completion criteria',
+      )
+      const args = { defs, phase: 'execute' as const, taskDir: dir, projection: null, fresh }
+      const result = await resolveHistorySteps(args)
+      expect(result.criteriaInferred).toBe(true)
+      expect(result.steps).toContainEqual({
+        id: '1.5',
+        title: 'Completion criteria',
+        inferred: true,
+      })
+      for (const [id, title] of [
+        ['1.4', 'Sync cache'],
+        ['1.5', 'Backup database'],
+      ]) {
+        const custom = defs.map((step) => (step.id === id ? { ...step, title } : step))
+        const history = await resolveHistorySteps({ ...args, defs: custom })
+        expect(history.criteriaInferred).toBe(false)
+        expect(history.steps.map((step) => step.id)).toEqual(['1.0', '1.4'])
+      }
       // 只有 task create（planning 期）：不推断 1.5（R1-3）。
-      expect(await readTriggeredSteps(query(events.slice(0, 1)), 's', dir)).toEqual(sig('1.0'))
+      const planning = await readTriggeredSteps(query(events.slice(0, 1)), 's', dir)
+      expect(planning).toEqual(sig('1.0'))
+      expect((await resolveHistorySteps({ ...args, fresh: planning })).criteriaInferred).toBe(false)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -26,12 +26,13 @@ import { readProjection, saveProjection } from './cache.ts'
 import {
   deriveDocument,
   markActiveStep,
-  resolveSteps,
+  resolveHistorySteps,
   type ShownStep,
   type TaskFact,
   withDerivedSettings,
 } from './graph.ts'
-import { resolveSteps as resolveEvidence } from './projection.ts'
+import { mergeSteps, recordedSteps } from './projection.ts'
+import { reviewSteps } from './reviewSteps.ts'
 import {
   readCurrentStepAt,
   readSessionCursor,
@@ -102,7 +103,7 @@ function latestEvidence(
 ): { id: string; at: number } | null {
   let best: { id: string; at: number } | null = null
   for (const entry of triggered) {
-    if (entry.at === undefined || !ids.includes(entry.id)) continue
+    if (entry.inferred || entry.at === undefined || !ids.includes(entry.id)) continue
     if (best === null || entry.at > best.at) best = { id: entry.id, at: entry.at }
   }
   return best
@@ -133,15 +134,16 @@ export function followPatch(
   step: string | null,
   inferred = false,
 ): StatePatch | null {
-  const ids = follow.steps.map((entry) => entry.id)
+  const steps = follow.steps.filter((entry) => !entry.inferred)
+  const ids = steps.map((entry) => entry.id)
   if (ids.length === 0) return task.phase === 'finish' ? { status: 'done' } : null
   // 每步的事件时间：`at` 是本步触发时刻、`from` 是上一步的（首步没有上一步，因此没有宽度）。
   // 派生实例据此给甘特条真实区间；没有时间戳的步骤不写这两个字段（`apply` 回退 `now`）。
-  // 本步没有事件时间（推断步骤、主会话文件信号）时，用**后面最近**有时间的步骤兜底
+  // 本步没有事件时间（主会话文件信号）时，用**后面最近**有时间的步骤兜底
   // （没有就往前找）：直接回退 `now` 会把横轴右端拉到「打开实例的时刻」，耗时变成墙钟时间（R1-1）。
   const nearestAt = (start: number, step: 1 | -1): number | undefined => {
-    for (let index = start; index >= 0 && index < follow.steps.length; index += step) {
-      const at = follow.steps[index]?.at
+    for (let index = start; index >= 0 && index < steps.length; index += step) {
+      const at = steps[index]?.at
       if (at !== undefined) return at
     }
     return undefined
@@ -153,8 +155,8 @@ export function followPatch(
   // 位置停在前一步的时刻）——宁可没宽度，也不要画出横跨整个任务或倒序的假条。
   const times: Pick<NodePatch, 'at' | 'from'>[] = []
   let cursor: number | undefined
-  for (let index = 0; index < follow.steps.length; index += 1) {
-    const own = follow.steps[index]?.at
+  for (let index = 0; index < steps.length; index += 1) {
+    const own = steps[index]?.at
     const nextOwn = nearestAt(index + 1, 1)
     const ok =
       own !== undefined &&
@@ -233,6 +235,7 @@ export async function ensureDerived(
   const found = index.tasks.find((entry) => sameDir(entry.fact.taskDir, task.taskDir))
   if (found === undefined) return null
   const follow: FollowTask = { ...found, fact: task }
+  const roles = reviewSteps(follow.steps)
   // 派生图没有图文件，但**用户改过的设置**存在 `derived-settings/<图名>.json`：每次生成都合并在
   // 派生默认值之上（用户的赢）。没配数据目录时没有落点，就只用默认值。
   const settings =
@@ -246,8 +249,7 @@ export async function ensureDerived(
       : await readProjection(deps.dataDir(), task, undefined, follow.identity)
   let cachedSteps: ShownStep[] | null = null
   let cachedDocument: WorkflowDocument | null = null
-  // 版本不符的旧投影（`stale`）：`document` 与 `steps` 仍可用（图与步骤集合是完整的），
-  // 只是 `steps` 缺 `at`、时间要重算。重算必须用**写这份投影的那个会话**
+  // 旧投影保留展示结构。重算时间和来源必须用**写这份投影的那个会话**
   // （`projection.session`），不能用「打开图的那个会话」：跨会话打开归档任务会把别的任务的
   // 步骤串进来（R1-1）。
   const outdated = projection?.stale === true
@@ -262,15 +264,16 @@ export async function ensureDerived(
       // 投影里的图可能是任务归档**之前**生成的（资源路径还是活跃目录）：按当前 `taskDir` 重建结构。
       // 步骤集合统一走 `resolveSteps`（缓存分支没有重算 → 用投影 + 产物证据）；
       // `steps` 与 `document` 必须来自同一次解析，否则「步骤」和「图」对不上。
-      const resolved = resolveSteps({
+      const { steps: resolved } = await resolveHistorySteps({
         defs: follow.steps,
         phase: task.phase,
         projection,
         fresh: [],
         taskDir: task.taskDir,
+        files: follow.files,
       })
       cachedSteps = resolved
-      cachedDocument = deriveDocument({ task, steps: resolved })
+      cachedDocument = deriveDocument({ task, steps: resolved, files: follow.files, roles })
     }
   }
   if (cachedSteps !== null && cachedDocument !== null) {
@@ -296,42 +299,39 @@ export async function ensureDerived(
     }
     // 状态仍按缓存的会话日志推（`readCurrentStepAt` 走 readSessionLog 的缓存）。
     const step = await readCurrentStepAt(query, session, task.taskDir, ENSURE_CACHE_MS)
-    const ids = steps.map((entry) => entry.id)
+    const recorded = recordedSteps(steps, projection, [])
+    const ids = recorded.map((entry) => entry.id)
     const ownStep = step !== null && ids.includes(step.id) ? step : null
     const current = ownStep?.id ?? phaseStep(ids, task.phase)
-    const patch = followPatch({ ...follow, steps }, task, current, ownStep === null)
-    if (patch !== null) deps.derived.apply(follow.name, patch)
+    const patch = followPatch({ steps: recorded }, task, current, ownStep === null)
+    if (recorded.length > 0 && patch !== null) deps.derived.apply(follow.name, patch)
     return { name: follow.name, document, follow, steps }
   }
   // 重算也用 `source`：旧投影要拿它记录的 owner 会话重算，不是「打开图的那个会话」（R1-1）。
   const triggered = await readTriggeredSteps(query, source, task.taskDir, {
     maxAgeMs: ENSURE_CACHE_MS,
+    defs: follow.steps,
   })
-  // 受管会话只报告显式步骤。与画图共用 resolveSteps 的投影并集和定义排序，
-  // 但不把文件大小推断的展示卡当作执行记录，也不把它写进下次的执行证据。
-  const recorded =
-    options.history === undefined
-      ? undefined
-      : resolveEvidence({
-          defs: follow.steps,
-          phase: task.phase,
-          projection,
-          fresh: triggered.filter((event) => !event.inferred && !event.signal),
-          artifacts: [],
-        })
-  const resolved = resolveSteps({
+  const { steps: base } = await resolveHistorySteps({
     defs: follow.steps,
     phase: task.phase,
     projection,
     fresh: triggered,
     taskDir: task.taskDir,
+    files: follow.files,
   })
-  const base = resolved
+  // 受管会话只报告显式步骤。图和文档都不能进入执行状态或下次的步骤表。
+  const managed = options.history !== undefined
+  const recorded = recordedSteps(
+    base,
+    projection,
+    managed ? triggered.filter((event) => !event.signal) : triggered,
+  )
   const [step, active] = await Promise.all([
     readCurrentStepAt(query, source, task.taskDir, ENSURE_CACHE_MS),
     subagentActive(query, source, undefined, task.taskDir, ENSURE_CACHE_MS),
   ])
-  const ids = base.map((entry) => entry.id)
+  const ids = recorded.map((entry) => entry.id)
   const ownStep = step !== null && ids.includes(step.id) ? step : null
   const delegated = active ? lastDelegatedStep(triggered) : null
   const latest = latestEvidence(triggered, ids)
@@ -342,7 +342,7 @@ export async function ensureDerived(
     (delegated !== null && ids.includes(delegated) ? delegated : phaseStep(ids, task.phase))
   const inferred = (ownStep === null && delegated === null) || stale
   const steps = active && ownStep === null ? markActiveStep(base, current) : base
-  const document = deriveDocument({ task, steps, settings })
+  const document = deriveDocument({ task, steps, settings, files: follow.files, roles })
   const currentDocument = deps.derived.documentOf(follow.name)
   if (
     follow.identity !== undefined ||
@@ -362,11 +362,11 @@ export async function ensureDerived(
   if (options.owner === true && session !== undefined) {
     deps.derived.claimSession(follow.name, session)
   }
-  const patch = recorded
+  const patch = managed
     ? followPatch({ steps: recorded, recorded: true }, task, ownStep?.id ?? null)
-    : followPatch({ ...follow, steps }, task, current, inferred)
-  if (patch !== null) deps.derived.apply(follow.name, patch)
-  // 投影缓存：这次算完的图 + 主会话游标，`graph/load` 打开历史图时直接读（不调 readSession，J）。
+    : followPatch({ steps: recorded }, task, current, inferred)
+  if (recorded.length > 0 && patch !== null) deps.derived.apply(follow.name, patch)
+  // 投影缓存保留历史结构、执行记录和主会话游标，打开历史图时无需重新读会话。
   // **只 owner 写**：viewer（`run/latest`/`graph/load`）用别的会话重算会覆盖 owner 的历史投影（R1-1）。
   if ((options.write ?? options.owner) === true && deps.dataDir !== undefined) {
     const cursor = await readSessionCursor(
@@ -375,16 +375,25 @@ export async function ensureDerived(
       task.taskDir,
       ENSURE_CACHE_MS,
     )
-    if (cursor !== null) {
+    // 当前文档提示会随文件增删。只固化实际记录和本来就有的历史结构。
+    const keep = new Set(ids)
+    if (projection) {
+      for (const step of mergeSteps(projection.document, projection.steps)) keep.add(step.id)
+    }
+    const retained = steps.filter((step) => keep.has(step.id))
+    if (cursor !== null && retained.length > 0) {
       // 合成历史的读取键没有控制权，投影只能记真实的 owner。
       const owner = options.history === undefined ? source : session
       await saveProjection(deps.dataDir(), {
         task,
         generation: follow.identity?.generation,
         cursor,
-        steps: recorded ?? steps,
-        ...(recorded && ownStep ? { currentStep: ownStep.id } : {}),
-        document,
+        steps: recorded,
+        ...(managed && ownStep ? { currentStep: ownStep.id } : {}),
+        document:
+          retained.length === steps.length
+            ? document
+            : deriveDocument({ task, steps: retained, settings, files: follow.files, roles }),
         ...(owner === undefined ? {} : { session: owner }),
         savedAt: new Date().toISOString(),
       })

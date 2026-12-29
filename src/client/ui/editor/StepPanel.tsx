@@ -16,16 +16,10 @@ import { checkName, normalizeName } from '../../../shared/naming.ts'
 import type { NodeData } from '../../../shared/types.ts'
 import type { Workflow } from '../../app/useWorkflow.ts'
 import type { T } from '../../i18n.ts'
-import {
-  type LibraryFocus,
-  PRESETS,
-  presetData,
-  presetPathNote,
-  type StepSource,
-} from '../../model/library.ts'
-import { Markdown } from '../files/Markdown.tsx'
+import { type LibraryFocus, PRESETS, presetData, type StepSource } from '../../model/library.ts'
+import { stepDetails } from '../../model/taskRequest.ts'
 import { PreviewCard } from '../files/PreviewCard.tsx'
-import { PromptField } from '../files/PromptField.tsx'
+import { PromptField, TaskArtifacts } from '../files/PromptField.tsx'
 import { useConfirm } from '../kit/Confirm.tsx'
 import { cx } from '../kit/cx.ts'
 import { Icon } from '../kit/Icon.tsx'
@@ -72,7 +66,6 @@ function PresetView(props: StepPanelProps & { id: string }): React.JSX.Element |
   if (preset === undefined) return null
   const data = presetData(preset, t)
   const { label, description, prompt } = data
-  const pathNote = presetPathNote(preset, t)
   return (
     <aside className={cx(ui.panel, ins.panel)} data-testid="wl-step-panel" aria-label={label}>
       <header className={ins.head}>
@@ -92,11 +85,7 @@ function PresetView(props: StepPanelProps & { id: string }): React.JSX.Element |
 
       <div ref={scrollFade} className={cx(ins.body, ui.scrollFade)}>
         {preset.task ? (
-          <section className={cx(ins.field, css.artifacts)} data-testid="wl-step-artifacts">
-            <div className={ins.label}>{t('step.taskArtifacts')}</div>
-            <Markdown t={t} text={t(preset.task.artifactsKey)} className={css.artifactText} />
-            {pathNote && <p className={ins.help}>{pathNote}</p>}
-          </section>
+          <TaskArtifacts t={t} preset={preset} />
         ) : (
           <>
             <PreviewCard
@@ -264,6 +253,7 @@ function MineEditor(
     )
   }
 
+  const details = stepDetails(draft.data)
   return (
     <aside
       className={cx(ui.panel, ins.panel)}
@@ -346,7 +336,7 @@ function MineEditor(
         />
         <PromptField
           t={t}
-          data={draft.data}
+          details={details}
           name={draft.data.label ?? (normalized || undefined)}
           badge={
             <StepMark
@@ -365,6 +355,7 @@ function MineEditor(
 
         <OutputField
           t={t}
+          additional={!!details.preset}
           value={draft.data.output}
           suggest={`${normalized === '' ? 'output' : normalized}.md`}
           owner={draft.data.label ?? normalized}

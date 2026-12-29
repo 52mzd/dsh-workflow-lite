@@ -19,7 +19,7 @@ import {
   TASK_PRESETS,
 } from '../../src/client/model/library.ts'
 import { SHOW_TYPES, showLayout } from '../../src/client/model/showLayout.ts'
-import { taskRequest } from '../../src/client/model/taskRequest.ts'
+import { stepDetails, taskRequest } from '../../src/client/model/taskRequest.ts'
 import { buildRoutes } from '../../src/client/ui/canvas/flow/buildRoutes.ts'
 import { descOf } from '../../src/client/ui/show/showText.ts'
 import { buildPortablePlan } from '../../src/shared/compile/render.ts'
@@ -94,6 +94,21 @@ describe('内置步骤与词典', () => {
 
   it('中英文词典键完全一致', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  })
+
+  it('只读图用核实过的角色匹配预设，包括汇总外观的归档步骤。标识不进入工作流', () => {
+    for (const preset of TASK_PRESETS) {
+      const data = { prompt: '项目流程', taskPreset: need(preset.task).appearance }
+      const node = { id: '9.8', type: NODE_TYPE, position: { x: 0, y: 0 }, data } as const
+      const details = stepDetails(data, node.id, true)
+      expect(details.preset).toBe(preset)
+      expect(details.text).toBeNull()
+      expect(details.request).toBeNull()
+      const saved = writeDocument({ nodes: [node], edges: [], viewport: { x: 0, y: 0, zoom: 1 } })
+      expect(saved).not.toContain('taskPreset')
+    }
+    const unknown = { prompt: '项目流程', taskPreset: 'custom' }
+    expect(stepDetails(unknown, '3.4', true).text).toBe(unknown.prompt)
   })
 
   it('拖入任务步骤与复用其副本均只添加步骤，基础预设和自定义模板照常展开文件', async () => {
@@ -209,6 +224,7 @@ describe.each([
     for (const { id, data } of document.nodes.filter(isStep)) {
       const empty = need(taskRequest(data, id))
       expect(empty.text).toBe('')
+      expect(empty.preset.task?.number).toBe(id)
       const prompt = empty.withText('补充说明')
       const edited = need(taskRequest({ ...data, prompt }, id))
       expect(edited.text).toBe('补充说明')
@@ -239,6 +255,7 @@ describe.each([
       const saved = need(readDocument(writeDocument(doc)).document)
       const step = need(saved.nodes.find(isStep))
       const first = need(taskRequest(step.data, id))
+      expect(first.preset).toBe(preset)
       expect(first.text).toBe('第一版')
       const request = '保留换行\n\n## 用户需求\n\n🧪 复核'
       step.data.prompt = first.withText(request)
@@ -258,6 +275,8 @@ describe.each([
       }
       step.data.prompt = next.withText('')
       expect(step.data.prompt).toBe(original)
+      const reopened = need(need(readDocument(writeDocument(saved)).document).nodes.find(isStep))
+      expect(taskRequest(reopened.data, id)?.preset).toBe(preset)
       expect(descOf(step)).toBe('')
       expect(buildFullText(facts, analysis)).toContain(original)
       for (const prompt of [original.slice(1), `${original}\n\n## 旧备注\n\n改写`, '']) {

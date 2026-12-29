@@ -50,7 +50,7 @@ import { DesktopFires, sessionPorts, type Emit } from './sessions.ts'
 import { settings } from './settings.ts'
 import { skillsFor } from './skills.ts'
 import { bindArtifacts, latestArtifacts } from './taskArtifacts.ts'
-import { taskDefinition, withTaskCards } from './taskDefinition.ts'
+import { taskDefinition } from './taskDefinition.ts'
 import { withTaskExample } from './taskExample.ts'
 import { Workspaces, type Context } from './workspaces.ts'
 
@@ -123,7 +123,7 @@ export async function runtime(home: string, emit: Emit) {
     sessions.follow,
     warn,
   )
-  graphs.register(withTaskCards(follow.source, follow.task))
+  graphs.register(follow.source)
   const deps: RpcDeps = {
     repository,
     dataDir,
@@ -316,11 +316,9 @@ export async function runtime(home: string, emit: Emit) {
       return result
     }
     if (key.startsWith('run/') && input.id !== undefined) {
-      const owner = await requireInstance(
-        root,
-        requireString(input, 'id'),
-        optionalString(input, 'path'),
-      )
+      const id = requireString(input, 'id')
+      const owner = await requireInstance(root, id, optionalString(input, 'path'))
+      if (key === 'run/load' && input.since === undefined) await follow.refreshInstance(id)
       if (key === 'run/save' && owner && input.notify !== false) roots.target(owner, root)
     }
     const result = await dispatch({ ...deps, runWorkspace: root ?? '' }, key, input)
@@ -408,6 +406,12 @@ export async function runtime(home: string, emit: Emit) {
             key === 'graph/list' ||
             key === 'graph/load' ||
             key === 'run/list' ||
+            // A reopened task should reflect guide edits. Incremental
+            // status polls still use the normal scan interval.
+            (key === 'run/load' &&
+              args.since === undefined &&
+              typeof args.id === 'string' &&
+              !!graphs.instanceSourceOf(args.id)) ||
             key === 'follow/control' ||
             !!args.sourceKey ||
             (!!args.linkedTask &&

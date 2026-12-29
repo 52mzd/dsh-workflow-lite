@@ -24,23 +24,39 @@ import {
   type ReadonlyGraph,
 } from '../../shared/graphSource.ts'
 import { isStep } from '../../shared/model.ts'
-import type { InstanceSummary } from '../../shared/runState.ts'
-import type { WorkflowEntry } from '../../shared/types.ts'
+import type { InstanceSummary, InstanceView } from '../../shared/runState.ts'
+import type { WorkflowDocument, WorkflowEntry } from '../../shared/types.ts'
 import { listProjectionSlugs, readProjection } from './cache.ts'
 import {
   assertGraphShape,
   deriveDocument,
   FOLLOW_SOURCE,
+  resolveHistorySteps,
   resolveSteps,
   SPECRUNE_SOURCE_LABEL,
+  standardPreset,
   withDerivedSettings,
 } from './graph.ts'
+import { recordedSteps } from './projection.ts'
 import { restoreDerivedInstances } from './restore.ts'
+import { reviewSteps } from './reviewSteps.ts'
 import { readCurrentStep, readTriggeredSteps, type SessionQueryLike } from './steps.ts'
-import { ensureDerived, followPatch } from './task.ts'
+import { ensureDerived } from './task.ts'
 import { type FollowPort, type FollowTask, followEntry } from './tasks.ts'
 
 export { SPECRUNE_SOURCE_LABEL } from './graph.ts'
+
+/** 只在返回界面的副本上标记已核实的预设，避免写入工作流或投影缓存。 */
+function withTaskPresets(document: WorkflowDocument, task: FollowTask): WorkflowDocument {
+  const roles = reviewSteps(task.steps)
+  const presets = new Map(task.steps.map((step) => [step.id, standardPreset(step, roles)]))
+  const nodes = document.nodes.map((node) => {
+    if (!isStep(node)) return node
+    const preset = presets.get(node.id)
+    return preset ? { ...node, data: { ...node.data, taskPreset: preset.preset } } : node
+  })
+  return { ...document, nodes }
+}
 
 /** 适配器要的依赖面（由 `index.ts` 装配时给）。 */
 export interface SpecruneSourceDeps {
@@ -50,9 +66,21 @@ export interface SpecruneSourceDeps {
   sessionQuery?: () => SessionQueryLike | undefined
   /** 只读恢复已脱离受管会话的历史投影。 */
   restoreAsHistory?: boolean
+  /** 独立宿主在返回只读副本时展示已核实的来源。没有实例的历史图也有步骤记录。 */
+  present?: (
+    document: WorkflowDocument,
+    name: string,
+    run?: InstanceView,
+    history?: GraphHistory,
+  ) => WorkflowDocument
   /** 会话服务：`running` 给列表的暂停 / 继续按钮判状态。 */
   sessions?: { running(session: string): Promise<boolean> }
   warn?: (message: string) => void
+}
+
+export interface GraphHistory {
+  recorded: ReadonlySet<string>
+  criteriaInferred: boolean
 }
 
 /**
@@ -101,14 +129,16 @@ export function createSpecruneSource(
               : null
           const nodeCount =
             document?.nodes.filter(isStep).length ??
-            projection?.document.nodes.filter(isStep).length ??
-            resolveSteps({
-              defs: task.steps,
-              phase: task.fact.phase,
-              projection: null,
-              fresh: [],
-              taskDir: task.fact.taskDir,
-            }).length
+            (
+              await resolveHistorySteps({
+                defs: task.steps,
+                phase: task.fact.phase,
+                projection,
+                fresh: [],
+                taskDir: task.fact.taskDir,
+                files: task.files,
+              })
+            ).steps.length
           return followEntry(task, nodeCount, await sessionRunning(task.name))
         }),
       )
@@ -138,7 +168,8 @@ export function createSpecruneSource(
       })
       specruneTasks.set(deps, follow.byName)
       const settings = await readDerivedSettings(deps.dataDir(), name)
-      const document = await documentOf(deps, task, query?.session, settings)
+      const { document, history } = await documentOf(deps, task, query?.session, settings)
+      const id = deps.present && deps.derived.sourceOfWorkflow(name)?.id
       const warnings = assertGraphShape(document, task.steps).map((message) => ({
         level: 'hint' as const,
         code: 'derived_shape' as const,
@@ -147,7 +178,9 @@ export function createSpecruneSource(
       return {
         key: name,
         title: name,
-        document,
+        document: deps.present
+          ? deps.present(document, name, id ? deps.derived.view(id) : undefined, history)
+          : withTaskPresets(document, task),
         readonly: true,
         sourceId: FOLLOW_SOURCE,
         sourceLabel: SPECRUNE_SOURCE_LABEL,
@@ -157,12 +190,24 @@ export function createSpecruneSource(
 
     async instances(session: string | undefined, all: boolean): Promise<InstanceSummary[]> {
       // 先按投影把历史实例建回来（30 秒最多一次）：派生实例只在内存里，重启后是空的。
-      await restoreDerivedInstances(deps, session)
+      const restored = await restoreDerivedInstances(deps, session)
+      if (restored) specruneTasks.set(deps, restored.byName)
       return deps.derived.list(session, all)
     },
 
     instance(id: string) {
-      return deps.derived.view(id)
+      const run = deps.derived.view(id)
+      if (!run) return
+      if (deps.present)
+        return { ...run, document: deps.present(run.document, run.summary.workflow, run) }
+      const task = specruneTasks.get(deps)?.get(run.summary.workflow)
+      if (
+        !task ||
+        task.identity?.key !== run.summary.sourceKey ||
+        task.fact.repoRoot !== run.summary.cwd
+      )
+        return run
+      return { ...run, document: withTaskPresets(run.document, task) }
     },
 
     instanceSourceOf(id: string) {
@@ -216,6 +261,7 @@ export function createSpecruneSource(
       const follow = await deps.follow.index(names)
       const task = follow.byName.get(name)
       if (task === undefined) return undefined
+      specruneTasks.set(deps, follow.byName)
       // 与跟随任务走同一个入口（P1-2）：viewer 现场建实例，不写 owner 会话（P1-3）。
       const ensured = await ensureDerived(deps, task.fact, session, { owner: false })
       const steps =
@@ -226,8 +272,16 @@ export function createSpecruneSource(
           projection: null,
           fresh: [],
           taskDir: task.fact.taskDir,
+          files: task.files,
         })
-      const document = ensured?.document ?? deriveDocument({ task: task.fact, steps })
+      const document =
+        ensured?.document ??
+        deriveDocument({
+          task: task.fact,
+          steps,
+          files: task.files,
+          roles: reviewSteps(task.steps),
+        })
       const instance = deps.derived.ensure({
         workflow: task.name,
         sourceKey: task.identity?.key,
@@ -235,11 +289,6 @@ export function createSpecruneSource(
         ...(session === undefined ? {} : { session }),
         cwd: task.fact.repoRoot,
       })
-      // 没有会话（`ensureDerived` 只画 phase 第一步）：按 phase 落一次初始进度。
-      if (ensured === null) {
-        const patch = followPatch({ ...task, steps }, task.fact, null, true)
-        if (patch !== null) deps.derived.apply(task.name, patch)
-      }
       return instance.id
     },
   }
@@ -262,52 +311,37 @@ async function documentOf(
   task: FollowTask,
   session: string | undefined,
   settings: Awaited<ReturnType<typeof readDerivedSettings>>,
-): Promise<ReadonlyGraph['document']> {
+): Promise<{ document: WorkflowDocument; history?: GraphHistory }> {
   const instanceDoc = deps.derived.documentOf(task.name)
-  if (instanceDoc !== undefined) return withDerivedSettings(instanceDoc, settings)
+  if (instanceDoc !== undefined) return { document: withDerivedSettings(instanceDoc, settings) }
   const projection = await readProjection(deps.dataDir(), task.fact, undefined, task.identity)
-  // 投影里的图可能是任务归档**之前**生成的（资源路径还是活跃目录）：按当前 `taskDir` 重建结构。
-  const stepDefs = task.steps
-  if (projection !== null) {
-    // stale 投影的 `steps` 可能是「用打开图的会话现场生成」的（缺步骤）：先用**投影记录的 owner 会话**
-    // 重算一次（`requireScoped` 认得出本任务才返回）；拿不到才退回投影的 `steps`（R1-1）。
-    const source = projection.session ?? session
-    const fresh =
-      projection.stale === true && source !== undefined
-        ? await readTriggeredSteps(deps.sessionQuery?.(), source, task.fact.taskDir, {
-            skipChildren: true,
-            requireScoped: true,
-          })
-        : []
-    const document = deriveDocument({
-      task: task.fact,
-      steps: resolveSteps({
-        defs: stepDefs,
-        phase: task.fact.phase,
-        projection,
-        fresh,
-        taskDir: task.fact.taskDir,
-      }),
-    })
-    return withDerivedSettings(document, settings)
-  }
-  // 从没被跟随过的任务：读**打开会话**的触发集合现场算。
-  const triggered =
-    session === undefined
-      ? []
-      : await readTriggeredSteps(deps.sessionQuery?.(), session, task.fact.taskDir, {
+  // 旧投影优先按原会话重算，且只接受能确认属于本任务的记录。新投影无需重读会话。
+  const source = projection?.session ?? session
+  const fresh =
+    source !== undefined && (!projection || projection.stale)
+      ? await readTriggeredSteps(deps.sessionQuery?.(), source, task.fact.taskDir, {
           skipChildren: true,
+          requireScoped: !!projection,
+          defs: task.steps,
         })
+      : []
+  const { steps, criteriaInferred } = await resolveHistorySteps({
+    defs: task.steps,
+    phase: task.fact.phase,
+    projection,
+    fresh,
+    taskDir: task.fact.taskDir,
+    files: task.files,
+  })
+  // 归档后的资源路径须按当前任务目录重建。
   const document = deriveDocument({
     task: task.fact,
-    steps: resolveSteps({
-      defs: stepDefs,
-      phase: task.fact.phase,
-      projection: null,
-      fresh: triggered,
-      taskDir: task.fact.taskDir,
-    }),
-    ...(settings === undefined ? {} : { settings }),
+    roles: reviewSteps(task.steps),
+    files: task.files,
+    steps,
+    settings,
   })
-  return withDerivedSettings(document, settings)
+  if (!deps.present || !projection) return { document }
+  const recorded = new Set(recordedSteps(steps, projection, fresh).map((step) => step.id))
+  return { document, history: { recorded, criteriaInferred } }
 }

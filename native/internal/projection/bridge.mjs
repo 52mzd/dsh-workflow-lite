@@ -1,8 +1,10 @@
 // Convert client-specific facts once, at the edge. Keep step semantics,
 // artifact rules, node coordinates and branch wiring in the original source.
 import { basename } from 'pathe'
-import { deriveDocument, resolveSteps, shownSteps, artifactEvidence } from '../../../src/sources/specrune/graph.ts'
-import { SPECRUNE_STEP_PRESETS } from '../../../src/sources/specrune/projection.ts'
+import { deriveDocument, resolveHistorySteps, shownSteps, artifactEvidence } from '../../../src/sources/specrune/graph.ts'
+import { recordedStepIds, SPECRUNE_STEP_PRESETS } from '../../../src/sources/specrune/projection.ts'
+import { reportedSteps } from '../../../src/sources/specrune/reportedSteps.ts'
+import { reviewSteps } from '../../../src/sources/specrune/reviewSteps.ts'
 import {
   parseWorkflowSteps, clearSessionCache, readCurrentStepAt, readTriggeredSteps,
 } from '../../../src/sources/specrune/steps.ts'
@@ -42,7 +44,7 @@ async function observations(task, defs, calls) {
         ? async () => ({ descendants: [{ session: { header: { id: 'child' } } }] })
         : undefined,
     }
-    for (const step of await readTriggeredSteps(query, 'local', task.taskDir)) fresh.push(step)
+    for (const step of await readTriggeredSteps(query, 'local', task.taskDir, { defs })) fresh.push(step)
     const cursor = await readCurrentStepAt(query, 'local', task.taskDir)
     if (cursor && defs.some(s => s.id === cursor.id) && (!current || cursor.at >= current.at)) {
       current = cursor
@@ -53,7 +55,7 @@ async function observations(task, defs, calls) {
 
 // Some DSH snapshots store the phase placeholder as their only shown step.
 // Ask the plugin which card this definition would show without any facts.
-function confirmedSteps(steps, defs, phase) {
+function snapshotSteps(steps, defs, phase) {
   if (!steps?.length) return []
   const fallback = shownSteps(defs, [], phase)[0]?.id
   return steps.every(s => s.id === fallback && !s.at && !s.via && !s.inferred && !s.signal)
@@ -66,7 +68,7 @@ function confirmedSteps(steps, defs, phase) {
 function latestEvidence(signals, byID) {
   let latest
   for (const signal of signals) {
-    if (signal.at === undefined || !byID.has(signal.id)) continue
+    if (signal.inferred || signal.at === undefined || !byID.has(signal.id)) continue
     if (!latest || signal.at > latest.at) latest = signal
   }
   return latest
@@ -74,8 +76,9 @@ function latestEvidence(signals, byID) {
 
 export async function project(raw) {
   const input = JSON.parse(raw)
+  // Management must not authorize dispatch from display-only headings.
+  if (input.DefinitionsOnly) return JSON.stringify({ steps: parseWorkflowSteps(input.Markdown, 'managed') })
   const parsed = parseWorkflowSteps(input.Markdown)
-  if (input.DefinitionsOnly) return JSON.stringify({ steps: parsed })
   const task = {
     taskDir: input.Dir, taskRef: input.Ref, repoRoot: input.Root, title: input.Title,
     phase: input.Phase, status: input.Status, stale: false,
@@ -83,25 +86,31 @@ export async function project(raw) {
   mount(task.taskDir, input)
   try {
     const defs = parsed.length ? parsed : defaults
+    const roles = reviewSteps(defs)
     const { fresh, current } = await observations(task, defs, input.Events)
     const previous = input.Previous ?? []
     const projection = previous.length ? { steps: previous } : null
-    const signals = [...confirmedSteps(input.Fresh, defs, task.phase), ...fresh]
-    const recorded = resolveSteps({
+    const snapshot = snapshotSteps(reportedSteps(input.Fresh ?? [], defs), defs, task.phase)
+    const signals = [...snapshot, ...fresh]
+    // Legacy DSH snapshots can mix plain labels with actual reports.
+    // Keep the cards visible but only carry supported steps into history.
+    const proven = recordedStepIds({ steps: snapshot })
+    const supported = snapshot.filter(s => proven.has(s.id) || s.signal || s.inferred)
+    const retained = [...previous, ...supported, ...fresh.filter(s => !s.inferred)]
+    const known = new Set(retained.filter(s => !s.inferred).map(s => s.id))
+    const { steps: recorded } = await resolveHistorySteps({
       defs, phase: task.phase, projection, fresh: signals, taskDir: task.taskDir,
-    })
-    // The plugin may display a phase's first card without any evidence.
-    // Such fallback cards must never accumulate as progress across refreshes.
-    const historical = new Set([...previous, ...signals].map(s => s.id))
+    }, known)
+    const historical = new Set(retained.map(s => s.id))
     const history = recorded.filter(s => historical.has(s.id))
-    const artifacts = new Set(artifactEvidence(task).map(s => s.id))
-    const evidence = recorded.filter(s => historical.has(s.id) || artifacts.has(s.id))
+    const artifacts = new Set(artifactEvidence(task, undefined, roles, defs).map(s => s.id))
+    const evidence = recorded.filter(s => historical.has(s.id) || s.inferred || artifacts.has(s.id))
     const byID = new Map(recorded.map(step => [step.id, step]))
     const latest = latestEvidence(signals, byID)
     const stale = current && latest && latest.at > current.at && latest.id !== current.id
     const cursor = stale ? undefined : current
     const steps = input.Full ? defs.map(step => byID.get(step.id) ?? step) : recorded
-    const document = deriveDocument({ task, steps })
+    const document = deriveDocument({ task, steps, roles })
     return JSON.stringify({
       steps, recorded, evidence, history,
       cursor: cursor?.id, cursorAt: cursor?.at,

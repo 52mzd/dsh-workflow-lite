@@ -47,6 +47,28 @@ var (
 	datePart = regexp.MustCompile(`^\d{2}(?:\d{2})?$`)
 )
 
+func sessionHome(base string) bool {
+	if !filepath.IsAbs(base) {
+		return false
+	}
+	info, err := os.Lstat(base)
+	return err == nil && info.IsDir()
+}
+
+// Disallow links even when they point to another session inside the same home.
+func openSessionLog(dir *os.Root, name string) (*os.File, os.FileInfo) {
+	if !filepath.IsLocal(name) {
+		return nil, nil
+	}
+	for path := filepath.Dir(name); path != "."; path = filepath.Dir(path) {
+		st, err := dir.Lstat(path)
+		if err != nil || !st.IsDir() {
+			return nil, nil
+		}
+	}
+	return OpenRegular(dir, name)
+}
+
 func sessionPath(root *os.Root, key sessionKey) string {
 	if key.host == "dsh" {
 		project := DSHProjectKey(key.root)

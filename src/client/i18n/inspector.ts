@@ -53,6 +53,7 @@ export const zh = {
 
   // ── 产出文件 ────────────────────────────────────────────────
   'out.files': '个文件',
+  'out.additional': '额外产出文件',
   'out.remove': '删除这个产出',
   'out.noneHint': '这一步只做事、不留文件（比如直接改代码）。',
   'out.unsetHint': '没说产出什么。下游需要读它的结果时，改成「写入文件」。',
@@ -172,6 +173,7 @@ export const en: Record<keyof typeof zh, string> = {
 
   // ── 产出文件 ────────────────────────────────────────────────
   'out.files': 'files',
+  'out.additional': 'Additional output files',
   'out.remove': 'Remove this output',
   'out.noneHint': 'This step only acts and leaves no file behind (e.g. it edits code directly).',
   'out.unsetHint':

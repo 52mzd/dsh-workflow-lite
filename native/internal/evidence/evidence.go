@@ -26,6 +26,7 @@ type Query struct {
 	Root, Dir, Ref, Host, Session string
 	Created, Bound, Birth         int64 // milliseconds, 0 when unknown
 	Reused                        bool
+	ArchiveRecord                 bool // An ended session identified only by a project record.
 	// Readers with a separate history pass can require a matching owner
 	// for session-scoped reads, including when old snapshots omit it.
 	MatchProjectionSession bool
@@ -41,6 +42,7 @@ type Event struct {
 type Step struct {
 	ID, Title, Via string
 	Inferred       bool
+	Signal         bool `json:"-"` // A native command suggests a role, subject to the project guide.
 	At             int64
 }
 

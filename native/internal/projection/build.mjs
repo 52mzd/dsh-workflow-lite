@@ -20,6 +20,12 @@ const result = await build({
     'node:fs': join(here, 'artifacts.mjs'),
     'node:path': 'pathe',
   },
+  plugins: [{
+    name: 'project-files',
+    setup(build) {
+      build.onResolve({ filter: /^\.\/projectFiles\.ts$/ }, () => ({ path: join(here, 'artifacts.mjs') }))
+    },
+  }],
   bundle: true,
   platform: 'browser',
   format: 'iife',

@@ -16,7 +16,7 @@ A workflow is made of **steps** and **connections**. A step says what to do; con
 ![Expand SpecRune workflow steps to choose a numbered step from task creation through archiving.](../../../../assets/shots/en/library.webp)
 
 - **Basics** includes blank steps, resources, user input, memory and triggers, along with the general-purpose Recon, Implement, Review, Fix and Summarise steps.
-- The **SpecRune workflow steps** group follows the default SpecRune workflow. Click a step to see which task files it creates or updates and when. For example, the review and fix steps share `review.md`. After adding or copying a step, describe what it should do in **Request**, or leave it blank. The step keeps its built-in instructions without adding resource cards that write to those files.
+- The **SpecRune workflow steps** group follows the default SpecRune workflow. After adding or copying a step, describe what it should do in **Request**, or leave it blank. The step keeps its built-in instructions when it runs.
 - **My steps** holds reusable templates. Select a built-in step and click **Copy to my steps** to edit and save a copy.
 
 ## Edit a step
@@ -29,6 +29,7 @@ Select a step and edit it in the right panel.
 |---|---|
 | Name | Shown on the canvas and in the plan. |
 | Prompt | Tells the executor what to do and what to produce; handed over word for word. |
+| SpecRune task artifacts | The library, canvas, saved templates and runs show which files a step uses, where they live and when they are created. For example, review and fix share `review.md`. These notes do not add resource cards that write files. |
 | Description | A one-line summary, for people only. |
 | Icon and color | Click **Change icon and color** to choose. |
 | Output file | A file this step writes, with a path relative to the working folder; downstream steps read it from there. A **Generation rule** can set the format. |

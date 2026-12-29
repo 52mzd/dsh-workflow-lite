@@ -45,6 +45,8 @@ export type ExternalHistory = {
   receiptWindow?: string
   steps?: {
     id: string
+    // A task command, such as "start", supplied a conventional step number.
+    signal?: boolean
     at?: number
     order?: number
     via: 'main' | 'subagent'

@@ -3,14 +3,14 @@
  * 资源读写边、位置、图名清洗与冲突）。
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resolveRunFile } from '../../src/host/runs/files.ts'
 import { presetAppearance } from '../../src/shared/appearance.ts'
 import { defaultView, displayOf } from '../../src/shared/display.ts'
-import { isResource } from '../../src/shared/model.ts'
+import { isResource, isStep } from '../../src/shared/model.ts'
 import {
   NODE_TYPE,
   RESOURCE_TYPE,
@@ -23,12 +23,16 @@ import {
   cleanWorkflowName,
   deriveDocument,
   markActiveStep,
+  resolveHistorySteps,
   resolveSteps,
   SPECRUNE_STEP_PRESETS,
   shownSteps,
+  standardPreset,
   type TaskFact,
   workflowNameFor,
 } from '../../src/sources/specrune/graph.ts'
+import { hasResearchReport } from '../../src/sources/specrune/projectFiles.ts'
+import { reviewSteps } from '../../src/sources/specrune/reviewSteps.ts'
 import type { TriggeredStep, WorkflowStep } from '../../src/sources/specrune/steps.ts'
 
 let root: string
@@ -534,13 +538,9 @@ describe('deriveDocument', () => {
 
   it('资源读写边：1.1 写三份文档、2.1 读它们；两端都在才画', async () => {
     await write('prd.md', 'design.md', 'implement.md')
-    const both = deriveDocument({
-      task: task(),
-      steps: [
-        { id: '1.1', title: 'a' },
-        { id: '2.1', title: 'b' },
-      ],
-    })
+    const explore = { id: '1.1', title: '需求' }
+    const implement = { id: '2.1', title: '实施' }
+    const both = deriveDocument({ task: task(), steps: [explore, implement] })
     expect(both.edges.map((edge) => edge.id)).toEqual([
       '1.1->2.1',
       '1.1->task-prd',
@@ -551,13 +551,13 @@ describe('deriveDocument', () => {
       'task-implement->2.1',
     ])
     // 2.1 没触发：不画读边；1.1 没触发：不画写边。
-    const readOnly = deriveDocument({ task: task(), steps: [{ id: '2.1', title: 'b' }] })
+    const readOnly = deriveDocument({ task: task(), steps: [implement] })
     expect(readOnly.edges.map((edge) => edge.id)).toEqual([
       'task-prd->2.1',
       'task-design->2.1',
       'task-implement->2.1',
     ])
-    const writeOnly = deriveDocument({ task: task(), steps: [{ id: '1.1', title: 'a' }] })
+    const writeOnly = deriveDocument({ task: task(), steps: [explore] })
     expect(writeOnly.edges.map((edge) => edge.id)).toEqual([
       '1.1->task-prd',
       '1.1->task-design',
@@ -565,7 +565,7 @@ describe('deriveDocument', () => {
     ])
     // 产物不存在：不画。
     await rm(join(root, 'prd.md'))
-    const missing = deriveDocument({ task: task(), steps: [{ id: '2.1', title: 'b' }] })
+    const missing = deriveDocument({ task: task(), steps: [implement] })
     expect(missing.edges.map((edge) => edge.id)).toEqual([
       'task-design->2.1',
       'task-implement->2.1',
@@ -574,9 +574,9 @@ describe('deriveDocument', () => {
 
   it('审查报告：2.2 写、2.3 读', async () => {
     await write('review.md')
-    const written = deriveDocument({ task: task(), steps: [{ id: '2.2', title: 'r' }] })
+    const written = deriveDocument({ task: task(), steps: [{ id: '2.2', title: 'Review' }] })
     expect(written.edges.map((edge) => edge.id)).toEqual(['2.2->task-review'])
-    const read = deriveDocument({ task: task(), steps: [{ id: '2.3', title: 'f' }] })
+    const read = deriveDocument({ task: task(), steps: [{ id: '2.3', title: 'Fix' }] })
     expect(read.edges.map((edge) => edge.id)).toEqual(['task-review->2.3'])
   })
 
@@ -787,6 +787,74 @@ describe('resolveSteps：唯一的步骤集合入口', () => {
     { id: '3.4', title: 'Wrap-up' },
   ]
 
+  it('图节点、旧记录和新步骤的并集按定义排序，旧编号保留标题并排在末尾', () => {
+    const saved = deriveDocument({
+      task: task(),
+      steps: [
+        { id: '2.2', title: 'Review' },
+        { id: '1.1', title: '旧标题', active: true },
+        { id: '9.1', title: '已删旧步骤' },
+        { id: '1.0', title: 'Create task' },
+      ],
+    })
+    saved.nodes.push(
+      saved.nodes[0],
+      ...['task', 'not-a-step'].map((id) => ({ ...saved.nodes[0], id })),
+      { ...saved.nodes[0], type: 'control', id: '9.2' } as never,
+      { ...saved.nodes[0], type: RESOURCE_TYPE, id: '9.3' } as never,
+    )
+    const projection = {
+      document: saved,
+      steps: [
+        { id: '2.1', title: '旧实现', via: 'subagent' as const, at: 120 },
+        { id: '2.2', title: 'Review', at: 130, active: true as const },
+        { id: '3.4', title: 'Wrap-up', inferred: true as const },
+        { id: '9.4', title: '旧记录', at: 100 },
+        { id: 'task', title: '占位' },
+      ],
+    }
+    const resolved = resolveSteps({
+      defs,
+      phase: 'finish',
+      taskDir: root,
+      projection,
+      fresh: [
+        { id: '3.4', via: 'main', at: 150 },
+        { id: '2.2', via: 'main', inferred: true },
+        { id: '8.1', via: 'main' },
+      ],
+    })
+    expect(resolved).toEqual([
+      { id: '1.0', title: 'Create task', inferred: true },
+      { id: '1.1', title: 'Requirement exploration', inferred: true },
+      { id: '2.1', title: 'Implement', via: 'subagent', at: 120 },
+      { id: '2.2', title: 'Review', at: 130 },
+      { id: '3.4', title: 'Wrap-up', at: 150 },
+      { id: '9.1', title: '已删旧步骤', inferred: true },
+      { id: '9.4', title: '旧记录', at: 100 },
+    ])
+    expect(assertGraphShape(deriveDocument({ task: task(), steps: resolved }), defs)).toEqual([])
+    expect(projection.steps[1]?.active).toBe(true)
+    const restored = resolveSteps({ defs, phase: 'finish', taskDir: root, projection, fresh: [] })
+    expect(restored.map((step) => step.id)).toEqual([
+      '1.0',
+      '1.1',
+      '9.1',
+      '2.1',
+      '2.2',
+      '3.4',
+      '9.4',
+    ])
+    expect(markActiveStep(restored, '1.1')).toEqual(restored)
+  })
+
+  it('新记录到达后，旧的孤立阶段预览不当作执行记录', () => {
+    const projection = { steps: [{ id: '2.1', title: 'Implement' }] }
+    const args = { defs, taskDir: root, phase: 'execute' as const, projection }
+    expect(resolveSteps({ ...args, fresh: [] })[0]?.inferred).toBe(true)
+    expect(resolveSteps({ ...args, fresh: fired('2.2') }).map((step) => step.id)).toEqual(['2.2'])
+  })
+
   it('重算只认出 1 步时与投影取并集（不能丢投影已有的步骤）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'wl-resolve-union-'))
     try {
@@ -834,6 +902,164 @@ describe('resolveSteps：唯一的步骤集合入口', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('产物只补充指南中含义明确的步骤', () => {
+  const files = {
+    size: () => 900,
+    readText: async () => '## 验收标准\n- [x] OK',
+    hasResearch: () => true,
+  }
+  const defs = [
+    { id: '1.1', title: 'Publish changes' },
+    { id: '1.2', title: '' },
+    { id: '1.3', title: 'Run deploy' },
+    { id: '1.4', title: 'Activate task' },
+    { id: '1.5', title: 'Backup database' },
+    { id: '2.1', title: 'Implement' },
+    { id: '2.2', title: 'Update readme' },
+  ]
+  const activation = { id: '1.4', title: 'Activate task', at: 200 }
+
+  it.each(['receipt', 'projection'])('自定义编号不套用默认文档推断 %s', async (source) => {
+    const result = await resolveHistorySteps({
+      defs,
+      files,
+      taskDir: root,
+      phase: 'finish',
+      projection: source === 'projection' ? { steps: [activation] } : null,
+      fresh: source === 'receipt' ? [{ ...activation, via: 'main' }] : [],
+    })
+    expect(result).toEqual({ steps: [activation], criteriaInferred: false })
+  })
+
+  it('自定义步骤保留真实访问、标题和独立文件卡，不能按编号添加读写边', () => {
+    const custom = defs.filter(({ id }) => id !== '2.1')
+    const recorded = resolveSteps({
+      defs,
+      files,
+      taskDir: root,
+      phase: 'finish',
+      projection: null,
+      fresh: custom.map(({ id }, index) => ({ id, via: 'main', at: 100 + index })),
+    })
+    expect(recorded).toEqual(custom.map((step, index) => ({ ...step, at: 100 + index })))
+    const doc = deriveDocument({ task: task(), files, steps: recorded })
+    expect(doc.nodes.filter(isResource)).toHaveLength(4)
+    expect(doc.edges.filter(({ id }) => id.includes('task-'))).toEqual([])
+    expect(doc.nodes.filter(isStep).find(({ id }) => id === '2.2')?.data.label).toBe(
+      '2.2 Update readme',
+    )
+  })
+
+  it('旧版短标题与 TDD 的上下文、评审仍可由文件补回', () => {
+    const tdd = [
+      { id: '1.1', title: 'Explore' },
+      { id: '1.2', title: 'Configure context' },
+      { id: '1.3', title: 'Activate task' },
+      { id: '2.2', title: 'Green — implement to pass' },
+      { id: '2.4', title: 'Review — fresh check' },
+    ]
+    const result = resolveSteps({
+      defs: tdd,
+      files,
+      phase: 'execute',
+      taskDir: root,
+      projection: null,
+      fresh: fired('2.2'),
+    })
+    expect(result.filter((s) => s.inferred).map((s) => s.id)).toEqual(['1.1', '1.2', '2.4'])
+  })
+})
+
+describe('调研报告仅补充标准调研步骤', () => {
+  it('只读宿主必须明确授权，真实记录始终优先', async () => {
+    const taskDir = await realpath(root)
+    const dir = join(taskDir, 'research')
+    await mkdir(dir)
+    await writeFile(join(dir, 'report.md'), '# Report')
+    const args = {
+      defs: steps,
+      taskDir,
+      phase: 'execute' as const,
+      projection: null,
+      fresh: fired('2.1'),
+    }
+    const files = { size: () => undefined, readText: async () => '' }
+    const expected = [
+      { id: '1.2', title: 'Research', inferred: true },
+      { id: '2.1', title: 'Implement' },
+    ]
+    expect(resolveSteps(args)).toEqual(expected)
+    expect(resolveSteps({ ...args, files })).toEqual([expected[1]])
+    expect(resolveSteps({ ...args, files: { ...files, hasResearch: () => false } })).toEqual([
+      expected[1],
+    ])
+    expect(resolveSteps({ ...args, files: { ...files, hasResearch: hasResearchReport } })).toEqual(
+      expected,
+    )
+    expect(resolveSteps({ ...args, fresh: [{ id: '1.2', via: 'subagent', at: 100 }] })).toEqual([
+      { id: '1.2', title: 'Research', via: 'subagent', at: 100 },
+    ])
+    expect(
+      resolveSteps({ ...args, defs: [{ id: '1.2', title: 'Implement' }, ...steps.slice(2)] }),
+    ).toEqual([expected[1]])
+    expect(deriveDocument({ task: task(), steps: resolveSteps(args) }).nodes).toHaveLength(2)
+  })
+
+  it('仅限本任务直属 research/ 非空 Markdown 文件，排除链接和嵌套目录', async () => {
+    const taskDir = await realpath(root)
+    const dir = join(taskDir, 'research')
+    await mkdir(join(dir, 'nested'), { recursive: true })
+    await writeFile(join(dir, 'nested', 'report.md'), 'contents')
+    await writeFile(join(dir, 'empty.md'), '')
+    await writeFile(join(dir, 'dispatch.json'), '{}')
+    await writeFile(join(root, 'foreign.md'), 'foreign')
+    await link(join(root, 'foreign.md'), join(dir, 'link.md'))
+    if (process.platform !== 'win32') await symlink(join(root, 'foreign.md'), join(dir, 'alias.md'))
+    expect(hasResearchReport(taskDir)).toBe(false)
+    await writeFile(join(dir, 'proof.MD'), '# Research')
+    expect(hasResearchReport(taskDir)).toBe(true)
+    if (process.platform !== 'win32') {
+      const other = join(taskDir, 'other')
+      await mkdir(other)
+      await symlink(dir, join(other, 'research'))
+      expect(hasResearchReport(other)).toBe(false)
+    }
+  })
+
+  it('TDD 的 1.2 是上下文步骤，清单不会让激活步骤被误判，忽略标题重复使用的编号', () => {
+    const defs = [
+      { id: '1.2', title: 'Configure context' },
+      { id: '1.3', title: 'Activate task' },
+      { id: '2.4', title: 'Review — fresh check' },
+      { id: '3.3', title: 'Record and archive on the branch' },
+    ]
+    const roles = reviewSteps(defs)
+    expect(defs.map((s) => standardPreset(s, roles)?.preset)).toEqual([
+      'context',
+      'activate',
+      'review',
+      'report',
+    ])
+    const files = {
+      size: (path: string) => (path.endsWith('.jsonl') ? 12 : undefined),
+      readText: async () => '',
+      hasResearch: () => true,
+    }
+    const args = {
+      defs,
+      taskDir: root,
+      phase: 'execute' as const,
+      projection: null,
+      fresh: fired('2.4'),
+      files,
+    }
+    expect(resolveSteps(args).map((step) => step.id)).toEqual(['1.2', '2.4'])
+    expect(
+      resolveSteps({ ...args, files: { ...files, size: () => undefined } }).map((step) => step.id),
+    ).toEqual(['2.4'])
   })
 })
 

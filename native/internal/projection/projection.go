@@ -6,16 +6,17 @@ package projection
 //go:generate node build.mjs
 
 // Input contains one task generation. Previous is the last Result.History.
-// DefinitionsOnly reads just Markdown and returns the defined Steps, without
-// presets, task artifacts, progress or a derived document.
-// Fresh contains trusted historical steps, not live calls.
+// DefinitionsOnly returns the explicitly titled steps used by management,
+// without display-only headings, presets, task artifacts or progress.
+// Fresh contains a task-scoped snapshot. Old labels alone carry no receipts.
 // A key in Sizes means a file exists, even when its length is zero.
 // PRD is the bounded prd.md preview. HasImplement and HasCheck indicate
 // that the corresponding JSONL manifest has at least one nonblank line.
+// HasResearch reports a verified nonempty report under this task's research/.
 type Input struct {
 	Root, Dir, Ref, Title, Status, Phase, Markdown string
 	PRD                                            string
-	HasImplement, HasCheck                         bool
+	HasImplement, HasCheck, HasResearch            bool
 	Sizes                                          map[string]int64
 	Previous, Fresh                                []Step
 	Events                                         []Event

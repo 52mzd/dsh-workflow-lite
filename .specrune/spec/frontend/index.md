@@ -163,3 +163,7 @@ file that no row links is reported as an `index-orphan`.
 **Constraint** 步骤库保留产物说明。编辑和复制文字只取用户需求，清空需求也要保留执行所需的内置指令。完整计划与导出仍需包含指令，否则复用工作流时会丢失步骤规则。遇到自行改写的旧内容或与基础步骤共用的措辞，无法确定来源时保留全文可编辑，避免把用户内容藏起来。验证见 `tests/client/library.spec.ts`、`tests/client/libraryRender.spec.ts` 和 `tests/cdp-ui.mjs`。
 
 来源：12-29-specrune-step-request（2026-12-29）。补充 req:frontend/index#step-library-artifacts。
+
+需求区隐藏内置指令时，产物说明仍单独可见，留空或重开不影响说明。说明里的文件可能按需生成，实际已存在的资源另列。只读图依据项目指南确认步骤含义，同一编号在不同项目中可能代表不同操作。验证见 `tests/client/libraryRender.spec.ts` 和 `desktop/workflow-host/taskDefinition.test.mjs`。
+
+来源：12-29-specrune-step-details（2026-12-29）。

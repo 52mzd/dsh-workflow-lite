@@ -22,6 +22,7 @@ export function previewProgress(task: FollowTask): ObservedProgress {
       fresh: [],
     }),
     records: [],
+    criteriaInferred: false,
     patchSteps: [],
     snapshot: undefined,
     recent: [],

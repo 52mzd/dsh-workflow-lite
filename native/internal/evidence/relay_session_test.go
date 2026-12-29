@@ -497,6 +497,20 @@ func checkRelaySwitchCases(t *testing.T, r *Reader, q Query, record func(command
 	t.Helper()
 	const start = "specrune task start test"
 	const phase = "specrune context --mode phase --step "
+	t.Run("command provenance", func(t *testing.T) {
+		scope := q
+		scope.Created = record("specrune task create Test --no-start --slug test", true)
+		scope.Bound = record(start, true)
+		want := []Step{
+			{ID: "1.0", Via: "main", At: scope.Created, Signal: true},
+			{ID: "1.4", Via: "main", At: scope.Bound, Signal: true},
+			{ID: "1.4", Via: "main", At: record(phase+"1.4", true)},
+			{ID: "3.4", Via: "main", At: record("specrune task finish", true), Signal: true},
+		}
+		if got := r.Read(scope).Steps; !slices.Equal(got, want) {
+			t.Fatalf("steps = %+v, want %+v", got, want)
+		}
+	})
 	body := "cat <<'EOF'\n" + strings.Repeat("x", 4096) + "\nEOF\n"
 	for _, tc := range []struct {
 		name, command  string

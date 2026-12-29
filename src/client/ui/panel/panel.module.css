@@ -118,6 +118,14 @@
   display: none;
 }
 
+.artifacts {
+  overflow-wrap: anywhere;
+}
+
+.artifacts .artifactText {
+  font-size: var(--wl-fs-meta);
+}
+
 .label {
   display: flex;
   gap: 8px;

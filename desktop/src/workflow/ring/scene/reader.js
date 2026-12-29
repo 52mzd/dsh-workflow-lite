@@ -1,4 +1,21 @@
+import { zh } from '../../../../../src/client/i18n/library'
+import { presetPathNote, TASK_PRESETS } from '../../../../../src/client/model/library'
 import { currentStep } from '../selection'
+
+// The ring has its own plain-text detail pane. Use the same verified
+// guide role and the same file notes as the original canvas.
+export function stepGuidance(data, inferred = false) {
+  const preset = TASK_PRESETS.find(({ task }) => task?.appearance === data?.taskPreset)
+  const description = data?.description || data?.desc
+  if (!preset) return { description, section: ['步骤提示词', data?.prompt] }
+  const paths = presetPathNote(preset, (key) => zh[key])
+  const notes = [zh[preset.task.artifactsKey], paths, zh['step.taskGuide']]
+  return {
+    description: inferred ? zh[preset.descKey] : description,
+    section: [zh['step.taskArtifacts'], notes.filter(Boolean).join('\n').replaceAll('`', '')],
+  }
+}
+
 export function createTaskReader(state) {
   const {
     $,
@@ -230,11 +247,14 @@ export function createTaskReader(state) {
       if (typeof text !== 'string' || !text.trim()) return
       blocks.push(el('h3', title), el('p', text))
     }
-    section('步骤说明', data?.description || data?.desc)
+    const guidance = stepGuidance(data, step?.inferred)
+    section('步骤说明', guidance.description)
     section(
       '执行依据',
       step
-        ? badge(step) + (step.inferred ? ' · 来自任务产物，尚无会话记录' : '')
+        ? step.inferred
+          ? '根据任务产物推断，暂无会话记录。'
+          : badge(step)
         : '当前流程未包含这一步',
     )
     if (related.length) {
@@ -252,7 +272,7 @@ export function createTaskReader(state) {
           ),
         )
     }
-    section('步骤提示词', data?.prompt)
+    section(...guidance.section)
     const vs = t.visits.filter((v) => v.id === state.activeStep)
     if (vs.length) blocks.push(el('h3', '执行记录'))
     for (const v of vs)

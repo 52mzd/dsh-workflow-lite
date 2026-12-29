@@ -39,12 +39,13 @@ import type { HostAccess } from '../../app/host.ts'
 import { findMemory } from '../../app/memories.ts'
 import type { T } from '../../i18n.ts'
 import { mcpItemView } from '../../model/mcpStatus.ts'
-import { taskRequest } from '../../model/taskRequest.ts'
+import { stepDetails } from '../../model/taskRequest.ts'
 import { durationText } from '../../model/time.ts'
 import type { RunNodeDecor } from '../canvas/Canvas.tsx'
 import tints from '../faces/kindTint.module.css'
 import { RUN_ICON, RUN_TEXT } from '../faces/runFace.ts'
 import { PreviewCard } from '../files/PreviewCard.tsx'
+import { TaskArtifacts } from '../files/PromptField.tsx'
 import { cx } from '../kit/cx.ts'
 import { Icon } from '../kit/Icon.tsx'
 import { itemLocation, itemName, KIND_ICON, KIND_LABEL } from '../kit/resourceUi.ts'
@@ -100,6 +101,7 @@ interface PreviewAt {
 export interface ShowCardProps {
   t: T
   doc: WorkflowDocument
+  readOnly?: boolean
   /** 讲的是哪一张（步骤、资源、提问的节点 id）。 */
   id: string
   /** 卡片只讲资源组里的一项（拆开的一条、只有一项的组）：第几项；其余是 `null`。 */
@@ -483,8 +485,7 @@ function stepCard(env: CardEnv, node: StepNode): [React.ReactNode, React.ReactNo
   const failed = run?.status === 'failed' && error !== ''
   const result = failed ? error : summary
   const took = tookOf(state)
-  const request = taskRequest(node.data, node.id)
-  const prompt = request?.text ?? node.data.prompt ?? ''
+  const { request, preset, text: prompt } = stepDetails(node.data, node.id, env.readOnly)
   const promptLabel = t(request ? 'step.request' : 'ins.prompt')
 
   // 底部：读、写、问、记忆。
@@ -539,13 +540,13 @@ function stepCard(env: CardEnv, node: StepNode): [React.ReactNode, React.ReactNo
           />
         </div>
       )}
-      {prompt.trim() !== '' && (
+      {prompt?.trim() && (
         <div className={css.section}>
           <PreviewCard
             t={t}
             label={promptLabel}
             text={prompt}
-            preserveWhitespace={request !== null}
+            preserveWhitespace={env.readOnly || request !== null}
             name={name}
             badge={badge}
             meta={promptLabel}
@@ -554,6 +555,14 @@ function stepCard(env: CardEnv, node: StepNode): [React.ReactNode, React.ReactNo
             testId="wl-show-card-prompt"
             lines={2}
           />
+        </div>
+      )}
+      {preset && (
+        <div className={css.section}>
+          {env.readOnly && node.data.description && (
+            <p className={css.desc}>{node.data.description}</p>
+          )}
+          <TaskArtifacts t={t} preset={preset} readOnly={env.readOnly} />
         </div>
       )}
       <Band

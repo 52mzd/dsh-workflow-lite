@@ -12,7 +12,30 @@ import (
 	"testing"
 
 	"github.com/52mzd/dsh-workflow-lite/native/internal/evidence"
+	"github.com/52mzd/dsh-workflow-lite/native/internal/projection"
 )
+
+func TestNativeCommandProvenance(t *testing.T) {
+	input := evidence.Evidence{Steps: []evidence.Step{
+		{ID: "1.4", Via: "main", At: 10, Signal: true},
+		{ID: "1.4", Via: "main", At: 20},
+	}}
+	data, err := externalReport("gen", "ref", input)
+	var report struct{ Steps []struct{ Signal *bool } }
+	if err != nil || json.Unmarshal(data, &report) != nil || len(report.Steps) != 2 ||
+		report.Steps[0].Signal == nil || !*report.Steps[0].Signal || report.Steps[1].Signal != nil {
+		t.Errorf("task command and explicit phase in report: %s, %v", data, err)
+	}
+	m := New()
+	m.reader = calls{"session": input}
+	s := Snapshot{Current: &Task{Key: "gen"}}
+	s.Sessions = []Binding{{Host: "pi", Session: "session", Task: "gen"}}
+	var in projection.Input
+	m.collect(&s, &in)
+	if len(in.Fresh) != 2 || !in.Fresh[0].Signal || in.Fresh[1].Signal {
+		t.Errorf("task command and explicit phase in monitor: %+v", in.Fresh)
+	}
+}
 
 func TestScopedReportOrdersOnlyOneSuccessfulShellInvocation(t *testing.T) {
 	root, _ := fixture(t)

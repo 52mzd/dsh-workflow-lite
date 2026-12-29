@@ -31,8 +31,7 @@ export interface ProjectionCursor {
  * - **2** 起 `steps` 带 `at`（事件时间，甘特条据此给真实区间）。
  *
  * 「哪一步做过」的判定逻辑变化**不**升这个号，升 {@link SIGNALS_REV}。
- * 版本不符（含旧文件没有 `version` 字段）仍返回投影、标 `stale`——旧投影的 `steps` 缺 `at`，
- * 时间要重算，但 `steps` 本身是完整的（恢复实例要靠它推状态）。
+ * 版本不符仍返回投影、标 `stale`。旧图和步骤表保留展示结构，执行来源要逐条核实。
  */
 export const PROJECTION_VERSION = 6
 
@@ -48,8 +47,9 @@ export const PROJECTION_VERSION = 6
  * - 4 起：受管任务的步骤记录只含执行证据，文档补出的展示卡不算执行。
  * - 5 起：Codex 桌面端按子代理派发回执核验步骤，失败的派发不计入执行记录。
  * - 6 起：按项目工作流的评审标题关联 review.md，TDD 任务不再误推为实现步骤。
+ * - 8 起：保留旧图与记录的并集，调研报告和勾选的验收项只补文档推断。
  */
-export const SIGNALS_REV = 6
+export const SIGNALS_REV = 8
 
 /** 本地宿主额外核对的目录身份，不改变上游 TaskFact 契约。 */
 export interface TaskIdentity {
@@ -80,10 +80,7 @@ export interface DerivedProjection {
   signals?: number
   /** 写入时刻（ISO 8601）。 */
   savedAt: string
-  /**
-   * 旧格式投影（`version !== PROJECTION_VERSION`，含没有 `version` 字段）：`steps` 缺 `at`，
-   * 时间要重算；`steps` 本身仍可用（步骤集合是完整的，恢复实例靠它推状态）。
-   */
+  /** 旧格式或旧判定逻辑的投影须重算时间和执行来源。 */
   stale?: true
 }
 
@@ -162,9 +159,7 @@ async function readProjectionAt(dataDir: string, slug: string): Promise<DerivedP
     if (typeof parsed.cursor !== 'object' || parsed.cursor === null) return null
     if (typeof parsed.cursor.seq !== 'number' || typeof parsed.cursor.time !== 'number') return null
     if (!Array.isArray(parsed.steps)) return null
-    // 版本不符（含旧文件没有 `version`）：**document 与 `steps` 仍可用**（图与步骤集合是完整的，
-    // 恢复实例靠 `steps` 推状态），只是 `steps` 缺 `at`、给不了甘特条真实区间——标 `stale` 让
-    // 调用方重算时间（R1-1：不能整份作废，否则跨会话打开归档任务会退回 phase 单步）。
+    // 保留旧图和步骤表供回看。部分旧记录缺时间或混有文档提示，交给调用方重算。
     if (parsed.version !== PROJECTION_VERSION || parsed.signals !== SIGNALS_REV) {
       return { ...(parsed as DerivedProjection), stale: true }
     }

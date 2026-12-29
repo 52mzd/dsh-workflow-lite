@@ -105,11 +105,7 @@ func (r *VisitRead) load(ctx context.Context, root, key string, version *LogVers
 		return nil
 	}
 	base := home(strings.ToUpper(host)+"_HOME", "."+host)
-	if !filepath.IsAbs(base) {
-		return nil
-	}
-	info, err := os.Lstat(base)
-	if err != nil || !info.IsDir() {
+	if !sessionHome(base) {
 		return nil
 	}
 	dir, err := os.OpenRoot(base)
@@ -129,17 +125,10 @@ func (r *VisitRead) load(ctx context.Context, root, key string, version *LogVers
 	if name == "" {
 		return nil
 	}
-	// Disallow links even when they happen to point to another session inside the same home.
-	for path := filepath.Dir(name); path != "."; path = filepath.Dir(path) {
-		st, e := dir.Lstat(path)
-		if e != nil || !st.IsDir() {
-			return nil
-		}
-	}
 	if logs.files == nil {
 		logs.files = make(map[dialogueSource]*dialogueLog)
 	}
-	f, st := OpenRegular(dir, name)
+	f, st := openSessionLog(dir, name)
 	if f == nil {
 		return nil
 	}

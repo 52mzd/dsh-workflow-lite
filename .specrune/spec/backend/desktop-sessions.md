@@ -42,6 +42,12 @@ OpenCode 与 Pi 可以在新进程中恢复仍由另一端使用的会话。发�
 
 **Constraint** `desktop/workflow-host/follow.ts` 把有效会话命令计入最近轨迹，文档推断和调度意图不算执行。按真实时序选择连线。复审后直接汇总时，从审查连向汇总，按卡片位置连接会误报成修复失败。时间戳相同且指向不同步骤时不得猜测顺序。同一条成功命令的串行分段可按分段顺序展示。工作流回执在同一核验窗口内可按序号还原先后，其他来源仍按原时间判断并列。旧版日志缺少派发回执时，最近轨迹不显示该请求。
 
+历史图可能比执行记录更完整。按同一任务、同一代次保留旧图和新记录中的步骤。文档只能补充展示，撤回材料时保留仍有其他依据的步骤。单凭图或文档不能恢复执行时间、已走连线或会话访问。回看归档时，只在选中的项目和任务内核实会话归属，时间上界缩短或换绑后须撤回失效记录。验证见 `desktop/workflow-host/external.test.mjs` 和 `native/internal/webstudio/archive_history_upstream_test.go`。
+
+项目可以为同一编号指定不同操作。命令、文件写入、技能和派发没有明确步骤编号时，只能对应到指南中含义相符的步骤。显式编号及直接回执保留项目编号和实际时间。验证见 `desktop/workflow-host/customGuide.test.mjs`。
+
+来源：12-29-specrune-step-details（2026-12-29）。补充 req:backend/desktop-sessions#preview-authority。
+
 ## 从监控轨迹打开步骤对话 {#monitor-visit}
 
 **Trigger** 从最近执行记录请求对话，或在对话打开时补回早期记录。

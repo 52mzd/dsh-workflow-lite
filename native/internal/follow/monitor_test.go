@@ -200,6 +200,44 @@ func TestStaleCursorAndInferredEvidence(t *testing.T) {
 	}
 }
 
+func TestMonitorResearchHintFollowsOnlyLocalReports(t *testing.T) {
+	root, write := fixture(t)
+	write("tasks/a/task.json", `{"status":"completed"}`)
+	write("tasks/a/research/nested/report.md", "nested")
+	write("tasks/a/research/not-a-report.txt", "text")
+	write("tasks/a/research/empty.md", "")
+	write("tasks/a/research/.md", "not a report")
+	write("foreign/research/report.md", "foreign")
+	reports := filepath.Join(root, ".specrune/tasks/a/research")
+	foreign := filepath.Join(root, ".specrune/foreign/research/report.md")
+	if err := os.Symlink(foreign, filepath.Join(reports, "link.md")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Link(foreign, filepath.Join(reports, "hardlink.md")); err != nil {
+		t.Skip(err)
+	}
+	m := New()
+	check := func(want string) {
+		t.Helper()
+		got := m.Read(root, Selection{})
+		if got.Issue != "" || got.Status["1.2"] != want || len(got.Observed) != 0 || got.Cursor != "" {
+			t.Fatalf("report hint %q: %v, %v, %s", want, got.Status, got.Observed, got.Issue)
+		}
+	}
+	check("")
+	write("tasks/a/research/report.MD", "local")
+	check("inferred")
+	write("tasks/a/research/report.MD", "")
+	check("")
+	if err := os.Rename(reports, reports+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(foreign), reports); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+}
+
 func TestRemovedTaskNeverReusesHistory(t *testing.T) {
 	root, write := fixture(t)
 	write("tasks/a/task.json", `{"status":"in_progress"}`)
