@@ -441,8 +441,8 @@ path.line[data-lit="true"] {
   padding-right: 22px;
 }
 
-/* 标记和状态都在标题旁时，沿用定义图的两行高度，长名称只截断文字。 */
-.stepHead .cliTitle {
+/* 只有 CLI 时，长名称沿用定义图的两行高度。有技能或子代理时，StepTitle 会留出第二行。 */
+.stepHead .badgedTitle {
   display: -webkit-box;
   font-size: var(--wl-fs-meta);
   line-height: 15px;
@@ -480,13 +480,21 @@ path.line[data-lit="true"] {
   letter-spacing: -0.02em;
 }
 
-:global([data-wl-definition]) .stepMark {
+/* 带调用标记时，给状态按钮和至多三位的序号角片留出间隔。 */
+.step[data-badges] .stepHead {
+  gap: 3px;
+  padding-right: 28px;
+}
+
+:global([data-wl-definition]) .stepMark,
+.step[data-badges] .stepMark {
   width: 18px;
   height: 18px;
   border-radius: calc(5px * var(--wl-round, 1));
 }
 
-:global([data-wl-definition]) .num {
+:global([data-wl-definition]) .num,
+.step[data-badges] .num {
   padding-inline: 5px;
 }
 

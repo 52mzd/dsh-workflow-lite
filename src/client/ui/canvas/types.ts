@@ -21,6 +21,7 @@ import type {
 import type { T } from '../../i18n.ts'
 import type { Display } from '../../model/display.ts'
 import type { FocusFile } from '../../model/editor.ts'
+import type { StepBadges } from '../../model/taskCalls.ts'
 import type { TriggerGlance } from '../../model/triggerGlance.ts'
 import type { SourceFace } from '../../model/triggerText.ts'
 import type { WhenKind } from '../../model/whenKind.ts'
@@ -44,7 +45,7 @@ export interface StepRun {
 
 export interface StepData extends Record<string, unknown> {
   title: string
-  cli: string | null
+  badges: StepBadges
   /** 挂着读写线的连接点（这些点才显示出来）。 */
   used: readonly string[]
   look: Appearance

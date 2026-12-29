@@ -136,6 +136,22 @@ export const zh = {
   'lib.resourceDesc': '文件、文件夹、网址、Skill 或一段自定义提示词，连到步骤上',
 
   // ── 步骤库条目的详情 ────────────────────────────────────────
+  'step.calls': 'SpecRune 调用说明',
+  'step.callSkill': '技能',
+  'step.callAgent': '子代理（Codex）',
+  'step.callSkillTitle': '可调用的技能',
+  'step.callAgentTitle': '可调用的子代理（Codex）',
+  'step.callBrainstorm': '澄清需求和范围，写出可验证的验收标准。',
+  'step.callResearch': '需要查证代码或外部资料时，按需调研并写报告。项目可指定由主会话调研。',
+  'step.callBeforeDev': '动手前阅读任务材料和项目规范，明确改动范围。',
+  'step.callImplement': '按计划实现并验证改动。项目可指定由主会话实现。',
+  'step.callReview': '核对验收标准和规范，记录复审发现和候选结论。',
+  'step.callCheck': '派发时每轮由新的子代理独立复审。项目也可指定由主会话复审。',
+  'step.callFix': '有待修问题时，逐项修复并交回独立复审。项目可指定由主会话修复。',
+  'step.callFixPrep': '派发修复任务时，实现子代理先阅读任务材料和项目规范。',
+  'step.callBreakLoop': '调试耗时超出预期或问题反复出现时，按需复盘根因和预防措施。',
+  'step.callUpdateSpec': '核对现有规范，仅在有新约定或条款失效时更新。',
+  'step.callFinishWork': '复审通过后核对验收证据，归档前记录会话。',
   'step.cliLabel': 'SpecRune CLI 指令',
   'step.cliCommands': 'SpecRune 指令',
   'step.cliHelper': 'SpecRune 辅助指令',
@@ -411,6 +427,31 @@ export const en: Record<keyof typeof zh, string> = {
   'lib.resourceDesc': 'Files, folders, URLs, skills or custom text, linked to steps',
 
   // ── 步骤库条目的详情 ────────────────────────────────────────
+  'step.calls': 'SpecRune call reference',
+  'step.callSkill': 'Skill',
+  'step.callAgent': 'Subagent (Codex)',
+  'step.callSkillTitle': 'Available skill',
+  'step.callAgentTitle': 'Available subagent (Codex)',
+  'step.callBrainstorm': 'Clarify requirements and scope, then write testable acceptance criteria.',
+  'step.callResearch':
+    'When facts need checking, investigate the code or external sources and write a report. The project can assign research to the main session.',
+  'step.callBeforeDev':
+    'Read the task documents and project specs to confirm the scope before coding.',
+  'step.callImplement':
+    'Implement the plan and verify the changes. The project can assign this work to the main session.',
+  'step.callReview':
+    'Check the acceptance criteria and specs, then record findings and a proposed verdict.',
+  'step.callCheck':
+    'Each delegated review uses a fresh subagent. The project can also assign reviews to the main session.',
+  'step.callFix':
+    'Fix open findings and return the changes for independent review. The project can assign fixes to the main session.',
+  'step.callFixPrep':
+    'When fixes are delegated, the implementation subagent first reads the task documents and project specs.',
+  'step.callBreakLoop':
+    'If debugging takes longer than expected or a problem keeps recurring, review the root cause and ways to prevent it.',
+  'step.callUpdateSpec': 'Update the specs only when conventions are new or outdated.',
+  'step.callFinishWork':
+    'After review passes, verify acceptance evidence and record the session before archiving.',
   'step.cliLabel': 'SpecRune CLI commands',
   'step.cliCommands': 'SpecRune commands',
   'step.cliHelper': 'SpecRune helper command',

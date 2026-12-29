@@ -183,3 +183,7 @@ file that no row links is reported as an `index-orphan`.
 步骤库、画布和历史详情共用产物说明所确认的步骤身份。只有能直接完成该步骤的命令才显示 CLI 标记。调研时的派发命令仅辅助记录，放在详情中说明，避免让人误以为它能完成调研。指令示例只供查阅，不拼入需求或执行提示，也不作为历史执行凭据。验证见 `tests/client/cliBadges.spec.tsx` 和 `tests/client/libraryRender.spec.ts`。
 
 来源：12-29-specrune-command-labels（2026-12-29）。
+
+步骤库和流程框按已确认的步骤角色显示主要技能或子代理的短名，收尾步骤同时保留 CLI。悬停和详情列全调用名、用途及触发条件，按需派发的子代理应注明可由主会话承担。核对名称时使用实际的技能和子代理识别规则，历史记录只采信已有执行证据。验证见 `tests/host/workflowSteps.spec.ts` 和 `tests/client/cliBadges.spec.tsx`。
+
+来源：12-29-specrune-step-invocations（2026-12-29）。

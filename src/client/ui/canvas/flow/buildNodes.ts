@@ -30,11 +30,11 @@ import { executorTip } from '../../../model/executorTip.ts'
 import { tabExt } from '../../../model/fileKind.ts'
 import { isCompactResource, RES_SHOWN } from '../../../model/layout.ts'
 import { samePlain } from '../../../model/samePlain.ts'
+import { stepBadges } from '../../../model/taskCalls.ts'
 import { stepDetails } from '../../../model/taskRequest.ts'
 import { triggerGlance } from '../../../model/triggerGlance.ts'
 import { presentTriggerSource, sourceFace } from '../../../model/triggerText.ts'
 import { RUN_TEXT } from '../../faces/runFace.ts'
-import { cliTip } from '../../kit/CliTitle.tsx'
 import { itemText } from '../../kit/resourceUi.ts'
 import { lookOf } from '../../kit/StepMark.tsx'
 import { resourceTint } from '../../resources/ResourcePresets.tsx'
@@ -70,7 +70,7 @@ function stepText(node: StepNode, t: T, readOnly: boolean) {
     : request && !text?.trim()
       ? t('step.requestPlaceholder')
       : (text ?? '').replace(/\s+/gu, ' ').trim().slice(0, 160)
-  return { excerpt, cli: cliTip(t, preset) }
+  return { excerpt, badges: stepBadges(t, preset) }
 }
 
 export interface CacheEntry {

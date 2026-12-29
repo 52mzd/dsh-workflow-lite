@@ -12,6 +12,7 @@ import {
   INPUT_KIND_OPTIONS,
   legacyTasksStarterGraph,
   PRESETS,
+  presetCallDetails,
   presetCliCommands,
   presetData,
   STARTERS,
@@ -97,7 +98,7 @@ describe('内置步骤与词典', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
   })
 
-  it('仅四个任务预设有直接指令，调研、普通步骤和未识别的步骤均不标记', () => {
+  it('只有四个任务预设有直接 CLI 指令，调研的派发记录命令仅用于辅助说明', () => {
     const direct = PRESETS.map((preset) => [preset.id, presetCliCommands(preset)] as const)
     expect(direct.filter(([, commands]) => commands.length)).toEqual([
       ['tasks-create-task', ['specrune task create']],
@@ -110,6 +111,21 @@ describe('内置步骤与词典', () => {
     ])
     expect(presetCliCommands(null)).toEqual([])
     expect(presetCliCommands(undefined)).toEqual([])
+  })
+
+  it('调研和收尾可同时说明职责与命令，普通步骤和未识别的步骤没有调用说明', () => {
+    const calls = (id: string) =>
+      presetCallDetails(
+        PRESETS.find((p) => p.id === id),
+        t,
+      )
+    expect(calls('tasks-research')).toMatchObject([{ kind: 'agent', name: 'specrune_research' }])
+    expect(calls('tasks-archive')).toMatchObject([{ kind: 'skill', name: 'specrune-finish-work' }])
+    for (const preset of PRESETS.filter((p) => !p.task)) {
+      expect(calls(preset.id)).toEqual([])
+    }
+    expect(presetCallDetails(null, t)).toEqual([])
+    expect(presetCallDetails(undefined, t)).toEqual([])
   })
 
   it('只读图用核实过的角色匹配预设，包括汇总外观的归档步骤。标识不进入工作流', () => {
@@ -236,10 +252,21 @@ describe.each([
   const analysis = analyzeGraph(document)
   const prompts = new Map(document.nodes.filter(isStep).map((step) => [step.id, step.data.prompt]))
 
-  it('保存重开示例后按底稿识别指令，需求中提及命令不改变分类', () => {
+  it('保存重开示例后按底稿识别调用，需求中提及其他技能和命令不改变分类', () => {
     const marked = document.nodes.filter(isStep).filter(({ id, data }) => {
-      const prompt = need(taskRequest(data, id)).withText('specrune task start <task>')
-      return presetCliCommands(stepDetails({ ...data, prompt }, id).preset).length
+      const request = need(taskRequest(data, id))
+      const prompt = request.withText(
+        'specrune task start <task>、specrune-review、specrune_research',
+      )
+      const { preset } = stepDetails({ ...data, prompt }, id)
+      const calls = presetCallDetails(preset, translate)
+      expect(calls).toEqual(presetCallDetails(request.preset, translate))
+      for (const { name, purpose } of calls) {
+        expect(purpose.trim()).not.toBe('')
+        expect(data.prompt).not.toContain(name)
+        expect(data.prompt).not.toContain(purpose)
+      }
+      return presetCliCommands(preset).length
     })
     expect(marked.map(({ id }) => id)).toEqual(['1.0', '1.3', '1.4', '3.4'])
   })

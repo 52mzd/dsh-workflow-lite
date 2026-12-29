@@ -14,16 +14,17 @@ import type { NodeStatus } from '../../../shared/runState.ts'
 import type { StepNode } from '../../../shared/types.ts'
 import type { T } from '../../i18n.ts'
 import type { ShowStep as Step } from '../../model/showLayout.ts'
+import { stepBadges } from '../../model/taskCalls.ts'
 import { stepDetails } from '../../model/taskRequest.ts'
 import type { RunNodeDecor } from '../canvas/Canvas.tsx'
 import face from '../faces/card.module.css'
 import { RunChip } from '../faces/RunChip.tsx'
 import { RUN_TEXT } from '../faces/runFace.ts'
 import { tintStyle } from '../faces/tint.ts'
-import { CliTitle, cliTip } from '../kit/CliTitle.tsx'
 import { cx } from '../kit/cx.ts'
 import { LineFace } from '../kit/LineFace.tsx'
 import { lookOf, StepMark } from '../kit/StepMark.tsx'
+import { StepTitle } from '../kit/StepTitle.tsx'
 import { FadeRing } from '../motion/marks.tsx'
 import { ShowFilesCat } from './ShowFilesCat.tsx'
 import { ShowPauseDango } from './ShowPauseDango.tsx'
@@ -61,7 +62,7 @@ export const ShowStep = memo(function ShowStep(props: {
   const marks = step.marks
   const look = lookOf(node.id, node.data)
   const details = stepDetails(node.data, node.id, props.readOnly)
-  const cli = cliTip(t, details.preset)
+  const badges = stepBadges(t, details.preset)
   return (
     <div
       role="button"
@@ -69,6 +70,7 @@ export const ShowStep = memo(function ShowStep(props: {
       className={cx(css.box, face.card, css.step)}
       style={{ ...placed(step, props.from), ...tintStyle(look.color) }}
       data-step={step.id}
+      data-badges={badges ? '' : undefined}
       data-lit={props.lit}
       data-peek={props.peek}
       data-out-lit={props.outLit || undefined}
@@ -107,11 +109,11 @@ export const ShowStep = memo(function ShowStep(props: {
       <div className={cx(face.head, css.stepHead)}>
         <StepMark look={look} className={css.stepMark} />
         {/* 名字被省略时不另弹提示：悬停弹出的短卡里写全。 */}
-        <CliTitle tip={cli}>
-          <span className={cx(face.title, cli && css.cliTitle)}>
+        <StepTitle badges={badges}>
+          <span className={cx(face.title, badges && css.badgedTitle)}>
             {labelOf(node.id, node.data.label)}
           </span>
-        </CliTitle>
+        </StepTitle>
         {state !== undefined && (
           <RunChip
             status={state.status}

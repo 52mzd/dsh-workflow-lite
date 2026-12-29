@@ -184,6 +184,39 @@ function commandsOf(view: string) {
     .replaceAll('&quot;', '"')
 }
 
+function callsOf(view: string) {
+  return view.split('data-testid="wl-step-calls"')[1]?.split('</section>')[0]
+}
+
+const callExamples = new Map<string, [string, LocaleKey][]>([
+  ['explore', [['specrune-brainstorm', 'step.callBrainstorm']]],
+  ['research', [['specrune_research', 'step.callResearch']]],
+  [
+    'implement',
+    [
+      ['specrune-before-dev', 'step.callBeforeDev'],
+      ['specrune_implement', 'step.callImplement'],
+    ],
+  ],
+  [
+    'review',
+    [
+      ['specrune-review', 'step.callReview'],
+      ['specrune_check', 'step.callCheck'],
+    ],
+  ],
+  [
+    'fix',
+    [
+      ['specrune_implement', 'step.callFix'],
+      ['specrune-before-dev', 'step.callFixPrep'],
+    ],
+  ],
+  ['retrospective', [['specrune-break-loop', 'step.callBreakLoop']]],
+  ['spec-update', [['specrune-update-spec', 'step.callUpdateSpec']]],
+  ['archive', [['specrune-finish-work', 'step.callFinishWork']]],
+])
+
 const commandExamples = new Map<string, [string, LocaleKey][]>([
   [
     'create-task',
@@ -272,42 +305,50 @@ describe.each([
     expect(view).toContain('changes.md')
     expect(view).toContain('wl-step-prompt-card-edit')
     expect(view).toContain(basic.prompt)
+    expect(callsOf(view)).toBeUndefined()
     expect(view).not.toContain(t('step.requestPlaceholder'))
     expect(taskRequest({ ...renamed, output: undefined })).toBeNull()
     expect(taskRequest(renamed, '2.1')).toBeNull()
   })
 
-  it('切换语言后按界面语言显示产物，需求及字数独立于产物', () => {
-    const source = dictionary === zh ? en : zh
-    const preset = need(PRESETS.find(({ id }) => id === 'tasks-create-task'))
-    const original = presetData(preset, (key) => source[key])
-    const request = '核对🧪'
-    const data = { ...original, prompt: need(taskRequest(original)).withText(request) }
-    const step: StepNode = { id: 'copy', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
-    const builtin = panel(t, preset.id)
-    const artifacts = artifactsOf(builtin)
-    for (const view of [panel(t, step.id, data), ...stepViews(t, step)]) {
-      expect(commandsOf(view)).toEqual(commandsOf(builtin))
-      expect(artifactsOf(view)).toEqual(artifacts)
-      expect(artifactsOf(view)).not.toContain(request)
-      expect(view).toContain(`>${t('step.request')}<`)
-      expect(view).toContain(`3 ${t('ins.chars')}`)
-      expect(view).toContain(request)
-      expect(view).not.toContain(source[preset.promptKey])
-      expect(view).not.toContain(source['step.requestHeading'])
-    }
-  })
+  it.each(['tasks-create-task', 'tasks-research'])(
+    '%s 切换语言后按界面语言显示调用和产物，需求及字数独立于说明',
+    (presetId) => {
+      const source = dictionary === zh ? en : zh
+      const preset = need(PRESETS.find(({ id }) => id === presetId))
+      const original = presetData(preset, (key) => source[key])
+      const request = '核对🧪'
+      const data = { ...original, prompt: need(taskRequest(original)).withText(request) }
+      const step: StepNode = { id: 'copy', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
+      const builtin = panel(t, preset.id)
+      const calls = callsOf(builtin)
+      const artifacts = artifactsOf(builtin)
+      for (const view of [panel(t, step.id, data), ...stepViews(t, step)]) {
+        expect(callsOf(view)).toEqual(calls)
+        expect(commandsOf(view)).toEqual(commandsOf(builtin))
+        expect(artifactsOf(view)).toEqual(artifacts)
+        expect(artifactsOf(view)).not.toContain(request)
+        expect(view).toContain(`>${t('step.request')}<`)
+        expect(view).toContain(`3 ${t('ins.chars')}`)
+        expect(view).toContain(request)
+        expect(view).not.toContain(source[preset.promptKey])
+        expect(view).not.toContain(source['step.requestHeading'])
+      }
+    },
+  )
 
   it('只读图按角色展示指令，同号的自定义步骤和正文中的指令保持原样', () => {
     const data = { label: '1.2 配置上下文', prompt: 'specrune task start <task>' }
     const step: StepNode = { id: '1.2', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
     const verified = { ...data, taskPreset: 'context' }
     for (const view of stepViews(t, { ...step, data: verified }, true)) {
+      expect(callsOf(view)).toBeUndefined()
       expect(commandsOf(view)).toContain('specrune task add-context')
       expect(view).not.toContain('specrune dispatch')
       expect(view).not.toContain(data.prompt)
     }
     for (const view of [...stepViews(t, step), ...stepViews(t, step, true)]) {
+      expect(callsOf(view)).toBeUndefined()
       expect(commandsOf(view)).toBeUndefined()
       expect(view).toContain(data.prompt)
     }
@@ -321,8 +362,10 @@ describe.each([
       taskPreset: 'review',
     }
     const step: StepNode = { id: '2.4', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
+    const calls = callsOf(panel(t, 'tasks-review'))
     for (const view of stepViews(t, step, true)) {
       expect(view).toContain(data.description)
+      expect(callsOf(view)).toEqual(calls)
       expect(artifactsOf(view)).toContain('review.md')
       expect(artifactsOf(view)).toContain('.specrune/workflow.md')
       expect(view).not.toContain(data.prompt)
@@ -331,12 +374,14 @@ describe.each([
     }
     const custom = { label: data.label, prompt: '保留项目原文' }
     for (const view of stepViews(t, { ...step, data: custom }, true)) {
+      expect(callsOf(view)).toBeUndefined()
       expect(view).not.toContain('wl-step-artifacts')
       expect(view).toContain(custom.prompt)
       expect(view).not.toContain('wl-ins-prompt-card-edit')
       expect(view).not.toContain('wl-run-prompt-edit')
     }
     for (const view of stepViews(t, step)) {
+      expect(callsOf(view)).toBeUndefined()
       expect(view).not.toContain('wl-step-artifacts')
       expect(view).toContain(data.prompt)
     }
@@ -374,6 +419,7 @@ describe.each([
     expect(views[1]).toContain(t('run.noFiles'))
     for (const view of [mine, ...views]) {
       expect(view).toContain('用户自行改写')
+      expect(callsOf(view)).toBeUndefined()
       expect(view).not.toContain('wl-step-artifacts')
     }
   })
@@ -403,6 +449,24 @@ describe.each([
       } else expect(commands).toBeUndefined()
       const preset = need(PRESETS.find((preset) => preset.id === id))
       const data = presetData(preset, t)
+      const calls = callsOf(view)
+      const expected = callExamples.get(slug)
+      if (expected) {
+        const next = commands ? 'wl-step-commands' : 'wl-step-artifacts'
+        expect(view.indexOf('wl-step-calls')).toBeLessThan(view.indexOf(next))
+        expect(calls).toContain(`aria-label="${t('step.calls')}"`)
+        expect(calls).not.toMatch(/<button|<input|<textarea|specrune dispatch/)
+        const names = Array.from(need(calls).matchAll(/<code>(.*?)<\/code>/g), (m) => m[1])
+        expect(names).toEqual(expected.map(([name]) => name))
+        for (const [name, purpose] of expected) {
+          const agent = name.startsWith('specrune_')
+          expect(calls).toContain(t(agent ? 'step.callAgentTitle' : 'step.callSkillTitle'))
+          expect(calls).toContain(t(purpose))
+          if (agent) expect(t(purpose)).toMatch(/主会话|main session/i)
+          expect(data.prompt).not.toContain(name)
+          expect(data.prompt).not.toContain(t(purpose))
+        }
+      } else expect(calls).toBeUndefined()
       expect(view).toContain(data.description)
       expect(view).not.toContain(t(preset.promptKey))
       const mine = panel(t, id, data)
@@ -411,6 +475,7 @@ describe.each([
       expect(mine).not.toContain(t(preset.promptKey))
       const step: StepNode = { id: 'copy', type: NODE_TYPE, position: { x: 0, y: 0 }, data }
       for (const detail of [mine, ...stepViews(t, step)]) {
+        expect(callsOf(detail)).toEqual(calls)
         expect(commandsOf(detail)).toEqual(commands)
         expect(artifactsOf(detail)).toEqual(artifacts)
         expect(detail).not.toContain(t(preset.promptKey))
@@ -438,6 +503,10 @@ describe.each([
         expect(artifacts).toMatch(/有序计划|ordered plan/i)
       }
       if (slug === 'research') expect(artifacts).toMatch(/按需.*可重复|optional and repeatable/i)
+      if (slug === 'retrospective') {
+        expect(calls).toMatch(/耗时超出预期|longer than expected/i)
+        expect(calls).not.toMatch(/三轮|重试|three rounds|retry/i)
+      }
       if (slug === 'activate') expect(artifacts).toMatch(/有会话身份|with a session identity/i)
       if (slug === 'criteria' || slug === 'implement') expect(artifacts).toMatch(/无固定|no fixed/i)
       if (slug === 'review' || slug === 'fix') expect(artifacts).toMatch(/追加|append/i)

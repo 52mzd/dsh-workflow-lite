@@ -1212,7 +1212,7 @@ async function main(session) {
       await session.evaluate(clickTestId('wl-lib-section-basic'))
       await session.evaluate(clickTestId('wl-lib-section-custom'))
     }
-    await metrics(session, 1280, LANG === 'en' ? 1220 : 1060)
+    await metrics(session, 1280, LANG === 'en' ? 1400 : 1160)
     await toggleOthers()
     await sleep(500)
     await snap(

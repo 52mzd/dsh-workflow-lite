@@ -975,15 +975,48 @@ async function run(session) {
     cliSteps.join() === 'create-task,context,activate,archive',
     `步骤库只标注四个有直接指令的步骤，实际为 ${cliSteps.join()}`,
   )
+  const callNames = await session.evaluate(`
+    [...document.querySelectorAll('[data-testid^="wl-lib-preset-tasks-"] [data-testid="wl-step-call"]')]
+      .map(el => el.textContent)
+  `)
+  check(
+    callNames.join() ===
+      'brainstorm,research,before-dev,review,implement,break-loop,update-spec,finish-work',
+    `步骤库应直接显示主要调用的短名，实际为 ${callNames.join()}`,
+  )
+  const calls = `[...document.querySelectorAll('[data-testid="wl-step-calls"] code')].map(el => el.textContent)`
+  await session.evaluate(clickTestId('wl-lib-preset-tasks-review'))
+  await waitFor(session, `${calls}.join() === 'specrune-review,specrune_check'`)
+  await session.evaluate(clickTestId('wl-lib-preset-tasks-archive'))
+  await waitFor(session, `${calls}.join() === 'specrune-finish-work'`)
+  check(
+    (await session.evaluate(
+      `document.querySelectorAll('[data-testid="wl-step-commands"] code').length`,
+    )) === 3,
+    '收尾技能和三条命令应同时显示',
+  )
   await session.evaluate(clickTestId('wl-lib-preset-tasks-research'))
+  await waitFor(session, `${calls}.join() === 'specrune_research'`)
   await waitFor(
     session,
     `document.querySelector('[data-testid="wl-step-commands"] code')?.textContent.startsWith('specrune dispatch ')`,
   )
+  await session.evaluate(clickTestId('wl-step-add'))
+  const researchPrompt = (doc) =>
+    doc.nodes.find((node) => node.id === 'tasks-research')?.data.prompt
+  const research = researchPrompt(await onDisk(NAME, researchPrompt, '调研步骤'))
+  check(!research.includes('specrune_research'), '调研代理名称不应写入执行内容')
+  await waitFor(
+    session,
+    `document.querySelector('.react-flow__node[data-id="tasks-research"] [data-testid="wl-step-call"]')?.textContent === 'research'`,
+  )
+  await waitFor(session, `${calls}.join() === 'specrune_research'`)
+  pass('技能、子代理与指令分别显示，添加调研步骤后保留说明并独立保存执行内容')
   await session.evaluate(clickTestId('wl-lib-preset-tasks-create-task'))
   const createCommand = `document.querySelector('[data-testid="wl-step-commands"] code')?.textContent`
   await waitFor(session, `${createCommand}?.startsWith('specrune task create ')`)
   const usage = await session.evaluate(createCommand)
+  check(!(await session.evaluate(exists('wl-step-calls'))), '切换到创建任务后不应残留调研代理')
   const creation = await session.evaluate(
     `document.querySelector('[data-testid="wl-step-artifacts"]').textContent`,
   )
@@ -1061,6 +1094,7 @@ async function run(session) {
   // 10b) 点内置步骤：右侧只读展示提示词，没有任何输入框，也没有"连接"。
   await session.evaluate(clickTestId('wl-lib-preset-review'))
   await waitFor(session, exists('wl-step-panel'))
+  check(!(await session.evaluate(exists('wl-step-calls'))), '基础审查不应显示 SpecRune 复审技能')
   check(!(await session.evaluate(exists('wl-step-commands'))), '基础步骤不应沿用 SpecRune 指令')
   check(!(await session.evaluate(exists('wl-step-artifacts'))), '基础步骤不应沿用任务产物说明')
   check(

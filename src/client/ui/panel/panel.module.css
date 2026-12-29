@@ -150,6 +150,15 @@
   margin: 6px 0 0;
 }
 
+.command:where([data-call]) code {
+  margin-top: 6px;
+  color: color-mix(in srgb, var(--wl-c-teal) 80%, var(--wl-text));
+}
+
+.command:where([data-call="agent"]) code {
+  color: color-mix(in srgb, var(--wl-c-violet) 80%, var(--wl-text));
+}
+
 .label {
   display: flex;
   gap: 8px;

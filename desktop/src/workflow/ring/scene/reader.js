@@ -1,5 +1,6 @@
 import { zh } from '../../../../../src/client/i18n/library'
 import {
+  presetCallDetails,
   presetCliDetails,
   presetPathNote,
   TASK_PRESETS,
@@ -7,7 +8,7 @@ import {
 import { currentStep } from '../selection'
 
 // The ring has its own plain-text detail pane. Use the same verified
-// guide role, command references and file notes as the original canvas.
+// guide role, call and command references and file notes as the original canvas.
 export function stepGuidance(data, inferred = false) {
   const preset = TASK_PRESETS.find(({ task }) => task?.appearance === data?.taskPreset)
   const description = data?.description || data?.desc
@@ -18,6 +19,7 @@ export function stepGuidance(data, inferred = false) {
   const notes = [zh[preset.task.artifactsKey], paths, zh['step.taskGuide']]
   return {
     description: inferred ? zh[preset.descKey] : description,
+    calls: presetCallDetails(preset, t),
     commands: cli && [
       cli.title,
       cli.entries.map(({ usage, purpose }) => `${usage}\n${purpose}`).join('\n\n'),
@@ -281,6 +283,18 @@ export function createTaskReader(state) {
             'inline-doc',
           ),
         )
+    }
+    if (guidance.calls?.length) {
+      const calls = el('section')
+      calls.dataset.testid = 'wl-step-calls'
+      calls.setAttribute('aria-label', zh['step.calls'])
+      for (const { kind, name, purpose } of guidance.calls) {
+        const title = zh[kind === 'skill' ? 'step.callSkillTitle' : 'step.callAgentTitle']
+        const text = el('p')
+        text.append(el('code', name), '\n', purpose)
+        calls.append(el('h3', title), text)
+      }
+      blocks.push(calls)
     }
     if (guidance.commands) section(...guidance.commands)
     section(...guidance.section)

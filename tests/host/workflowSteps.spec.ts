@@ -6,7 +6,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { presetCallDetails, TASK_PRESETS } from '../../src/client/model/library.ts'
 import { resolveHistorySteps } from '../../src/sources/specrune/graph.ts'
+import { skillStepOf, slashStepOf } from '../../src/sources/specrune/signals.ts'
 import {
   clearSessionCache,
   parseWorkflowSteps,
@@ -490,6 +492,34 @@ describe('readTriggeredSteps', () => {
   })
 
   describe('派发记录与命令信号', () => {
+    it('步骤旁的技能名及详情中的代理名与历史识别一致', async () => {
+      const events: unknown[] = []
+      const skills: string[] = []
+      for (const preset of TASK_PRESETS) {
+        const calls = presetCallDetails(preset, (key) => key)
+        // 只匹配主技能。修复时实现代理也会读 before-dev，但不据此推断修复。
+        const primary = calls[0]
+        if (primary?.kind === 'skill') {
+          const id = skillStepOf(primary.name)
+          expect(id).toBe(preset.task?.number)
+          expect(slashStepOf(`/${primary.name}`)).toBe(id)
+          skills.push(primary.shortName)
+        }
+        for (const entry of calls) if (entry.kind === 'agent') events.push(dispatch(entry.name))
+      }
+      expect(skills).toEqual([
+        'brainstorm',
+        'before-dev',
+        'review',
+        'break-loop',
+        'update-spec',
+        'finish-work',
+      ])
+      expect(await readTriggeredSteps(query(events), 's')).toEqual(
+        delegated('1.2', '2.1', '2.2', '2.3'),
+      )
+    })
+
     it('派发 implement/check/research 分别补 2.1 / 2.2 / 1.2（via subagent）', async () => {
       const events = [
         call('specrune task create --title 演示任务'),

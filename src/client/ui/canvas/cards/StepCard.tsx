@@ -10,10 +10,10 @@ import type { ResourceRole } from '../../../../shared/resources.ts'
 import { STEP_SPOTS } from '../../../model/route.ts'
 import face from '../../faces/card.module.css'
 import { RunChip } from '../../faces/RunChip.tsx'
-import { CliTitle } from '../../kit/CliTitle.tsx'
 import { cx } from '../../kit/cx.ts'
 import { Icon } from '../../kit/Icon.tsx'
 import { StepMark } from '../../kit/StepMark.tsx'
+import { StepTitle } from '../../kit/StepTitle.tsx'
 import { FadeRing } from '../../motion/marks.tsx'
 import shared from '../canvas.module.css'
 import { useHandlesMeasured } from '../hooks/useHandlesMeasured.ts'
@@ -135,11 +135,11 @@ export const StepCard = memo(function StepCard(props: NodeProps<StepFlowNode>): 
       />
       <div className={face.head}>
         <StepMark look={data.look} />
-        <CliTitle tip={data.cli}>
+        <StepTitle badges={data.badges}>
           <span className={face.title} data-wl-tip={data.title} data-wl-tip-overflow>
             {data.title}
           </span>
-        </CliTitle>
+        </StepTitle>
         {data.tone !== 'ok' && (
           <span className={shared.cardFlag} data-tone={data.tone}>
             <Icon name="alert" size={13} />

@@ -1,6 +1,11 @@
 /** 步骤、个人模板和实例共用同一份预览、复制与编辑内容。 */
 import type { T } from '../../i18n.ts'
-import { presetCliDetails, presetPathNote, type StepPreset } from '../../model/library.ts'
+import {
+  presetCallDetails,
+  presetCliDetails,
+  presetPathNote,
+  type StepPreset,
+} from '../../model/library.ts'
 import type { stepDetails } from '../../model/taskRequest.ts'
 import { cx } from '../kit/cx.ts'
 import ins from '../panel/panel.module.css'
@@ -18,10 +23,26 @@ export function TaskArtifacts({
   readOnly?: boolean
 }): React.JSX.Element | null {
   if (!preset.task) return null
+  const calls = presetCallDetails(preset, t)
   const cli = presetCliDetails(preset, t)
   const pathNote = presetPathNote(preset, t)
   return (
     <>
+      {calls.length > 0 && (
+        <section className={ins.field} data-testid="wl-step-calls" aria-label={t('step.calls')}>
+          {calls.map(({ kind, name, purpose }) => (
+            <dl key={name} className={ins.command} data-call={kind}>
+              <dt>
+                <span className={ins.label}>
+                  {t(kind === 'skill' ? 'step.callSkillTitle' : 'step.callAgentTitle')}
+                </span>
+                <code>{name}</code>
+              </dt>
+              <dd>{purpose}</dd>
+            </dl>
+          ))}
+        </section>
+      )}
       {cli && (
         <section className={ins.field} data-testid="wl-step-commands" aria-label={cli.title}>
           <div className={ins.label}>{cli.title}</div>
